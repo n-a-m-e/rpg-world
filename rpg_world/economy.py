@@ -674,3 +674,25 @@ def competitive_procurement(c,opportunity,proposer,winner,contract_id,quantity,r
     opportunity.add_term(c,pid,'supply_commitment',value={'quantity':quantity,'good':good,'external_contract':contract_id})
     iid=opportunity.present_proposal(c,pid)
     return dict(proposal=pid,interaction=iid,actor=winner)
+
+
+def reserve_procurement(economy,operate,actor,process,stock,quantity,tick,end):
+    """Recover native PopSim time and stock reservations as one staged operation."""
+    from copy import deepcopy
+    if quantity<=0 or end<=tick:raise ValueError('Invalid reservation')
+    staged=deepcopy(economy)
+    for kind,target,qty in [('time',str(actor),1),('stock',stock,quantity)]:
+        operate(staged,str(actor),process,tick,{'kind':'reserve','version':1,'terms':{'kind':kind,'target':target,'quantity':qty,'start':tick,'end':end}})
+    return staged
+
+
+def reconcile_procurement(c,contract_status):
+    """Retire stale native drafts without changing accepted or fulfilled agreements."""
+    if not c.in_transaction:raise ValueError('Reconciliation requires an active transaction')
+    changes=[]
+    for pid,cid in c.execute("select id,json_extract(metadata_json,'$.external_contract') from opportunity_proposals where status='draft' and json_extract(metadata_json,'$.external_contract') is not null order by id").fetchall():
+        external=contract_status(cid)
+        if external in ('accepted','fulfilled','expired','cancelled','failed'):
+            c.execute("update opportunity_proposals set status='expired' where id=? and status='draft'",(pid,))
+            changes.append(dict(proposal=pid,contract=cid,status=external))
+    return changes

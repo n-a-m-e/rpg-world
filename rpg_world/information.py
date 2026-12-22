@@ -345,3 +345,16 @@ def search_replan(runtime,c,actor,character,world,expectation,local_sources):
         action={'name':label,'action_type':'family_duty' if label=='stop' else 'socialize','satisfies':{'family_responsibility' if label=='stop' else 'connection':40}}
         results.append(dict(choice=label,target=target,score=runtime.score_action(ch,world,action)))
     return dict(candidates=results,selected=max(results,key=lambda r:r['score']))
+
+
+def map_verification_objective(api,c,actor,report,tick,room_verified=False):
+    """Infer a verification objective from accepted second-hand map testimony."""
+    belief=row(c,'select stance,confidence from actor_beliefs where actor_id=? and claim_id=?',(actor,report['claim']))
+    if not belief or belief[0]!='accepts' or room_verified:return None
+    world=api.build_demo_world()
+    facts={'report':f"Received map {report['map']}: {report['recorded']}",'secondhand':'Map is secondhand','verify':'Verify reported room coordinates'}
+    world.facts={k:api.Fact(id=k,proposition=v,source='campaign') for k,v in facts.items()}
+    world.inference_rules={'verify':api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')}
+    world.player_known_facts={'report','secondhand'}
+    if 'verify' not in [e.fact_id for e in api.MysteryGraph.infer_events(world,world.player_id,tick)]:return None
+    return dict(actor=actor,map=report['map'],room=report['room'],coordinates=report['recorded'],claim=report['claim'],tick=tick,status='pending',confidence=belief[1])
