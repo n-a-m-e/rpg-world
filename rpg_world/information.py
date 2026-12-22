@@ -1,5 +1,6 @@
 """Information diffusion on the shared regional economy and story scheduler."""
 from __future__ import annotations
+from .upstream import source
 from .economy import RegionalSupplyOperations
 from .story import StoryScheduler
 
