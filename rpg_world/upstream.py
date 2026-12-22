@@ -43,6 +43,10 @@ def item_entitlement(root, owner, context, actor):
     """Assess native item provenance and entitlement, not proof of theft."""
     return run_worker(root, 'item_entitlement', dict(owner=owner, context=context, actor=actor))
 
+def evoforge_scarcity_benchmark(root):
+    """Replay native ecological scarcity comparisons in isolation."""
+    return run_worker(root, 'evoforge_scarcity_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -139,6 +143,22 @@ def main():
         item={'owner_eid':owner,'owner_tag':'private' if owner else 'scene'}
         item['metadata']=stamp_item_provenance(None,item,source_context=context)
         print(json.dumps(item_entitlement_for_actor(None,v['actor'],item)))
+    elif mode=='evoforge_scarcity_benchmark':
+        import os
+        evoforge=(source(root,'evoforge-*')/'Evoforge_v2.2').resolve()
+        sys.path[:0]=[str(evoforge),str(evoforge/'src')]
+        os.chdir(evoforge)
+        from evoforge.config import WorldConfig
+        from evoforge.world import World
+        out=[]
+        for seed in [1,2,3]:
+            for f in [1,.4]:
+                w=World(WorldConfig(width=300,height=200,initial_agents=30,initial_plants=60,max_agents=150,max_plants=300,plant_spawn_rate=1.0),seed=seed)
+                for i in range(300):
+                    if i==100:w.config.plant_spawn_rate*=f
+                    w.step()
+                out.append([seed,f,w.stats()])
+        print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
         from game.identity_evidence import transmitted_subject_account,description_match_score,subject_account_conflict_read
