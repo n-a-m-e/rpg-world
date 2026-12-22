@@ -230,18 +230,7 @@ class WorkScheduler(Scheduler):
         ent,site=tuple(row(c,'select enterprise,site from work_sites where actor=?',(a,)));day=self.sim.current_day(c)
         assert d['location']==cfg['location']==val(c,'select current_location_id from actors where id=?',(a,))
         if verb=='start':
-            assert self.eligible(c,a) and {k:v for k,v in d['work'].items() if k!='learned_work_preference'}==self.work_plan(c,a)
-            w,m=self.projection(c);board.accept(w,cid,str(a));self.save(c,board)
-            before=self.qty(c,em,raw);self.stock(c,em,raw,-2);self.stock(c,ent,raw,2)
-            order=self.craft.create_production_order(c,site,2,due_day=contract.deadline_tick,metadata={'questless_contract':cid,'actor':a,'action':action})
-            self.craft.process_order(c,order,day)
-            assert val(c,'select status from craft_production_orders where id=?',(order,))=='in_progress'
-            assert val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(order,))==2
-            assert self.qty(c,ent,raw)==0 and self.qty(c,em,raw)==before-2
-            c.execute("insert into work_jobs values(?,?,?,?,'processing')",(cid,a,order,action))
-            self.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
-            self.advance(c,1)
-            return {'status':'in_progress','order':order,'contract':cid,'wages_paid':0}
+            return start_work_job(self,c,action,a,d,board,contract,cid,em,ent,site,raw,day)
         return fulfil_work_job(self,c,action,a,board,contract,cid,em,ent,day)
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         old=self.sim.current_day(c)
@@ -735,3 +724,19 @@ def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day):
     c.execute("update work_jobs set status='fulfilled' where contract=?",(cid,))
     runtime.advance(c,1);pred=runtime.learn(c,action,a,'work:paid_shift')
     return {'status':'completed','contract':cid,'order':order,'wages_paid':contract.reward,'delivered':contract.qty,'before':before,'after':runtime.accounts(c)[a],'learning':pred}
+
+
+def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day):
+    """Accept a funded contract and initiate native production using actual inputs."""
+    assert runtime.eligible(c,a) and {k:v for k,v in d['work'].items() if k!='learned_work_preference'}==runtime.work_plan(c,a)
+    w,m=runtime.projection(c);board.accept(w,cid,str(a));runtime.save(c,board)
+    before=runtime.qty(c,em,raw);runtime.stock(c,em,raw,-2);runtime.stock(c,ent,raw,2)
+    order=runtime.craft.create_production_order(c,site,2,due_day=contract.deadline_tick,metadata={'questless_contract':cid,'actor':a,'action':action})
+    runtime.craft.process_order(c,order,day)
+    assert val(c,'select status from craft_production_orders where id=?',(order,))=='in_progress'
+    assert val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(order,))==2
+    assert runtime.qty(c,ent,raw)==0 and runtime.qty(c,em,raw)==before-2
+    c.execute("insert into work_jobs values(?,?,?,?,'processing')",(cid,a,order,action))
+    runtime.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
+    runtime.advance(c,1)
+    return {'status':'in_progress','order':order,'contract':cid,'wages_paid':0}
