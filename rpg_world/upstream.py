@@ -205,7 +205,6 @@ def main():
         sys.path[:0]=[str(one_sim),str(one_sim/'src')]
         os.chdir(one_sim)
         from onesim.agent.plan import compile_day
-        from types import SimpleNamespace
         out=[]
         for money in [100,1000]:
             for connection in [.2,.9]:

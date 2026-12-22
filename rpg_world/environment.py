@@ -4,12 +4,10 @@ are authoritative; SQLite owns all facts, perceptions, maps, decisions and recei
 """
 from __future__ import annotations
 import math
-import argparse, ast, hashlib, json, random, sqlite3, subprocess, sys, tempfile
-from datetime import datetime,timedelta
+import argparse, ast, json, random, sys
 from pathlib import Path
 from types import SimpleNamespace as N
 from unittest.mock import patch
-import numpy as np
 
 from .characters import CharacterOperations
 from .upstream import source, run_worker
@@ -125,6 +123,7 @@ class Loop:
     def rooms_at(layout,xy):
         x,y=xy;return [i for i,g in enumerate(layout['rooms']) if g['x']<=x<g['x']+g['w'] and g['y']<=y<g['y']+g['h']]
     def mask(self,c,site,actor,layout):
+        import numpy as np
         policy=data(c,'select policy from explore_sites where site=?',(site,))
         prop={'id':str(site),'kind':'building','owner_eid':policy['owner'],'x':0,'y':0,'z':0,'metadata':{'archetype':'tavern','public':True,'access_controller_hours':policy['hours'],'footprint':{'left':0,'top':0,'right':layout['width']-1,'bottom':layout['height']-1}}}
         rows=self.worker('access',dict(layout=layout,prop=prop,actor=actor,hour=self.clock(c)%48//2))
