@@ -63,6 +63,10 @@ def world_history_harvest_benchmark(root):
     """Compare native demographic responses and deep storage validation."""
     return run_worker(root, 'world_history_harvest_benchmark', {})
 
+def maxim_reversal_benchmark(root):
+    """Measure native causal learning before and after outcome reversal."""
+    return run_worker(root, 'maxim_reversal_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -221,6 +225,20 @@ def main():
                     initial=int(s.load_state().arrays['cohorts'].sum())
                     r=simulate(s,100)
                     out.append([f,initial,r['population'],s.validate(deep=True)['ok']])
+        print(json.dumps(out))
+    elif mode=='maxim_reversal_benchmark':
+        import os
+        maxim=source(root,'Maxim-*').resolve()
+        sys.path[:0]=[str(maxim/'src'),str(maxim)]
+        os.chdir(maxim)
+        from maxim.decisions.nac import NAc
+        from maxim.decisions.causal_link import Valence
+        n=NAc()
+        out=[]
+        for i in range(40):
+            for name,v in [('safe',Valence.POSITIVE if i<20 else Valence.NEGATIVE),('risky',Valence.NEGATIVE if i<20 else Valence.POSITIVE)]:
+                l=n.observe(event_type='tool',event_signature=name,outcome_type='result',outcome_signature='result',outcome_valence=v,delta_seconds=1.)
+                if i in [0,4,9,19,24,29,39]:out.append([i+1,name,l.predicted_value])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
