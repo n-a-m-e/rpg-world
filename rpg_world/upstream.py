@@ -49,6 +49,44 @@ def main():
             out={'conflict':subject_account_conflict_read(original,other),'similarity':description_match_score(original['description'],other['description'])}
         else: raise ValueError(v['operation'])
         print(json.dumps(out))
+    elif mode=='discovery':
+        genesis=source(root,'genesis-*')
+        sys.path.insert(0,str(genesis/'src'))
+        from genesis.world.discovery import DiscoveryGraph
+        from genesis.world.properties import PropertyBook
+        cfg=genesis/'configs'
+        graph=DiscoveryGraph.from_file(cfg/'discoveries.json',PropertyBook.from_file(cfg/'properties.json'))
+        print(json.dumps(graph.match(v['materials'],v['known'])))
+    elif mode=='material_aging':
+        import tempfile,base64
+        genesis=source(root,'genesis-engine-*')
+        sys.path.insert(0,str(genesis/'runtime'))
+        from engine.material_aging import MaterialAgingRegistry,save_aging_state,load_aging_state
+        registry=MaterialAgingRegistry()
+        sim=SimpleNamespace(_aging_registry=registry)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            if v.get('state'):
+                for name,blob in v['state'].items():
+                    path=Path(name)
+                    if path.is_absolute() or '..' in path.parts: raise ValueError('invalid aging state path')
+                    target=folder/path
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    target.write_bytes(base64.b64decode(blob))
+                assert load_aging_state(sim,tmp)
+                registry=sim._aging_registry
+            spawned={}
+            for item in v.get('spawn',[]):
+                instance=registry.spawn(item['id'],item['material'],item['owner'],item['time'],item['exposure'])
+                spawned[str(item['id'])]=instance.instance_id
+            for practice in v.get('practices',[]):
+                registry.teach_practice(practice['owner'],practice['practice'])
+            registry.tick(v['time'])
+            ids=list(v.get('instances',[]))+list(spawned.values())
+            quality={str(i):100*registry.instance(i).integrity for i in ids}
+            assert save_aging_state(sim,tmp)
+            state={str(p.relative_to(folder)):base64.b64encode(p.read_bytes()).decode('ascii') for p in sorted(folder.rglob('*')) if p.is_file()}
+            print(json.dumps(dict(spawned=spawned,quality=quality,state=state)))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':

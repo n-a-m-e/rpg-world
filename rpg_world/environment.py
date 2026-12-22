@@ -77,6 +77,9 @@ class Loop:
     def compare_witness_accounts(self,original,other):
         return self.worker('witness',dict(operation='compare',original=original,other=other))
 
+    def discover_materials(self,materials,known):
+        return self.worker('discovery',dict(materials=materials,known=known))
+
     def worker(self,mode,v):
         return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):

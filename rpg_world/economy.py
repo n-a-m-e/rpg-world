@@ -568,3 +568,31 @@ def main():
         for i in range(a.count):
             with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
 if __name__=='__main__':main()
+
+
+def advance_material_aging(c,worker,world_time,spawn=(),practices=()):
+    """Persist Genesis material state and project quality onto native assets atomically.
+
+    Caller supplies an existing transaction and authoritative world time.
+    Spawn entries use the native strategic asset ID as their stable ID.
+    """
+    if not c.in_transaction:raise ValueError('Material aging requires an active transaction')
+    c.execute('create table if not exists material_aging_state(id integer primary key check(id=1),payload text not null,sha256 text not null,world_time integer not null)')
+    c.execute('create table if not exists material_aging_assets(asset integer primary key references strategic_assets(id),instance text not null)')
+    prior=row(c,'select payload,sha256,world_time from material_aging_state where id=1')
+    if prior:
+        assert sha(prior[0])==prior[1]
+        if world_time<prior[2]:raise ValueError('Material aging cannot reverse time')
+    mapping=dict(c.execute('select asset,instance from material_aging_assets'))
+    for item in spawn:
+        assert item['id'] not in mapping
+        assert row(c,'select 1 from strategic_assets where id=?',(item['id'],))
+    result=worker('material_aging',dict(state=json.loads(prior[0]) if prior else {},time=world_time,spawn=list(spawn),practices=list(practices),instances=list(mapping.values())))
+    for asset,instance in result['spawned'].items():
+        c.execute('insert into material_aging_assets values(?,?)',(int(asset),str(instance)))
+        mapping[int(asset)]=str(instance)
+    for asset,instance in mapping.items():
+        c.execute('update strategic_assets set quality=? where id=?',(result['quality'][str(instance)],asset))
+    payload=dump(result['state'])
+    c.execute('insert into material_aging_state values(1,?,?,?) on conflict(id) do update set payload=excluded.payload,sha256=excluded.sha256,world_time=excluded.world_time',(payload,sha(payload),world_time))
+    return result['quality']
