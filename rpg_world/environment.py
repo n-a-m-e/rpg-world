@@ -3,6 +3,7 @@ Run with the saved project archives unpacked under --sources. No independent eng
 are authoritative; SQLite owns all facts, perceptions, maps, decisions and receipts.
 """
 from __future__ import annotations
+import math
 import argparse, ast, hashlib, json, random, sqlite3, subprocess, sys, tempfile
 from datetime import datetime,timedelta
 from pathlib import Path
