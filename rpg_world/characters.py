@@ -148,3 +148,11 @@ def expedition_action_values(solo_probability,team_probability,reliability,rewar
     actions=[{'name':k,'action_type':'train','satisfies':{'hunger':max(0,min(100,ev/3))}} for k,ev in [('solo',solo_ev),('team',team_ev)]]
     actions.append({'name':'family','action_type':'family_duty','satisfies':{'family_responsibility':40}})
     return dict(solo_ev=solo_ev,team_ev=team_ev,actions=actions)
+
+
+def weighted_expectation(memory,signature):
+    """Recover delayed-correction weighting of direct outcomes over reports."""
+    links=memory.get_links_for_event(signature)
+    weights=[link.observation_count*(2 if link.outcome_type=='result' else 1) for link in links]
+    total=sum(weights)
+    return sum(link.predicted_value*w for link,w in zip(links,weights))/total if total else .5

@@ -390,3 +390,21 @@ def expedition_role_checks(api,actors,roles,dc,seed):
         result=capacity_check(api,actor,bonuses[actor],dc,seed)
         checks[role]={'actor':actor,'roll':result['roll'],'degree':result['degree']}
     return dict(checks=checks,success=all(x['degree']=='success' for x in checks.values()))
+
+
+def visible_path_objects(split,rooms,objects,path):
+    """Recover One Sim sight-limited object discovery from actual traversed cells.
+
+    rooms maps room IDs to geometry; objects maps object IDs to room IDs.
+    Caller supplies the validated layout and actual movement trace.
+    """
+    visited=set()
+    for x,y in path:
+        for rid,g in rooms.items():
+            if g['x']<=x<g['x']+g['w'] and g['y']<=y<g['y']+g['h']:
+                visited.add(rid)
+    seen=set()
+    table={'sight':{rid:[] for rid in rooms},'earshot':{}}
+    for room in sorted(visited):
+        seen.update(split(list(objects),room,objects,table)[0])
+    return dict(rooms=sorted(visited),objects=sorted(seen))

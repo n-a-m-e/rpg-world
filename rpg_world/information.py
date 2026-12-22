@@ -295,3 +295,35 @@ def advance_espionage(c,worker,tick,seed,assignment=None):
     payload=dump(dict(snapshot=result['snapshot'],rng=result['rng']))
     c.execute('insert into espionage_state values(1,?,?,?) on conflict(id) do update set tick=excluded.tick,payload=excluded.payload,sha256=excluded.sha256',(tick,payload,sha(payload)))
     return result
+
+
+def publish_correction(runtime,c,claim,recipient,corrections):
+    """Apply later contradictory evidence to an existing recipient belief.
+
+    Each correction must originate from an independently validated source.
+    The caller owns action receipts and subsequent learning consequences.
+    """
+    if not c.in_transaction:raise ValueError('Correction requires an active transaction')
+    results=[]
+    for correction in corrections:
+        evidence={**correction,'polarity':'contradicts'}
+        eid,belief=EvidenceOperations.publish_evidence(runtime,c,claim,evidence,recipient,{})
+        results.append(dict(evidence=eid,belief=belief.as_dict()))
+    return results
+
+
+def transmit_map_report(runtime,c,rumor_type,map_id,recorded,room,sender,recipient,tick):
+    """Recover map testimony without granting direct observation of a room."""
+    from datetime import datetime,timedelta
+    if not c.in_transaction:raise ValueError('Map report requires an active transaction')
+    locations=dict(c.execute('select id,current_location_id from actors where id in (?,?)',(sender,recipient)))
+    if sender==recipient or len(locations)!=2 or locations[sender] is None or locations[sender]!=locations[recipient]:
+        raise ValueError('Map report requires co-located distinct actors')
+    key=sha(f'{map_id}:{sender}:{recipient}')[:32]
+    content=f'Actor {sender} reports room {room} at local coordinates {recorded}'
+    rumor=rumor_type(content,str(sender),tuple(recorded),rumor_id=map_id,confidence_level=.9,timestamp_created=datetime(2000,1,1)+timedelta(minutes=tick*30))
+    with patch('uuid.uuid4',return_value=key):
+        received=rumor.spread(str(sender),str(recipient),mutation_chance=0)
+    cid=EvidenceOperations.create_claim(runtime,c,'map-report:'+str(map_id),content)
+    eid,belief=EvidenceOperations.publish_evidence(runtime,c,cid,dict(evidence_kind='testimony',summary=received.content,reliability=received.confidence_level,source_actor_id=sender),recipient,{})
+    return dict(id=key,map=map_id,sender=sender,recipient=recipient,tick=tick,content=received.content,confidence=received.confidence_level,heard_by=sorted(received.heard_by),depth=received.spread_count,claim=cid,evidence=eid,belief=belief.as_dict(),direct_observation=False)
