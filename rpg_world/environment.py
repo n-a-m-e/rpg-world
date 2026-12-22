@@ -378,3 +378,15 @@ def expedition_progress(c,plans):
     """Read actual travel progress; never manufacture arrival."""
     rows=[dict(row(c,'select * from travel_plans where id=?',(pid,))) for pid in plans.values()]
     return {'plans':rows,'arrived':all(r['status']=='arrived' for r in rows)}
+
+
+def expedition_role_checks(api,actors,roles,dc,seed):
+    """Recovered complementary expedition roles using native Loom checks."""
+    from .characters import capacity_check
+    if not actors:raise ValueError('Empty expedition')
+    checks={}
+    for role,bonuses in roles.items():
+        actor=max(actors,key=lambda a:bonuses[a])
+        result=capacity_check(api,actor,bonuses[actor],dc,seed)
+        checks[role]={'actor':actor,'roll':result['roll'],'degree':result['degree']}
+    return dict(checks=checks,success=all(x['degree']=='success' for x in checks.values()))

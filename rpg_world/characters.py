@@ -136,3 +136,15 @@ def health_consequences(c,actor):
 def learned_activity_preferences(preferences,activity,prediction):
     """Recovered political/cooperation learning projection for Aevum."""
     return {**preferences,activity:100*prediction}
+
+
+def expedition_action_values(solo_probability,team_probability,reliability,reward,cost):
+    """Recovered party-value policy: companion participation with solo fallback."""
+    if not all(0<=p<=1 for p in (solo_probability,team_probability,reliability)):
+        raise ValueError('Invalid probability')
+    team_p=reliability*team_probability+(1-reliability)*solo_probability
+    solo_ev=solo_probability*reward
+    team_ev=team_p*reward/2-cost
+    actions=[{'name':k,'action_type':'train','satisfies':{'hunger':max(0,min(100,ev/3))}} for k,ev in [('solo',solo_ev),('team',team_ev)]]
+    actions.append({'name':'family','action_type':'family_duty','satisfies':{'family_responsibility':40}})
+    return dict(solo_ev=solo_ev,team_ev=team_ev,actions=actions)

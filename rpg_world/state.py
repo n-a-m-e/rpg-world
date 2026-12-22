@@ -42,3 +42,12 @@ def verify_projection_registry(c,payload):
     """Verify legacy projection checksums using their original JSON encoding."""
     for key,checksum in c.execute('select key,sha256 from integration_projection_registry'):
         assert sha(json.dumps(payload[key],sort_keys=True).encode())==checksum
+
+
+def checkpoint_snapshot(c,actor):
+    """Read the historical atomic recovery invariants without writing state."""
+    day,raw,blob,checksum=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
+    payload=json.loads(raw)
+    assert sha(blob)==checksum and day==payload['day']
+    assert val(c,'select current_location_id from actors where id=?',(actor,))==payload['location']
+    return dict(day=day,receipt=val(c,'select count(*) from integration_receipts'),payload_hash=sha(raw),memory_hash=checksum,integrity=val(c,'pragma integrity_check'),fk=len(c.execute('pragma foreign_key_check').fetchall()))
