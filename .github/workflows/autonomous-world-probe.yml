@@ -1,0 +1,25 @@
+name: Autonomous World candidate probe
+on:
+  push:
+    paths:
+      - '.github/workflows/autonomous-world-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  headless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: gddickinson/autonomous_world
+          ref: ac786586a5189bd8129abf1f117f67100153160c
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      # Candidate discovery only: upstream direct pins, not a qualified transitive lock.
+      - run: python -m pip install -r requirements-web.txt
+      - run: python -m pip freeze
+      - run: python -m pytest -q tests/test_web.py::test_web_does_not_need_pygame tests/test_web.py::test_world_matches_plan tests/test_web.py::test_village_tiles_and_npcs
