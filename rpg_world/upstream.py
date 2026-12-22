@@ -59,6 +59,10 @@ def worldseed_harvest_benchmark(root):
     """Compare native regional population and state hashes under food scarcity."""
     return run_worker(root, 'worldseed_harvest_benchmark', {})
 
+def world_history_harvest_benchmark(root):
+    """Compare native demographic responses and deep storage validation."""
+    return run_worker(root, 'world_history_harvest_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -201,6 +205,22 @@ def main():
             initial=sum(x.population for x in s.regions.values())
             for i in range(100):s,ev,ids=e.resolve(s,[])
             out.append([f,initial,sum(x.population for x in s.regions.values()),state_hash(s)])
+        print(json.dumps(out))
+    elif mode=='world_history_harvest_benchmark':
+        import os,tempfile
+        history=source(root,'world-history-*').resolve()
+        sys.path[:0]=[str(history),str(history/'src')]
+        os.chdir(history)
+        from worldsim.config import make_manifest
+        from worldsim.storage import RunStore
+        from worldsim.application import simulate
+        out=[]
+        for f in [1,.7,.4]:
+            with tempfile.TemporaryDirectory() as d:
+                with RunStore.create(d,make_manifest(seed=73,provinces=24,overrides={'food_yield':f})) as s:
+                    initial=int(s.load_state().arrays['cohorts'].sum())
+                    r=simulate(s,100)
+                    out.append([f,initial,r['population'],s.validate(deep=True)['ok']])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
