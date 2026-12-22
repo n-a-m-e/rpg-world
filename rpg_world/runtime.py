@@ -267,17 +267,66 @@ class Scheduler(Loop):
         result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=data(c,'select payload from explore_minds where actor=?',(actor,))['needs'])
         self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
 
+def daily_meal_probe(scheduler, base, db, actor):
+    """Five explicit day/meal trials on a disposable, installed scheduler checkpoint.
+
+    Historical verification only: request a feasible meal instead of silently
+    substituting whatever activity the autonomous scheduler prefers. Day and
+    meal are separate transactions, matching the original two-process driver.
+    """
+    if not Path(base).is_file():raise FileNotFoundError(base)
+    backup(base,db)
+    with connect(db) as c:
+        if not row(c,"select 1 from sqlite_master where name='sched_config'"):
+            raise ValueError('Daily meal probe requires an installed scheduler checkpoint')
+        if row(c,"select 1 from sqlite_master where name='work_config'"):
+            raise ValueError('Daily meal probe requires a scheduler-only checkpoint')
+        if not row(c,'select 1 from sched_roster where actor=?',(actor,)):
+            raise ValueError('Actor is not in the scheduler roster')
+        ids=[f'daily-meal-probe:{i}' for i in range(5)]
+        if any(scheduler.action_exists(c,action) for action in ids):
+            raise ValueError('Probe action IDs already exist in parent checkpoint')
+        scheduler.check(c)
+    decide=scheduler.decide
+    def request_meal(c,a):
+        d=decide(c,a)
+        if 'meal' not in d['scores'] or not d['meal']:
+            raise ValueError('No feasible meal candidate for probe actor')
+        return dict(d,autonomous_selected=d['selected'],selected='meal')
+    for i,action in enumerate(ids,1):
+        with connect(db) as c:
+            c.execute('begin immediate')
+            before=scheduler.clock(c)
+            # Historical day: sixteen hours awake, eight hours asleep.
+            scheduler.advance(c,32)
+            scheduler.advance(c,16,sleep_actor=actor)
+            assert scheduler.clock(c)==before+48
+            scheduler.check(c)
+        with connect(db) as c:
+            c.execute('begin immediate')
+            with patch.object(scheduler,'decide',request_meal):
+                out=scheduler.step(c,action,actor)
+            if out['selected']!='meal' or out['outcome']['status']!='completed':
+                raise ValueError(f"Probe meal did not complete: {out['outcome']['status']}")
+            assert out['outcome']['food_consumed']==1 and out['outcome']['coin_conserved']
+            scheduler.check(c)
+            checkpoint=dict(cycle=i,tick=scheduler.clock(c),day=scheduler.sim.current_day(c))
+        print('CHECKPOINT',dump(checkpoint),flush=True)
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True)
     st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--dc',type=int,default=12)
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
+    probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
     s.add_parser('verify');a=p.parse_args();S=Scheduler(a.sources)
-    if a.cmd!='install' and Path(a.db).exists():
+    if a.cmd not in ('install','daily-meal-probe') and Path(a.db).exists():
         with connect(a.db) as c:
             if row(c,"select 1 from sqlite_master where name='work_config'"):
                 p.error('Use work.py for this campaign; old scheduler CLI is disabled.')
-    if a.cmd=='install':
+    if a.cmd=='daily-meal-probe':
+        daily_meal_probe(S,a.base,a.db,a.actor)
+    elif a.cmd=='install':
         backup(a.base,a.db)
         with connect(a.db) as c:S.install(c);print(dump({'tick':S.clock(c),'parent':val(c,'select parent_checksum from sched_config')}))
     elif a.cmd=='step':
