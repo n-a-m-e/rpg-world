@@ -24,6 +24,13 @@ def goblets_population_benchmark(root):
     """Compare native population outcomes with and without predators in isolation."""
     return run_worker(root, 'goblets_population_benchmark', {})
 
+def disease_progression_benchmark(root):
+    """Replay the historical fictional fever scenario in an isolated worker."""
+    return run_worker(root, 'disease_progression', {
+        'seed': 7, 'parameters': ['fictional_fever', 1, .5, .5, .01],
+        'options': {'asymptomatic_chance': 0}, 'elapsed_days': 7,
+    })
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
