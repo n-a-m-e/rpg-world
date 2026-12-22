@@ -1,0 +1,311 @@
+"""One durable scheduler on the saved exploration campaign.
+Caerness owns calendar/location/commerce; the sole subday clock is explore_clock.
+Aevum owns integrated actors' need snapshots; PopSim/Questless are transient projections.
+"""
+from __future__ import annotations
+import argparse,contextlib,copy,io,json,sqlite3,sys,tempfile
+from dataclasses import asdict
+from pathlib import Path
+from unittest.mock import patch
+from loop import Loop,backup,connect,data,digest,dump,integrity,row,sha,val
+
+SCHEMA="""
+create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
+create table if not exists sched_config(id integer primary key check(id=1),next_actor integer references actors(id),parent_checksum text not null);
+create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
+create table if not exists sched_actions(id text primary key,actor integer references actors(id),tick_before integer,decision text not null,result text);
+create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
+create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
+create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
+create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
+"""
+class Scheduler(Loop):
+    def __init__(self,sources):
+        super().__init__(sources)
+        sys.path.insert(0,str(next(self.sources.glob('questless-*'))/'src'))
+        from questless.sim.ledger import Ledger,Asset
+        from engine import simulation,agriculture,merchant
+        from popsim.people import new_person,goal,RECOVERY
+        from popsim.planning import BoundedPlanner,PerceivedState,initial,expand
+        from popsim.resources import Economy
+        from popsim.primitives import available
+        from aevum.axiom.resolution import apply_sleep_need_recovery,resolve_self_directed_action
+        from aevum.character.decision import record_recent_action
+        from onesim.tom import note_perception
+        self.Ledger=Ledger;self.Asset=Asset;self.sim=simulation;self.agriculture=agriculture;self.merchant=merchant
+        self.new_person=new_person;self.goal=goal;self.recovery=RECOVERY
+        self.planner=BoundedPlanner();self.View=PerceivedState;self.initial=initial;self.expand=expand;self.Economy=Economy;self.available=available
+        self.sleep=apply_sleep_need_recovery;self.resolve_action=resolve_self_directed_action;self.recent=record_recent_action;self.note=note_perception
+    def install(self,c):
+        if row(c,"select 1 from sqlite_master where name='sched_config'"):
+            self.check(c);return
+        parent=digest(c)
+        assert self.clock(c)//48==self.sim.current_day(c)
+        c.executescript(SCHEMA)
+        c.execute('begin immediate')
+        for actor,cash,food in [(142,4,8),(645,12,0)]:
+            loc=val(c,'select current_location_id from actors where id=?',(actor,))
+            name=val(c,'select name from actors where id=?',(actor,))
+            day=self.sim.current_day(c)
+            # Explicit calibration, not a fictitious restoration of day-313 enterprises.
+            # Native enterprise/stock are the ONLY account balances after initialization.
+            enterprise=c.execute("insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,cash,capital,metadata_json,created_day,updated_day) values(?,?,?,?,?,?,?,?,?)",
+                (f'{name} - integration provisioning account','shop',actor,loc,cash,0,dump({'authority':'TEST_CALIBRATION','purpose':'controlled shared chain fixture'}),day,day)).lastrowid
+            self.agriculture._stock_upsert(c,enterprise,loc,2,food,day)
+            c.execute('insert into sched_accounts values(?,?,2)',(actor,enterprise));c.execute('insert into sched_roster values(?,?)',(actor,self.clock(c)))
+        c.execute('insert into sched_config values(1,645,?)',(parent,));self.check(c);c.commit()
+    def check(self,c):
+        integrity(c);tick=self.clock(c)
+        assert tick//48==self.sim.current_day(c)
+        assert all(t==tick for t, in c.execute('select observed_tick from sched_roster'))
+        assert not c.execute('select 1 from sched_accounts a join civilian_enterprises e on e.id=a.enterprise where e.owner_actor_id<>a.actor or e.cash<0').fetchall()
+        for actor,p,h in c.execute('select actor,memory,sha256 from explore_memory'):
+            assert sha(p)==h
+    def advance(self,c,n,sleep_actor=None,skip_actor=None):
+        if not isinstance(n,int) or n<0:raise ValueError('Invalid time advance')
+        old=self.clock(c);new=old+n
+        assert self.sim.current_day(c)==old//48
+        # Every crossing invokes the native full-world day scheduler once. No shadow calendar.
+        for day in range(old//48+1,new//48+1):
+            if row(c,'select 1 from explore_position'):raise ValueError('Midnight while interior movement active; split activity at boundary')
+            events=self.sim.advance_connection(c,1)
+            assert self.sim.current_day(c)==day
+            c.execute('insert into sched_clock_events values(?,?,?)',(day*48,day,len(events)))
+        c.execute('update explore_clock set tick=?',(new,))
+        for a,p in c.execute('select actor,payload from explore_minds').fetchall():
+            if a==skip_actor:continue
+            ch=json.loads(p)
+            (self.sleep if a==sleep_actor else self.api.apply_awake_need_drift)(ch,n/2)
+            c.execute('update explore_minds set payload=? where actor=?',(dump(ch),a))
+        c.execute('update sched_roster set observed_tick=?',(new,))
+    def accounts(self,c):
+        out={}
+        for a,e,g in c.execute('select actor,enterprise,food_good from sched_accounts order by actor'):
+            cash,loc=tuple(row(c,'select cash,location_id from civilian_enterprises where id=?',(e,)))
+            food=val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=? and location_id=?',(e,g,loc))
+            # Disallow fractional native balances rather than rounding or overwriting them.
+            if cash!=int(cash) or food!=int(food):raise ValueError('Fractional accounting requires explicit unit conversion')
+            out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
+        return out
+    def partners(self,c,actor):
+        loc=val(c,'select current_location_id from actors where id=?',(actor,))
+        return [r[0] for r in c.execute("""select distinct a.id from kinship_links k join actors a on a.id=k.actor_b_id where k.actor_a_id=? and k.ended_day is null and a.current_location_id=? and a.status='active' order by a.id""",(actor,loc))]
+    def market_filter(self):return ''
+    def meal_view(self,c,actor,accounts):
+        me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
+        sellers=[a for a,v in sorted(accounts.items()) if a!=actor and v['location']==loc==val(c,'select current_location_id from actors where id=?',(a,)) and v['food']>=2]
+        seller=({'actor':sellers[0],**accounts[sellers[0]]} if sellers else None)
+        if seller is None and not me['food']:
+            # A locally observed native commercial stock lot, not newly minted food.
+            # Whole-unit planning is separate from the untouched fractional residue.
+            native=row(c,"select e.id,e.cash,s.quantity,s.id from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id where s.location_id=? and e.location_id=? and s.good_id=? and s.quantity>=2 and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "+self.market_filter()+" order by e.id,s.id limit 1",(loc,loc,me['good']))
+            if native:
+                seller=dict(actor=None,enterprise=native[0],cash=int(native[1]),food=int(native[2]),native_cash=native[1],native_food=native[2],stock_id=native[3],good=me['good'],location=loc)
+        if me['location']!=loc or (not me['food'] and (seller is None or me['cash']<4)):return None
+        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
+        p=self.new_person(str(actor));p['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue'])
+        tick=self.clock(c)
+        vals={'cash':me['cash'],'food':me['food'],'raw':0,'position':'bakery','shop_stock':seller['food'] if seller else 0,'household_food':0,'worker':False}
+        knowledge={k:{'value':v,'tick':tick,'source':'current native SQL observation at colocated market','confidence':1} for k,v in vals.items()}
+        rec=['purchase','prepare']
+        v=self.View(str(actor),tick,p['condition'],knowledge,[self.goal(str(actor),'nourishment','hunger',90,100,priority=10)],p['preferences'],rec,3,p['routine'],{'due':tick+100,'fulfilled':True})
+        plan=self.planner.choose(v,horizon=3)
+        selected=plan['selected']
+        if selected is None or selected['steps'][-1]['recipe']!='prepare':
+            return None
+        return seller,v,selected
+    def decide(self,c,actor):
+        ch=data(c,'select payload from explore_minds where actor=?',(actor,));loc=val(c,'select current_location_id from actors where id=?',(actor,))
+        actions=[dict(name='idle',action_type='rest',satisfies={})]
+        if ch['needs']['fatigue']>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
+        for oid,p,claim in c.execute("select id,payload,claim from explore_objectives where actor=? and status='pending' order by id",(actor,)):
+            o=json.loads(p);belief=row(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,claim))
+            if belief and belief[0]=='accepts' and loc==val(c,'select parent_location_id from locations where id=?',(o['site'],)):
+                actions.append(dict(name=oid,action_type='train',satisfies={'training_drive':40}))
+        # Discover candidate maps from the actor's own prior room observations, not unseen rooms.
+        # Offer at most one unsent map per source–recipient–room; the recipient then decides independently.
+        survey={}
+        for site,room in c.execute('select distinct site,room from explore_visits where actor=? order by site,room',(actor,)):
+            if loc!=val(c,'select parent_location_id from locations where id=?',(site,)):continue
+            for peer, in c.execute('select actor from sched_roster where actor<>? order by actor',(actor,)):
+                if val(c,'select current_location_id from actors where id=?',(peer,))!=loc:continue
+                if row(c,'select 1 from explore_reports r join explore_maps m on m.id=r.map_id where r.source=? and r.recipient=? and m.site=? and m.room=?',(actor,peer,site,room)):continue
+                name=f'survey:{site}:{room}:{peer}';survey[name]={'site':site,'room':room,'peer':peer}
+                actions.append(dict(name=name,action_type='train',satisfies={'training_drive':30}))
+        family=self.partners(c,actor)
+        if family and ch['needs']['family_responsibility']>=10:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
+        acc=self.accounts(c);meal=self.meal_view(c,actor,acc)
+        if meal and ch['needs']['hunger']>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
+        # Restore learned action preference from the SAME actor's Maxim memory.
+        prefs=dict(ch.get('activity_preferences',{}));memory=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+        if memory:
+            assert sha(memory[0])==memory[1];n=self.api.NAc()
+            with tempfile.TemporaryDirectory() as d:
+                p=Path(d)/'n.json';p.write_bytes(memory[0]);n.load(str(p),apply_decay=False)
+            for key,sig in [('prepare','meal:prepared'),('family_duty','family:duty')]:
+                links=n.get_links_for_event(sig)
+                if links:prefs[key]=100*links[0].predicted_value
+        ch['activity_preferences']=prefs
+        tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
+        scores={a['name']:self.api.score_self_directed_action(ch,world,a)['score'] for a in actions}
+        # Idle is a fallback, not a scored rest action with phantom rewards.
+        scores['idle']=-100
+        selected=max(scores,key=lambda k:(scores[k],k))
+        return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(val(c,'select payload from explore_minds where actor=?',(actor,))),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
+    def learn(self,c,action,actor,signature):
+        n=self.api.NAc();prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'mem.json'
+            if prior:
+                assert sha(prior[0])==prior[1];p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
+            clock=self.clock(c)*1800
+            with patch('time.time',return_value=clock):
+                v=n.observe(event_type='action',event_signature=signature,outcome_type='result',outcome_signature='completed',outcome_valence=self.api.Valence.POSITIVE,delta_seconds=0).predicted_value
+                n.get_links_for_event(signature)[0].last_observed=clock;n.save(str(p),overwrite=True)
+            blob=p.read_bytes()
+        h=sha(blob);c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256',(actor,blob,h))
+        c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,signature,v,h));return v
+    def reward_need(self,c,actor,need,amount,activity,duration=0.5):
+        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
+        ch['needs'][need]=round(max(0,ch['needs'][need]-amount),2)
+        t=self.clock(c);self.recent(ch,{'day':t//48,'hour':t%48/2},activity,duration)
+        c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor))
+    def meal(self,c,action,actor,decision):
+        acc=self.accounts(c);me=acc[actor];loc=decision['location'];seller,view,plan=self.meal_view(c,actor,acc)
+        assert plan==decision['meal'] and seller==decision['meal_seller']
+        ledger=self.Ledger();A=self.Asset
+        for a,v in acc.items():ledger.open_account(str(a),{A.COIN:v['cash'],A.FOOD:v['food']})
+        market_key=None
+        if seller is not None and seller['actor'] is None:
+            market_key=f"market:{seller['enterprise']}"
+            ledger.open_account(market_key,{A.COIN:seller['cash'],A.FOOD:seller['food']})
+        seller_key=(str(seller['actor']) if seller and seller['actor'] is not None else market_key)
+        ledger.seal();start_coin=ledger.total(A.COIN);start_food=ledger.total(A.FOOD);state=self.initial(view);before=copy.deepcopy(acc);line=[]
+        for step in plan['steps']:
+            if val(c,'select current_location_id from actors where id=?',(actor,))!=loc:raise ValueError('Actor moved; invalidate plan')
+            state,error=self.expand(view,state,step,3)
+            if not state:raise ValueError(error)
+            kind=step['recipe'];tick=self.clock(c);day=tick//48;contract=None
+            if kind=='purchase':
+                assert seller and seller_key and seller['food']>=2
+                if seller['actor'] is not None:
+                    assert self.accounts(c)[seller['actor']]['food']>=2 and val(c,'select current_location_id from actors where id=?',(seller['actor'],))==loc
+                other=seller
+                sid=val(c,'select id from commercial_stock where enterprise_id=? and location_id=? and good_id=?',(other['enterprise'],loc,other['good']))
+                assert val(c,'select quantity from commercial_stock where id=?',(sid,))>=2
+                ledger.transfer(str(actor),seller_key,A.COIN,4,tick=tick,reason=action);ledger.transfer(seller_key,str(actor),A.FOOD,2,tick=tick,reason=action)
+                offer=self.merchant.create_trade_offer(c,other['enterprise'],sid,2,2,metadata={'integration_action':action})
+                self.merchant.observe_trade_offer(c,me['enterprise'],actor,offer)
+                contract=self.merchant.create_trade_contract(c,me['enterprise'],offer,2,metadata={'integration_action':action})
+                self.merchant.dispatch_trade_contract(c,contract)
+                assert val(c,'select status from merchant_trade_contracts where id=?',(contract,))=='fulfilled'
+            elif kind=='prepare':
+                ledger.consume(str(actor),A.FOOD,1,tick=tick,reason=action)
+                self.agriculture._stock_upsert(c,me['enterprise'],loc,me['good'],-1,day)
+                self.reward_need(c,actor,'hunger',self.recovery['prepare'][1],'prepare')
+            else:raise AssertionError(kind)
+            ledger.check_conservation()
+            current=self.accounts(c)
+            # PopSim projected quantities and Questless ledger agree with native balances.
+            assert current[actor]['food']==state['food'] and current[actor]['cash']==state['cash']
+            ext=None
+            if seller and seller['actor'] is not None:assert current[seller['actor']]['food']==state['shop_stock']
+            if market_key:
+                actual_food=val(c,'select quantity from commercial_stock where id=?',(seller['stock_id'],))
+                actual_cash=val(c,'select cash from civilian_enterprises where id=?',(seller['enterprise'],))
+                assert int(actual_food)==state['shop_stock']==ledger.balance(market_key,A.FOOD)
+                assert int(actual_cash)==ledger.balance(market_key,A.COIN)
+                assert abs((actual_food-int(actual_food))-(seller['native_food']-seller['food']))<1e-8
+                assert abs((actual_cash-int(actual_cash))-(seller['native_cash']-seller['cash']))<1e-8
+                ext=dict(enterprise=seller['enterprise'],food=actual_food,cash=actual_cash)
+            econ=self.Economy()
+            for a,v in current.items():
+                assert v['food']==ledger.balance(str(a),A.FOOD) and v['cash']==ledger.balance(str(a),A.COIN)
+                key=f'food:{a}';econ.holdings[key]=dict(id=key,owner=str(a),resource='food',quantity=v['food'],location=str(v['location']),carrier=None)
+                assert self.available(econ,key)==v['food']
+            line.append(dict(recipe=kind,tick=tick,balances=current,forecast_food=state['food'],forecast_cash=state['cash'],native_contract=contract,external_supplier=ext))
+            self.advance(c,1)
+        assert ledger.total(A.COIN)==start_coin and ledger.total(A.FOOD)==start_food-1
+        for seq,entry in enumerate(ledger.journal):
+            if str(entry.kind)=='genesis':continue
+            c.execute('insert into sched_economy_journal values(?,?,?)',(action,seq,dump(asdict(entry))))
+        prediction=self.learn(c,action,actor,'meal:prepared')
+        return dict(status='completed',chain=line,before=before,after=self.accounts(c),coin_conserved=True,food_consumed=1,learning=prediction)
+    def family(self,c,action,actor,decision):
+        kin=self.partners(c,actor)
+        if not kin:return dict(status='invalidated',reason='kin no longer colocated')
+        tick=self.clock(c);ch=data(c,'select payload from explore_minds where actor=?',(actor,));ch['name']=val(c,'select name from actors where id=?',(actor,))
+        world={'day':tick//48,'hour':tick%48//2}
+        with contextlib.redirect_stdout(io.StringIO()):
+            outcome=self.resolve_action(world,ch,{'action':'family','action_type':'family_duty','action_data':{'satisfies':{'family_responsibility':40}}})
+        n=int(outcome['duration_hours']*2);self.recent(ch,{'day':tick//48,'hour':tick%48/2},'family_duty',n/2)
+        c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor));self.advance(c,n,skip_actor=actor)
+        loc=val(c,'select current_location_id from actors where id=?',(actor,));name=val(c,'select name from locations where id=?',(loc,))
+        for target in kin:
+            if val(c,'select current_location_id from actors where id=?',(target,))!=loc:continue
+            mem={};self.note(mem,str(target),val(c,'select name from actors where id=?',(target,)),str(loc),name,'unknown','co-location',self.clock(c)//48,self.clock(c)//48)
+            c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,self.clock(c),dump(mem)))
+        event=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'family_duty','Family duty completed',dump({'actor':actor,'kin':kin,'duration_ticks':n}),source_actor_id=actor,location_id=loc,visibility='private'))
+        return dict(status='completed',kin=kin,event=event,learning=self.learn(c,action,actor,'family:duty'),duration=n)
+    def step(self,c,action,actor=None,dc=12):
+        old=row(c,'select actor,decision,result from sched_actions where id=?',(action,))
+        if old:
+            if actor is not None and old[0]!=actor:raise ValueError('conflicting duplicate actor')
+            if json.loads(old[1]).get('dc')!=dc:raise ValueError('conflicting duplicate DC')
+            return json.loads(old[2])
+        actor=actor if actor is not None else val(c,'select next_actor from sched_config')
+        assert row(c,'select 1 from sched_roster where actor=?',(actor,))
+        d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
+        c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
+        length=6 if selected=='family' else 2 if selected=='meal' or (selected.startswith('verify:') or selected.startswith('survey:')) else 1
+        # Plan/review boundary: don't execute an activity with old-day preconditions across midnight.
+        if tick%48+length>=48 and selected!='sleep':
+            self.advance(c,48-tick%48)
+            out={'status':'replan_next_day','reason':'activity would cross day boundary'}
+        elif selected.startswith('verify:'):
+            self._scheduled_decision=d
+            try:out=self.retry(c,'scheduler:'+action,selected,dc=dc)
+            finally:self._scheduled_decision=None
+            if out['status'] in ('confirmed','contradicted'):
+                self.reward_need(c,actor,'training_drive',40,'train',1)
+        elif selected.startswith('survey:'):
+            plan=d['surveys'][selected]
+            out=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=dc,target=plan['room'],defer=True)
+            if out['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
+        elif selected.startswith('work:'):out=self.job_action(c,action,actor,d)
+        elif selected.startswith('social:'):out=self.social_action(c,action,actor,d)
+        elif selected=='market:bid':out=self.market_bid(c,action,actor,d)
+        elif selected=='market:delivery':out=self.food_delivery(c,action,actor,d)
+        elif selected=='aid:collect':out=self.aid_action(c,action,actor,d)
+        elif selected=='meal':out=self.meal(c,action,actor,d)
+        elif selected=='family':out=self.family(c,action,actor,d)
+        elif selected=='sleep':
+            # Single authoritative time passage; sleeping actor uses native sleep recovery.
+            self.advance(c,4,sleep_actor=actor);out=dict(status='completed',duration=4)
+        else:self.advance(c,1);out=dict(status='completed',duration=1)
+        next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
+        c.execute('update sched_config set next_actor=?',(next_actor,))
+        result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=data(c,'select payload from explore_minds where actor=?',(actor,))['needs'])
+        c.execute('update sched_actions set result=? where id=?',(dump(result),action));self.check(c);return json.loads(dump(result))
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
+    i=s.add_parser('install');i.add_argument('--base',required=True)
+    st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--dc',type=int,default=12)
+    r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
+    s.add_parser('verify');a=p.parse_args();S=Scheduler(a.sources)
+    if a.cmd!='install' and Path(a.db).exists():
+        with connect(a.db) as c:
+            if row(c,"select 1 from sqlite_master where name='work_config'"):
+                p.error('Use work.py for this campaign; old scheduler CLI is disabled.')
+    if a.cmd=='install':
+        backup(a.base,a.db)
+        with connect(a.db) as c:S.install(c);print(dump({'tick':S.clock(c),'parent':val(c,'select parent_checksum from sched_config')}))
+    elif a.cmd=='step':
+        with connect(a.db) as c:c.execute('begin immediate');print(dump(S.step(c,a.id,a.actor,a.dc)))
+    elif a.cmd=='run':
+        for i in range(a.count):
+            with connect(a.db) as c:c.execute('begin immediate');print(dump(S.step(c,f'{a.prefix}:{i}')))
+    else:
+        with connect(a.db) as c:S.check(c);print(dump({'digest':digest(c),'tick':S.clock(c),'day':S.sim.current_day(c),'accounts':S.accounts(c),'actions':[json.loads(r[0]) for r in c.execute('select result from sched_actions order by tick_before,id')]}))
+if __name__=='__main__':main()
