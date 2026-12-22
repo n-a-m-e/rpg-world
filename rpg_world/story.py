@@ -299,16 +299,18 @@ class StoryScheduler(WorkScheduler):
         out['contacts']=[dict(r) for r in c.execute('select x.*,i.status,i.resolved_day from story_contacts x join interactions i on i.id=x.interaction order by x.interaction')]
         out['packets']=val(c,'select count(*) from story_packets');return out
 
-def main():
+def main(argv=None):
     p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True)
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
     a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int)
     v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
-    s.add_parser('verify');a=p.parse_args();w=StoryScheduler(a.sources)
+    s.add_parser('verify');a=p.parse_args(argv)
     if a.cmd!='install' and Path(a.db).is_file():
         with connect(a.db) as c:
-            if row(c,"select 1 from sqlite_master where name='supply_config'"):p.error('Use supply.py for this campaign; old story CLI is disabled.')
+            if row(c,"select 1 from sqlite_master where name='news_config'"):p.error('Use python -m rpg_world --layer news for this campaign; story CLI is disabled.')
+            if row(c,"select 1 from sqlite_master where name='supply_config'"):p.error('Use python -m rpg_world --layer supply for this campaign; story CLI is disabled.')
+    w=StoryScheduler(a.sources)
     if a.cmd=='install':
         backup(a.base,a.db)
         with connect(a.db) as c:w.install_story(c);print(dump(w.summary_story(c)))

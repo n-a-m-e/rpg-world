@@ -35,3 +35,16 @@ The supply layer also supports `step ID --actor ACTOR` and
 `view --actor ACTOR`. Its CLI refuses to bypass an installed news layer.
 The default remains `--layer news`. See
 [regional supply migration evidence](../docs/evidence/regional-supply-migration.md).
+
+For a story checkpoint (before regional supply or news), use the canonical
+story module:
+
+```sh
+python -m rpg_world.story --sources SRC --db STORY.db install --base WORK.db
+python -m rpg_world.story --sources SRC --db STORY.db run --count 10 --prefix story
+python -m rpg_world.story --sources SRC --db STORY.db verify
+```
+
+It also supports `step ID --actor ACTOR` and `view --actor ACTOR`. The
+story CLI rejects later-layer checkpoints; select the supply or news layer
+instead. See [story migration evidence](../docs/evidence/story-migration.md).
