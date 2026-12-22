@@ -596,3 +596,41 @@ def advance_material_aging(c,worker,world_time,spawn=(),practices=()):
     payload=dump(result['state'])
     c.execute('insert into material_aging_state values(1,?,?,?) on conflict(id) do update set payload=excluded.payload,sha256=excluded.sha256,world_time=excluded.world_time',(payload,sha(payload),world_time))
     return result['quality']
+
+
+def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,buyer,offer,members,votes,target_stock=5):
+    """Recover the council-gated native trade and independent conservation check.
+
+    The caller owns action receipts and the surrounding transaction.
+    """
+    if not c.in_transaction:raise ValueError('Settlement requires an active transaction')
+    if seller==buyer:raise ValueError('Distinct enterprises required')
+    ids=(seller,buyer)
+    def balances():
+        result={}
+        for i in ids:
+            cash=val(c,'select cash from civilian_enterprises where id=?',(i,))
+            food=val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(i,))
+            if cash!=int(cash) or food!=int(food):raise ValueError('Fractional balances require conversion')
+            result[str(i)]={'coin':int(cash),'food':int(food)}
+        return result
+    before=balances()
+    ledger=ledger_type()
+    for i,b in before.items():ledger.open_account(i,{asset_type(k):v for k,v in b.items()})
+    ledger.seal()
+    vote=worker('council_vote',dict(members=members,votes=votes))
+    price=val(c,'select unit_price from merchant_trade_offers where id=?',(offer,))
+    if price<=0 or price!=int(price):raise ValueError('Invalid whole-unit price')
+    price=int(price)
+    qty=min(max(0,target_stock-before[str(buyer)]['food']),before[str(seller)]['food'],before[str(buyer)]['coin']//price)
+    cid=None
+    if vote=='adopted' and qty:
+        ledger.transfer(str(buyer),str(seller),asset_type.COIN,qty*price,tick=day,reason=key)
+        ledger.transfer(str(seller),str(buyer),asset_type.FOOD,qty,tick=day,reason=key)
+        cid=merchant.create_trade_contract(c,buyer,offer,qty,metadata={'council_receipt':key})
+        merchant.dispatch_trade_contract(c,cid)
+        assert val(c,'select status from merchant_trade_contracts where id=?',(cid,))=='fulfilled'
+    after=balances()
+    assert after=={str(i):{k:ledger.balance(str(i),asset_type(k)) for k in ('coin','food')} for i in ids}
+    assert all(sum(b[k] for b in before.values())==sum(b[k] for b in after.values()) for k in ('coin','food'))
+    return dict(day=day,vote=vote,quantity=qty if cid else 0,contract=cid,before=before,after=after,price=price)

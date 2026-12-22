@@ -87,6 +87,11 @@ def main():
             assert save_aging_state(sim,tmp)
             state={str(p.relative_to(folder)):base64.b64encode(p.read_bytes()).decode('ascii') for p in sorted(folder.rglob('*')) if p.is_file()}
             print(json.dumps(dict(spawned=spawned,quality=quality,state=state)))
+    elif mode=='council_vote':
+        sys.path.insert(0,str(source(root,'Eth*')/'src'))
+        from ethosutra.institutions.grammar import tally
+        ids=v['members']
+        print(json.dumps(tally(SimpleNamespace(agents={i:SimpleNamespace(alive=True) for i in ids}),SimpleNamespace(members=ids,rules={'decision_rule':'majority'}),SimpleNamespace(votes=v['votes']))))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':

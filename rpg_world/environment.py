@@ -362,3 +362,19 @@ def main():
         with connect(a.db) as c:
             integrity(c);print(dump({'digest':digest(c),'runs':[json.loads(r[0]) for r in c.execute('select result from explore_runs order by tick,id')]}))
 if __name__=='__main__':main()
+
+
+def start_expedition(c,ecology,actors,target,metadata):
+    """Start native travel plans without independently advancing the world clock."""
+    if not c.in_transaction:raise ValueError('Expedition requires an active transaction')
+    if not actors or len(set(actors))!=len(actors):raise ValueError('Invalid expedition roster')
+    for actor in actors:
+        origin=val(c,'select current_location_id from actors where id=?',(actor,))
+        if not ecology.find_route_path(c,origin,target):raise ValueError('No expedition route')
+    return {actor:ecology.start_travel(c,'actor',actor,target,metadata=metadata) for actor in actors}
+
+
+def expedition_progress(c,plans):
+    """Read actual travel progress; never manufacture arrival."""
+    rows=[dict(row(c,'select * from travel_plans where id=?',(pid,))) for pid in plans.values()]
+    return {'plans':rows,'arrived':all(r['status']=='arrived' for r in rows)}
