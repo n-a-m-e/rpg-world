@@ -1,0 +1,275 @@
+{
+  "complete": false,
+  "files": [
+    {
+      "name": "unified-discovery-results.zip",
+      "bytes": 5492,
+      "created": "2026-12-21T22:12:18.013400+00:00"
+    },
+    {
+      "name": "Caerness-unified-discovery-results.zip",
+      "bytes": 5492,
+      "created": "2026-12-21T22:11:43+00:00"
+    },
+    {
+      "name": "unified-politics-results.zip",
+      "bytes": 7055,
+      "created": "2026-12-21T22:10:39.062795+00:00"
+    },
+    {
+      "name": "unified-explore-results.zip",
+      "bytes": 6420,
+      "created": "2026-12-21T22:09:09.924483+00:00"
+    },
+    {
+      "name": "Caerness-unified-explore-results.zip",
+      "bytes": 6420,
+      "created": "2026-12-21T22:08:48+00:00"
+    },
+    {
+      "name": "unified-evidence-results.zip",
+      "bytes": 2662,
+      "created": "2026-12-21T22:06:49.636141+00:00"
+    },
+    {
+      "name": "unified-social-results.zip",
+      "bytes": 4661,
+      "created": "2026-12-21T22:05:38.712020+00:00"
+    },
+    {
+      "name": "unified-plan-results.zip",
+      "bytes": 5576,
+      "created": "2026-12-21T22:04:21.453416+00:00"
+    },
+    {
+      "name": "Caerness-unified-plan-results.zip",
+      "bytes": 5576,
+      "created": "2026-12-21T22:04:01+00:00"
+    },
+    {
+      "name": "Caerness-native-atomic-results.zip",
+      "bytes": 5653,
+      "created": "2026-12-21T22:02:27+00:00"
+    },
+    {
+      "name": "Caerness-checkpoint-atomic-results.zip",
+      "bytes": 2033,
+      "created": "2026-12-21T22:00:41+00:00"
+    },
+    {
+      "name": "unified-checkpoint-results.zip",
+      "bytes": 6061,
+      "created": "2026-12-21T21:59:40.211740+00:00"
+    },
+    {
+      "name": "Caerness-unified-checkpoint-results.zip",
+      "bytes": 6061,
+      "created": "2026-12-21T21:59:03+00:00"
+    },
+    {
+      "name": "Caerness-dispute-followup-results.zip",
+      "bytes": 2234,
+      "created": "2026-12-21T21:50:51+00:00"
+    },
+    {
+      "name": "Caerness-confront-results.zip",
+      "bytes": 4290,
+      "created": "2026-12-21T21:49:17+00:00"
+    },
+    {
+      "name": "Caerness-source-choice-results.zip",
+      "bytes": 4705,
+      "created": "2026-12-21T21:48:02+00:00"
+    },
+    {
+      "name": "Caerness-search-replan-results.zip",
+      "bytes": 4492,
+      "created": "2026-12-21T21:46:38+00:00"
+    },
+    {
+      "name": "Caerness-false-journey-results.zip",
+      "bytes": 4950,
+      "created": "2026-12-21T21:45:06+00:00"
+    },
+    {
+      "name": "Caerness-deception-results.zip",
+      "bytes": 4171,
+      "created": "2026-12-21T21:43:32+00:00"
+    },
+    {
+      "name": "Caerness-informant-learning-results.zip",
+      "bytes": 4764,
+      "created": "2026-12-21T21:42:14+00:00"
+    },
+    {
+      "name": "Caerness-search-lead-results.zip",
+      "bytes": 3174,
+      "created": "2026-12-21T21:41:10+00:00"
+    },
+    {
+      "name": "Caerness-witness-revisit-results.zip",
+      "bytes": 2696,
+      "created": "2026-12-21T21:39:47+00:00"
+    },
+    {
+      "name": "Caerness-injury-mystery-results.zip",
+      "bytes": 3327,
+      "created": "2026-12-21T21:38:28+00:00"
+    },
+    {
+      "name": "Caerness-replan-results.zip",
+      "bytes": 5631,
+      "created": "2026-12-21T21:37:05+00:00"
+    },
+    {
+      "name": "Caerness-health-adaptation-results.zip",
+      "bytes": 3511,
+      "created": "2026-12-21T21:35:51+00:00"
+    },
+    {
+      "name": "Caerness-physical-expedition-results.zip",
+      "bytes": 2896,
+      "created": "2026-12-21T21:30:21+00:00"
+    },
+    {
+      "name": "Caerness-invitation-results.zip",
+      "bytes": 7269,
+      "created": "2026-12-21T21:28:55+00:00"
+    },
+    {
+      "name": "Caerness-party-corrected-results.zip",
+      "bytes": 4108,
+      "created": "2026-12-21T21:27:45+00:00"
+    },
+    {
+      "name": "Caerness-party-value-sweep-results.zip",
+      "bytes": 4054,
+      "created": "2026-12-21T21:26:48+00:00"
+    },
+    {
+      "name": "Caerness-skill-sweep-results.zip",
+      "bytes": 1707,
+      "created": "2026-12-21T21:25:19+00:00"
+    },
+    {
+      "name": "Caerness-interdependence-results.zip",
+      "bytes": 3754,
+      "created": "2026-12-21T21:24:18+00:00"
+    },
+    {
+      "name": "Caerness-joint-procurement-results.zip",
+      "bytes": 2799,
+      "created": "2026-12-21T21:23:09+00:00"
+    },
+    {
+      "name": "Caerness-cooperation-results.zip",
+      "bytes": 6001,
+      "created": "2026-12-21T21:22:00+00:00"
+    },
+    {
+      "name": "Caerness-quest-reconcile-results.zip",
+      "bytes": 2347,
+      "created": "2026-12-21T21:20:45+00:00"
+    },
+    {
+      "name": "Caerness-quest-compete-results.zip",
+      "bytes": 7724,
+      "created": "2026-12-21T21:19:38+00:00"
+    },
+    {
+      "name": "Caerness-quest-lifecycle-results.zip",
+      "bytes": 4866,
+      "created": "2026-12-21T21:17:44+00:00"
+    },
+    {
+      "name": "Caerness-quest-bridge-results.zip",
+      "bytes": 5321,
+      "created": "2026-12-21T21:15:46+00:00"
+    },
+    {
+      "name": "Caerness-buyer-response-results.zip",
+      "bytes": 5130,
+      "created": "2026-12-21T21:14:32+00:00"
+    },
+    {
+      "name": "Caerness-loyalty-trade-results.zip",
+      "bytes": 2783,
+      "created": "2026-12-21T21:12:56+00:00"
+    },
+    {
+      "name": "Caerness-delayed-correction-results.zip",
+      "bytes": 6023,
+      "created": "2026-12-21T21:11:38+00:00"
+    },
+    {
+      "name": "Caerness-rumor-feedback-results.zip",
+      "bytes": 5372,
+      "created": "2026-12-21T21:07:48+00:00"
+    },
+    {
+      "name": "Caerness-rumor-action-code-results.zip",
+      "bytes": 3258,
+      "created": "2026-12-21T21:02:33+00:00"
+    },
+    {
+      "name": "Caerness-rumor-branch-code-results.zip",
+      "bytes": 7328,
+      "created": "2026-12-21T21:01:06+00:00"
+    },
+    {
+      "name": "Caerness-rivalry-learning-code-results.zip",
+      "bytes": 6868,
+      "created": "2026-12-21T20:59:03+00:00"
+    },
+    {
+      "name": "Caerness-political-learning-code-results.zip",
+      "bytes": 4691,
+      "created": "2026-12-21T15:06:34+00:00"
+    },
+    {
+      "name": "Caerness-drama-feedback-code-results.zip",
+      "bytes": 5871,
+      "created": "2026-12-21T15:04:59+00:00"
+    },
+    {
+      "name": "Caerness-drama-causal-code-results.zip",
+      "bytes": 7606,
+      "created": "2026-12-21T15:03:22+00:00"
+    },
+    {
+      "name": "Caerness-drama-stack-code-results.zip",
+      "bytes": 5413,
+      "created": "2026-12-21T14:59:12+00:00"
+    },
+    {
+      "name": "Caerness-campaign90-code-results.zip",
+      "bytes": 129913,
+      "created": "2026-12-21T14:50:03+00:00"
+    },
+    {
+      "name": "Caerness-story-stack-code-results.zip",
+      "bytes": 8044,
+      "created": "2026-12-21T14:47:22+00:00"
+    },
+    {
+      "name": "Caerness-navigation-chain-code-results.zip",
+      "bytes": 3931,
+      "created": "2026-12-21T14:41:02+00:00"
+    },
+    {
+      "name": "Caerness-access-chain-code-results.zip",
+      "bytes": 3683,
+      "created": "2026-12-21T14:39:10+00:00"
+    },
+    {
+      "name": "Caerness-witness-chain-code-results.zip",
+      "bytes": 3755,
+      "created": "2026-12-21T14:37:16+00:00"
+    },
+    {
+      "name": "Caerness-provenance-chain-code-results.zip",
+      "bytes": 3184,
+      "created": "2026-12-21T14:35:23+00:00"
+    }
+  ]
+}
