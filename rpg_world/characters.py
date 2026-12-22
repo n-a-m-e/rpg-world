@@ -163,3 +163,21 @@ def partner_expectation(memory,target):
     links=memory.get_links_for_event(f'partner:{target}')
     total=sum(x.observation_count for x in links)
     return sum(x.predicted_value*x.observation_count for x in links)/total if total else .5
+
+
+def procurement_candidates(runtime,world,candidates):
+    """Recover competitive procurement choice from native Aevum scores.
+
+    Candidates are eligible actors with current character projections and
+    learned work expectations. No contract is awarded by this read-only step.
+    """
+    results=[]
+    for actor,character,prediction in candidates:
+        projected=learned_activity_preferences(character['activity_preferences'],'work',prediction)
+        ch={**character,'activity_preferences':projected}
+        actions=[{'name':'quest','action_type':'work','satisfies':{'hunger':40}},{'name':'family','action_type':'family_duty','satisfies':{'connection':40}}]
+        scores={a['name']:runtime.score_action(ch,world,a) for a in actions}
+        results.append(dict(actor=actor,scores=scores,choice=max(scores,key=scores.get)))
+    eligible=[r for r in results if r['choice']=='quest']
+    winner=max(eligible,key=lambda r:(r['scores']['quest']-r['scores']['family'],-r['actor']))['actor'] if eligible else None
+    return dict(candidates=results,winner=winner)

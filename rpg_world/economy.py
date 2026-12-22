@@ -663,3 +663,14 @@ def competing_buyer_scores(runtime,character,world,memory,offers):
         action={'name':str(target),'action_type':'socialize','satisfies':{'connection':40,'hunger':price*4}}
         scores.append((runtime.score_action(projected,world,action),target,price))
     return sorted(scores,reverse=True)
+
+
+def competitive_procurement(c,opportunity,proposer,winner,contract_id,quantity,reward,good):
+    """Present a native procurement proposal; acceptance remains a separate action."""
+    if not c.in_transaction:raise ValueError('Procurement requires an active transaction')
+    if winner is None:return None
+    if quantity<=0 or reward<0:raise ValueError('Invalid procurement terms')
+    pid=opportunity.create_proposal(c,proposer,'commission','trade',f'Competitive procurement {contract_id}',target_actor_id=winner,metadata={'external_contract':contract_id,'quantity':quantity,'reward':reward})
+    opportunity.add_term(c,pid,'supply_commitment',value={'quantity':quantity,'good':good,'external_contract':contract_id})
+    iid=opportunity.present_proposal(c,pid)
+    return dict(proposal=pid,interaction=iid,actor=winner)

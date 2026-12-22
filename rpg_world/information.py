@@ -327,3 +327,21 @@ def transmit_map_report(runtime,c,rumor_type,map_id,recorded,room,sender,recipie
     cid=EvidenceOperations.create_claim(runtime,c,'map-report:'+str(map_id),content)
     eid,belief=EvidenceOperations.publish_evidence(runtime,c,cid,dict(evidence_kind='testimony',summary=received.content,reliability=received.confidence_level,source_actor_id=sender),recipient,{})
     return dict(id=key,map=map_id,sender=sender,recipient=recipient,tick=tick,content=received.content,confidence=received.confidence_level,heard_by=sorted(received.heard_by),depth=received.spread_count,claim=cid,evidence=eid,belief=belief.as_dict(),direct_observation=False)
+
+
+def search_replan(runtime,c,actor,character,world,expectation,local_sources):
+    """Recover return/stop/ask-local choices after a failed search.
+
+    Only currently co-located sources supplied by the caller are considered.
+    """
+    location=val(c,'select current_location_id from actors where id=?',(actor,))
+    candidates=[('return',expectation,None),('stop',.5,None)]
+    for source in sorted(set(local_sources)):
+        if source!=actor and location is not None and val(c,'select current_location_id from actors where id=?',(source,))==location:
+            candidates.append(('ask_local',.5,source))
+    results=[]
+    for label,pref,target in candidates:
+        ch={**character,'activity_preferences':{**character['activity_preferences'],'socialize':100*pref}}
+        action={'name':label,'action_type':'family_duty' if label=='stop' else 'socialize','satisfies':{'family_responsibility' if label=='stop' else 'connection':40}}
+        results.append(dict(choice=label,target=target,score=runtime.score_action(ch,world,action)))
+    return dict(candidates=results,selected=max(results,key=lambda r:r['score']))
