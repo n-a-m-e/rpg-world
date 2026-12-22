@@ -399,51 +399,32 @@ def reconstruct_received_map(runtime,c,actor,report,skill=100):
     return dict(map=mid,actor=actor,room=room,recorded=recorded,confidence=belief[1],direct_observation=False,claim=report['claim'],source_report=report['id'],skill=skill)
 
 
-def register_map_objective(c,objective):
-    """Persist a derived objective once, without resetting completed objectives."""
+def register_map_objective(c,run,map_id,actor,claim,payload):
+    """Register once in the original exploration objective store."""
     if not c.in_transaction:raise ValueError('Objective registration requires an active transaction')
-    if objective is None:return None
-    c.execute('create table if not exists map_verification_objectives(actor integer references actors(id),map_id text,payload text not null,primary key(actor,map_id))')
-    key=(objective['actor'],str(objective['map']))
-    old=row(c,'select payload from map_verification_objectives where actor=? and map_id=?',key)
-    if old:return json.loads(old[0])
-    c.execute('insert into map_verification_objectives values(?,?,?)',(*key,dump(objective)))
-    return objective
+    oid='verify:'+str(map_id)
+    old=row(c,'select run,map_id,actor,claim,payload from explore_objectives where id=?',(oid,))
+    expected=(run,map_id,actor,claim,dump(payload))
+    if old:
+        if tuple(old)!=expected:raise ValueError('Objective identity reused')
+    else:
+        c.execute('insert into explore_objectives values(?,?,?,?,?,?,?)',(oid,run,map_id,actor,claim,'pending',dump(payload)))
+    return oid
 
 
 def pending_map_objectives(c,actor):
-    """Read only pending objectives still supported by the actor's beliefs."""
-    if not row(c,"select 1 from sqlite_master where type='table' and name='map_verification_objectives'"):return []
-    return [json.loads(raw) for raw, in c.execute("""select o.payload from map_verification_objectives o join actor_beliefs b on b.actor_id=o.actor and b.claim_id=json_extract(o.payload,'$.claim') where o.actor=? and b.stance='accepts' and json_extract(o.payload,'$.status')='pending' order by o.map_id""",(actor,))]
+    """Return original objective rows with currently accepted beliefs."""
+    return c.execute("""select o.id,o.payload,o.claim from explore_objectives o join actor_beliefs b on b.actor_id=o.actor and b.claim_id=o.claim where o.actor=? and o.status='pending' and b.stance='accepts' order by o.id""",(actor,)).fetchall()
 
 
-def complete_map_objective(c,actor,map_id,observation):
-    """Close an objective only with caller-validated direct observation of its room."""
+def verify_map_with_evidence(runtime,c,run,actor,oid):
+    """Publish verification only from the existing persisted physical visit."""
     if not c.in_transaction:raise ValueError('Verification requires an active transaction')
-    key=(actor,str(map_id))
-    saved=row(c,'select payload from map_verification_objectives where actor=? and map_id=?',key)
-    if not saved:raise ValueError('Unknown objective')
-    objective=json.loads(saved[0])
-    if objective['status']!='pending':return objective
-    if observation['actor']!=actor or observation['room']!=objective['room'] or observation.get('direct_observation') is not True:
-        raise ValueError('Direct room observation required')
-    objective.update(status='verified' if observation['coordinates']==objective['coordinates'] else 'disconfirmed',verification=observation)
-    c.execute('update map_verification_objectives set payload=? where actor=? and map_id=?',(dump(objective),*key))
-    return objective
-
-
-def verify_map_with_evidence(runtime,c,actor,map_id,observation):
-    """Close a pending objective and publish its observed evidence atomically.
-
-    Caller validates physical observation provenance before invoking this operation.
-    """
-    if not c.in_transaction:raise ValueError('Verification requires an active transaction')
-    saved=row(c,'select payload from map_verification_objectives where actor=? and map_id=?',(actor,str(map_id)))
-    if not saved:raise ValueError('Unknown objective')
-    prior=json.loads(saved[0])
-    if prior['status']!='pending':return prior
-    objective=complete_map_objective(c,actor,map_id,observation)
-    evidence,belief=runtime.publish_evidence(c,objective['claim'],dict(evidence_kind='direct_observation',summary='Observed room coordinates: '+dump(observation['coordinates']),source_actor_id=actor,polarity='supports' if objective['status']=='verified' else 'contradicts',reliability=1),actor,{})
-    objective.update(evidence=evidence,belief=belief.as_dict())
-    c.execute('update map_verification_objectives set payload=? where actor=? and map_id=?',(dump(objective),actor,str(map_id)))
-    return objective
+    saved=row(c,'select actor,claim,status,payload from explore_objectives where id=?',(oid,))
+    if not saved or saved[0]!=actor or saved[2]!='pending':raise ValueError('Expected pending actor objective')
+    objective=json.loads(saved[3])
+    observed=data(c,"select observed from explore_visits where run=? and actor=? and site=? and room=? and kind='verification'",(run,actor,objective['site'],objective['room']))
+    actual=observed['coords'];correct=actual==objective['coords'];day=runtime.clock(c)//48
+    eid,belief=runtime.publish_evidence(c,saved[1],dict(evidence_kind='direct_observation',summary=f"Observed room {objective['site']}:{objective['room']} at {actual}",polarity='supports' if correct else 'contradicts',reliability=1.,source_actor_id=actor,location_id=objective['site'],available_from_day=day),actor,dict(received_day=day,access_kind='observed',reason='on_site_verification'))
+    c.execute('update explore_objectives set status=? where id=?',('confirmed' if correct else 'contradicted',oid))
+    return eid,belief,actual,correct

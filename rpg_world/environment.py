@@ -245,8 +245,9 @@ class Loop:
         w=self.api.build_demo_world();w.facts={k:self.api.Fact(id=k,proposition=v,source='campaign') for k,v in {'report':got.content,'secondhand':'Unverified map','verify':'Verify reported room coordinates'}.items()}
         w.inference_rules={'verify':self.api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')};w.player_known_facts={'report','secondhand'}
         assert [e.fact_id for e in self.api.MysteryGraph.infer_events(w,w.player_id,self.clock(c))]==['verify']
-        oid='verify:'+received; objective=dict(report=rid,room=target,coords=coords,site=site,claim=claim)
-        c.execute('insert into explore_objectives values(?,?,?,?,?,?,?)',(oid,run,received,recipient,claim,'pending',dump(objective)));stage('Emergent RPG: persisted objective',objective)
+        from .information import register_map_objective
+        objective=dict(report=rid,room=target,coords=coords,site=site,claim=claim)
+        oid=register_map_objective(c,run,received,recipient,claim,objective);stage('Emergent RPG: persisted objective',objective)
         if defer:return finish('objective_created',objective=oid,claim=claim,source=source,recipient=recipient,report=rid)
         return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
 
@@ -305,10 +306,9 @@ class Loop:
         ck=dict(seed=seed,roll=outcome['roll'],degree=outcome['degree'],dc=dc,location=site,tick=self.clock(c));c.execute('insert into explore_checks values(?,?,?)',(run,oid,dump(ck)));stage('Loom: on-site verification challenge',ck)
         if passed:
             observed2=self.perceive(c,run,recipient,site,layout,path2,'verification')
-            actual=observed2[target]['coords'];correct=actual==coords
-            eid,belief=self.publish_evidence(c,claim,dict(evidence_kind='direct_observation',summary=f'Observed room {site}:{target} at {actual}',polarity='supports' if correct else 'contradicts',reliability=1.,source_actor_id=recipient,location_id=site,available_from_day=day),recipient,dict(received_day=day,access_kind='observed',reason='on_site_verification'))
+            from .information import verify_map_with_evidence
+            eid,belief,actual,correct=verify_map_with_evidence(self,c,run,recipient,oid)
             br2=belief.as_dict()
-            c.execute('update explore_objectives set status=? where id=?',('confirmed' if correct else 'contradicted',oid))
             stage('One Sim/Caerness: verified knowledge',dict(observed=observed2,actual=actual,reported=coords,belief=br2,evidence=eid))
             # Corrected firsthand map is a separate artifact; the original report remains immutable.
             m2,coords2=self.map(run,recipient,target,actual,100,'verified')
