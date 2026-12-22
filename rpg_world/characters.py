@@ -97,3 +97,22 @@ class CharacterOperations:
             target.last_observed=clock
             n.save(str(path),overwrite=True)
         return link
+
+
+def health_capacity(health,c,actor):
+    """Project native Caerness functional capacity into the historical Loom modifier."""
+    packet=health.build_health_packet(c,actor)
+    return packet,round(8*packet['functional_capacity']/100)
+
+
+def health_adjusted_preferences(preferences,capacity,activities):
+    """Apply the recovered health-adaptation policy only to selected activities."""
+    return {name:value*capacity/100 if name in activities else value for name,value in preferences.items()}
+
+
+def capacity_check(api,actor,bonus,dc,seed):
+    """Execute the recovered native Loom challenge without advancing world time."""
+    actor=str(actor)
+    state={'epoch':0,'worldSeed':0,'entities':{actor:{'properties':{},'tags':[]}}}
+    check={'type':'check','roll':{'type':'dice','equation':f'1d20+{bonus}'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
+    return api.evaluate_action(state,check,api.make_context(state,actor,seed))

@@ -28,3 +28,17 @@ def gameplay_digest(c):
         lines.append(st)
     return sha('\n'.join(lines))
 
+
+
+def verify_checkpoint(c,current_day):
+    """Validate the recovered legacy checkpoint without modifying the database."""
+    day,payload,memory,checksum=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
+    assert day==current_day
+    assert sha(memory)==checksum
+    return day,json.loads(payload),memory
+
+
+def verify_projection_registry(c,payload):
+    """Verify legacy projection checksums using their original JSON encoding."""
+    for key,checksum in c.execute('select key,sha256 from integration_projection_registry'):
+        assert sha(json.dumps(payload[key],sort_keys=True).encode())==checksum
