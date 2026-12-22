@@ -174,19 +174,7 @@ class WorkScheduler(Scheduler):
             and val(c,'select status from actors where id=?',(a,))=='active')
     def refresh(self,c,post=True):
         cfg=self.cfg(c);board=self.board(c);day=self.sim.current_day(c);em=cfg['employer'];benef=f'enterprise:{em}'
-        for contract in board.live():
-            if day>=contract.deadline_tick:
-                w,m=self.projection(c);board._close(w,contract,self.Status.EXPIRED,self.Report())
-                self.sync_ledger(c,w,m,contract.id,'escrow_refund')
-                c.execute("update work_jobs set status='expired_pending' where contract=?",(contract.id,))
-        self.save(c,board)
-        # Reclaim completed output of expired jobs, never pay a lapsed contract or give away inputs.
-        for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending'").fetchall():
-            if j['order_status']=='completed':
-                ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
-                assert self.qty(c,ent,2)>=2
-                self.stock(c,ent,2,-2);self.stock(c,em,2,2)
-                c.execute("update work_jobs set status='reclaimed' where contract=?",(j['contract'],));self.event(c,'expired_output_reclaimed',j['contract'],{'quantity':2,'order':j['order_id']})
+        reconcile_work_lifecycle(self,c,board,day,em)
         if not post:return
         key=(benef,str(self.Kind.PROCUREMENT),str(self.Asset.FOOD))
         # Standing procurement policy: at most two units per job, paid solely from actual funds.
@@ -724,3 +712,21 @@ def expire_reservations(economy,tick):
     expired=sorted(k for k,v in economy.reservations.items() if v['end']<=tick)
     for key in expired:del economy.reservations[key]
     return expired
+
+
+def reconcile_work_lifecycle(runtime,c,board,day,em):
+    """Recover the existing native expiry, escrow refund and output reclamation lifecycle."""
+        for contract in board.live():
+            if day>=contract.deadline_tick:
+                w,m=runtime.projection(c);board._close(w,contract,runtime.Status.EXPIRED,runtime.Report())
+                runtime.sync_ledger(c,w,m,contract.id,'escrow_refund')
+                c.execute("update work_jobs set status='expired_pending' where contract=?",(contract.id,))
+        runtime.save(c,board)
+        # Reclaim completed output of expired jobs, never pay a lapsed contract or give away inputs.
+        for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending'").fetchall():
+            if j['order_status']=='completed':
+                ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
+                assert runtime.qty(c,ent,2)>=2
+                runtime.stock(c,ent,2,-2);runtime.stock(c,em,2,2)
+                c.execute("update work_jobs set status='reclaimed' where contract=?",(j['contract'],));runtime.event(c,'expired_output_reclaimed',j['contract'],{'quantity':2,'order':j['order_id']})
+    return board
