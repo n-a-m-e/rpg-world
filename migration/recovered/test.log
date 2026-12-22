@@ -1,0 +1,47 @@
+PASS Exact preceding checkpoint retained
+PASS All prior sched_actions rows preserved
+PASS All prior story_packets rows preserved
+PASS All prior explore_runs rows preserved
+PASS All prior explore_stages rows preserved
+PASS All prior explore_visits rows preserved
+PASS All prior explore_maps rows preserved
+PASS All prior explore_reports rows preserved
+PASS All prior explore_checks rows preserved
+PASS All prior explore_learning rows preserved
+PASS All prior supply_orders rows preserved
+PASS All prior supply_aid rows preserved
+PASS All prior sched_economy_journal rows preserved
+PASS 140 subsequent scheduler actions, contiguous shared clock
+PASS Exactly one persisted native story packet per new action
+PASS Historical facts anchored in actual fulfilled native production and wage transfer
+PASS Earlier work knowledge was acquired at installation, not backdated
+PASS Native accepted conversation required for every testimony
+PASS Same identity and actual intermediate source retained, not synthetic independent origins
+PASS Original Playing God attenuation applied exactly with recipient-to-sender trust
+PASS No duplicate grant or confidence laundering through cycles
+PASS Native evidence access and individual beliefs are the only current belief store
+PASS Diffusion snapshot is the upstream read-only projection, with shared origin and actual two-hop reach
+PASS Receipt age measured from original event, not recollection or repeat
+PASS At least one received report flowed into native story narration
+PASS Non-participants cannot see globally known reports
+PASS Maxim learns from resolved accepted conversation, not unsupported testimony
+PASS Learned social preference is actually applied to later candidate scores
+PASS Historical report actually influences an eligible funded work decision
+PASS Work advice never invents eligibility or cash
+PASS Existing paid work, physical production, hunger and meals continue
+PASS Read-only view, current diffusion and old/new idempotent retries
+PASS SQLite integrity and foreign keys
+PASS Attempted repeat of same information does not add evidence or change confidence
+PASS Revoked native access removes report from current narration and ability to relay
+PASS Revocation branch leaves canonical database byte-equivalent logically
+PASS Install grants only origin actor access, no historical omniscience
+PASS Native contact creation failure rolls back receipt, interaction, belief and shared clock
+PASS Successful retry creates exactly one pending actual interaction
+/workspace/scratch/b454bc14e660/newscycle/news.py:81: DeprecationWarning: NAc.load(apply_decay=...) is deprecated and removed in 1.5.0. NAc no longer forgets while switched off by default; offline wall-clock decay is the Dormant opt-in NACConfig(offline_wall_decay=True). Until then apply_decay=True/False decides this one load (decay / no decay).
+  p=Path(tmp)/'memory.json';p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
+PASS Fresh process resumes pending conversation and native testimony
+PASS Undeliverable contact cancels without native testimony or learning
+PASS Cancellation counterfactual rolls back all changes
+PASS Fresh verifier restores identical entire campaign
+PASS All tests and counterfactuals leave canonical checkpoint untouched
+ALL 44 CHECKS PASSED
