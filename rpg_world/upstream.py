@@ -67,6 +67,15 @@ def maxim_reversal_benchmark(root):
     """Measure native causal learning before and after outcome reversal."""
     return run_worker(root, 'maxim_reversal_benchmark', {})
 
+def metallurgy_benchmark(root):
+    """Compare native smelting yield and fuel for three furnace configurations."""
+    out=[]
+    for name,furnace,bellows in [('pit','pit_kiln',False),('bloomery','bloomery',False),('bellows','bloomery',True)]:
+        result=run_worker(root,'metallurgy',dict(intelligence=.8,conscientiousness=.8,tick=0,ore_kind='hematite',ore=5,furnace=furnace,practices=['bellows'] if bellows else []))
+        assert result['ok'],result['reason']
+        out.append(dict(name=name,iron=result['iron'],fuel=result['fuel'],ore=result['ore']))
+    return out
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
