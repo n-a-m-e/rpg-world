@@ -47,6 +47,10 @@ def evoforge_scarcity_benchmark(root):
     """Replay native ecological scarcity comparisons in isolation."""
     return run_worker(root, 'evoforge_scarcity_benchmark', {})
 
+def interior_layout_benchmark(root):
+    """Reproduce the historical Mornlight inn layout without modifying campaign state."""
+    return run_worker(root, 'layout', {'name': 'Mornlight inn', 'seed': 42})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
