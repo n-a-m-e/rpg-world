@@ -229,13 +229,10 @@ class Loop:
         if br['stance']!='accepts':return finish('report_not_accepted',claim=claim,belief=br)
         received,coords=reconstruct_received_map(self,c,run,recipient,rid)
         stage('Adventure: secondhand cartography',dict(map=received,coords=coords,report=rid))
-        # Verification inference is fed only the recipient's report, never true coordinates.
-        w=self.api.build_demo_world();w.facts={k:self.api.Fact(id=k,proposition=v,source='campaign') for k,v in {'report':data(c,'select payload from explore_reports where id=?',(rid,))['content'],'secondhand':'Unverified map','verify':'Verify reported room coordinates'}.items()}
-        w.inference_rules={'verify':self.api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')};w.player_known_facts={'report','secondhand'}
-        assert [e.fact_id for e in self.api.MysteryGraph.infer_events(w,w.player_id,self.clock(c))]==['verify']
-        from .information import register_map_objective
-        objective=dict(report=rid,room=target,coords=coords,site=site,claim=claim)
-        oid=register_map_objective(c,run,received,recipient,claim,objective);stage('Emergent RPG: persisted objective',objective)
+        from .information import map_verification_objective
+        inferred=map_verification_objective(self,c,run,recipient,received)
+        if inferred is None:raise ValueError('Expected verification inference')
+        oid,objective=inferred;stage('Emergent RPG: persisted objective',objective)
         if defer:return finish('objective_created',objective=oid,claim=claim,source=source,recipient=recipient,report=rid)
         return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
 
@@ -288,9 +285,8 @@ class Loop:
         self.api.ecology._move_subject(c,'actor',recipient,site);self.move(c,recipient,site,path2);stage('Brileta/Caerness: investigator movement',dict(path=path2,site=site,return_path=back2))
         assert val(c,'select current_location_id from actors where id=?',(recipient,))==site
         seed=int(sha(dump(dict(run=run,actor=recipient,tick=self.clock(c),objective=oid,site=site)))[:8],16)
-        state={'epoch':self.clock(c),'worldSeed':seed,'entities':{str(recipient):{'properties':{},'tags':[]}}}
-        check={'type':'check','roll':{'type':'dice','equation':'1d20+3'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
-        outcome=self.api.evaluate_action(state,check,self.api.make_context(state,str(recipient),seed));passed=outcome['degree']=='success'
+        from .characters import capacity_check
+        outcome=capacity_check(self.api,recipient,3,dc,seed,epoch=self.clock(c),world_seed=seed);passed=outcome['degree']=='success'
         ck=dict(seed=seed,roll=outcome['roll'],degree=outcome['degree'],dc=dc,location=site,tick=self.clock(c));c.execute('insert into explore_checks values(?,?,?)',(run,oid,dump(ck)));stage('Loom: on-site verification challenge',ck)
         if passed:
             observed2=self.perceive(c,run,recipient,site,layout,path2,'verification')

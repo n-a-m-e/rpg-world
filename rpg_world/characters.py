@@ -110,10 +110,10 @@ def health_adjusted_preferences(preferences,capacity,activities):
     return {name:value*capacity/100 if name in activities else value for name,value in preferences.items()}
 
 
-def capacity_check(api,actor,bonus,dc,seed):
+def capacity_check(api,actor,bonus,dc,seed,*,epoch=0,world_seed=0):
     """Execute the recovered native Loom challenge without advancing world time."""
     actor=str(actor)
-    state={'epoch':0,'worldSeed':0,'entities':{actor:{'properties':{},'tags':[]}}}
+    state={'epoch':epoch,'worldSeed':world_seed,'entities':{actor:{'properties':{},'tags':[]}}}
     check={'type':'check','roll':{'type':'dice','equation':f'1d20+{bonus}'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
     return api.evaluate_action(state,check,api.make_context(state,actor,seed))
 

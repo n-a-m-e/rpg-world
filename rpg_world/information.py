@@ -354,17 +354,22 @@ def search_replan(runtime,c,actor,character,world,expectation,local_sources):
     return dict(candidates=results,selected=max(results,key=lambda r:r['score']))
 
 
-def map_verification_objective(api,c,actor,report,tick,room_verified=False):
-    """Infer a verification objective from accepted second-hand map testimony."""
-    belief=row(c,'select stance,confidence from actor_beliefs where actor_id=? and claim_id=?',(actor,report['claim']))
-    if not belief or belief[0]!='accepts' or room_verified:return None
-    world=api.build_demo_world()
-    facts={'report':f"Received map {report['map']}: {report['recorded']}",'secondhand':'Map is secondhand','verify':'Verify reported room coordinates'}
-    world.facts={k:api.Fact(id=k,proposition=v,source='campaign') for k,v in facts.items()}
-    world.inference_rules={'verify':api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')}
-    world.player_known_facts={'report','secondhand'}
-    if 'verify' not in [e.fact_id for e in api.MysteryGraph.infer_events(world,world.player_id,tick)]:return None
-    return dict(actor=actor,map=report['map'],room=report['room'],coordinates=report['recorded'],claim=report['claim'],tick=tick,status='pending',confidence=belief[1])
+def map_verification_objective(runtime,c,run,actor,map_id):
+    """Infer and register an objective from an accepted secondhand map."""
+    m=row(c,"select site,room,coords,report from explore_maps where id=? and actor=? and kind='secondhand'",(map_id,actor))
+    if not m:raise ValueError('Expected owned secondhand map')
+    site,room,coords,rid=m
+    r=row(c,'select claim,payload from explore_reports where id=? and recipient=?',(rid,actor))
+    if not r:raise ValueError('Missing received report')
+    claim,raw=r
+    if val(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,claim))!='accepts':return None
+    api=runtime.api;w=api.build_demo_world()
+    w.facts={k:api.Fact(id=k,proposition=v,source='campaign') for k,v in {'report':json.loads(raw)['content'],'secondhand':'Unverified map','verify':'Verify reported room coordinates'}.items()}
+    w.inference_rules={'verify':api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')}
+    w.player_known_facts={'report','secondhand'}
+    if [e.fact_id for e in api.MysteryGraph.infer_events(w,w.player_id,runtime.clock(c))]!=['verify']:return None
+    objective=dict(report=rid,room=room,coords=json.loads(coords),site=site,claim=claim)
+    return register_map_objective(c,run,map_id,actor,claim,objective),objective
 
 
 def verification_check(runtime,c,actor,key,bonus,dc):
@@ -374,9 +379,8 @@ def verification_check(runtime,c,actor,key,bonus,dc):
     if location is None:raise ValueError('Unknown actor')
     request=dict(actor=actor,key=key,bonus=bonus,dc=dc,day=tick//48,tick=tick,location=location[0])
     seed=int(sha(json.dumps(request,sort_keys=True))[:8],16)
-    state={'epoch':tick,'worldSeed':seed,'entities':{str(actor):{'properties':{},'tags':[]}}}
-    check={'type':'check','roll':{'type':'dice','equation':f'1d20+{bonus}'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
-    result=runtime.api.evaluate_action(state,check,runtime.api.make_context(state,str(actor),seed))
+    from .characters import capacity_check
+    result=capacity_check(runtime.api,actor,bonus,dc,seed,epoch=tick,world_seed=seed)
     return dict(request=request,seed=seed,roll=result['roll'],degree=result['degree'],effect='preview only')
 
 
