@@ -153,8 +153,8 @@ class WorkScheduler(Scheduler):
         contract=self.Contract(id=cid,kind=self.Kind.PROCUREMENT,requester=benef,funder=benef,good=self.Asset.FOOD,qty=2,beneficiaries={benef:2},reward=4,rep_reward=0,created_tick=day,deadline_tick=day+5,dedup_key=key,provenance=self.Provenance(evidence,gameplay_digest(c),notes=('Local standing procurement policy; not Questless scarcity generation.',)),reason='Sort and return two portions of employer-provided grain.')
         board.contracts[cid]=contract;self.sync_ledger(c,w,m,cid,'escrow_funded');self.save(c,board)
     def work_plan(self,c,a):
-        cfg=self.cfg(c);me=self.accounts(c)[a];ch=data(c,'select payload from explore_minds where actor=?',(a,))
-        person=self.new_person(str(a));person['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue'])
+        cfg=self.cfg(c);me=self.accounts(c)[a]
+        person=self.planning_person(c,a)
         t=self.clock(c)
         vals={'cash':me['cash'],'food':me['food'],'raw':2,'position':'bakery','shop_stock':int(self.qty(c,cfg['employer'],2)),'household_food':0,'worker':True}
         knowledge={k:{'value':v,'tick':t,'source':'observed local escrow-funded job; input allocated on acceptance','confidence':1} for k,v in vals.items()}
@@ -188,7 +188,7 @@ class WorkScheduler(Scheduler):
                             plan['learned_work_preference']=ch['activity_preferences']['work']
                     # Anticipated ability to afford food, not immediate nutritional recovery.
                     name='work:start:'+open_contract.id
-                    d['scores'][name]=self.api.score_self_directed_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'work','satisfies':{'hunger':23}})['score']
+                    d['scores'][name]=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'work','satisfies':{'hunger':23}})
                     d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k));d['work']=plan
         return d
     def job_action(self,c,action,a,d):

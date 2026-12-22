@@ -10,6 +10,7 @@ from types import SimpleNamespace as N
 from unittest.mock import patch
 import numpy as np
 
+from .characters import CharacterOperations
 from .upstream import source, run_worker
 from .state import dump, sha, digest, row, val, data, connect, backup, integrity
 
@@ -155,22 +156,9 @@ class Loop:
                 m=self.maps['create_map'](obj,N(name=str(room),gx=xy[0],gy=xy[1]),creator=actor,cartography_lvl=skill)
         finally:random.setstate(old)
         return m.id,[m.gx,m.gy]
-    def memory(self,c,actor,source,correct=None):
-        n=self.api.NAc();key=f'information-source:{source}'
-        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'memory.json'
-            if prior:
-                assert sha(prior[0])==prior[1];p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
-            links=n.get_links_for_event(key);previous=links[0].predicted_value if links else None
-            if correct is None:return previous
-            clock=self.clock(c)*1800
-            with patch('time.time',return_value=clock):
-                v=n.observe(event_type='tool',event_signature=key,outcome_type='result',outcome_signature='report_accuracy',outcome_valence=self.api.Valence.POSITIVE if correct else self.api.Valence.NEGATIVE,delta_seconds=0.).predicted_value
-                n.get_links_for_event(key)[0].last_observed=clock
-                n.save(str(p),overwrite=True)
-            blob=p.read_bytes();c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256',(actor,blob,sha(blob)))
-        return v
+    memory = CharacterOperations.memory
+    score_action = CharacterOperations.score_action
+
     def run(self,c,run,source,recipient,site,skill=100,dc=1,target=0,close=False,rest=False,defer=False):
         req=dict(source=source,recipient=recipient,site=site,skill=skill,dc=dc,target=target,close=close,rest=rest)
         if defer:req['defer']=True
@@ -247,7 +235,7 @@ class Loop:
         mind=data(c,'select payload from explore_minds where actor=?',(recipient,))
         if rest:mind['needs']['fatigue']=100
         actions=[dict(name=oid,action_type='train',satisfies={'training_drive':40}),dict(name='rest',action_type='sleep',satisfies={'fatigue':40}),dict(name='meal',action_type='prepare',satisfies={'hunger':23}),dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40})]
-        scores={a['name']:self.api.score_self_directed_action(mind,{'day':day,'hour':self.clock(c)%48/2},a)['score'] for a in actions}
+        scores={a['name']:self.score_action(mind,{'day':day,'hour':self.clock(c)%48/2},a) for a in actions}
         selected=max(scores,key=scores.get)
         # The shared scheduler persists its wider candidate decision before retrying.
         # Standalone historical executions still use the original decision.

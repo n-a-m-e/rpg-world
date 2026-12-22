@@ -192,17 +192,17 @@ class SupplyScheduler(StoryScheduler):
         if sgn['need'] and not sgn['unaffordable'] and d['meal'] is None and self.no_local_seller(c,a) and not row(c,"select 1 from sched_actions where actor=? and tick_before/48=? and json_extract(result,'$.selected')='market:bid' and json_extract(result,'$.outcome.status')='unfilled'",(a,self.clock(c)//48)):
             # A real local market-check action, never an invented historical failed bid.
             ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['market:bid']=self.api.score_self_directed_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:bid','action_type':'prepare','satisfies':{'hunger':23}})['score']
+            d['scores']['market:bid']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:bid','action_type':'prepare','satisfies':{'hunger':23}})
             d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
         delivery=self.delivery_offer(c,a)
         if delivery:
             ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['market:delivery']=self.api.score_self_directed_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:delivery','action_type':'prepare','satisfies':{'hunger':23}})['score']
+            d['scores']['market:delivery']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:delivery','action_type':'prepare','satisfies':{'hunger':23}})
             d['delivery']=delivery;d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
         aid=self.aid_offer(c,a)
         if aid:
             ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['aid:collect']=self.api.score_self_directed_action(ch,{'day':t//48,'hour':t%48//2},{'name':'aid:collect','action_type':'prepare','satisfies':{'hunger':23}})['score']
+            d['scores']['aid:collect']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'aid:collect','action_type':'prepare','satisfies':{'hunger':23}})
             d['aid']=aid;d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
         return d
     def market_bid(self,c,action,a,d):
@@ -338,13 +338,8 @@ class NewsScheduler(SupplyScheduler):
             out[b]={'target':b,'name':r['name'],'own_stance':r['stance'],'own_trust':r['trust'],'prior_contacts':n}
         return out
     def exchange_bias(self,c,a):
-        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
-        if not prior:return 0.0
-        assert sha(prior[0])==prior[1];n=self.api.NAc()
-        with tempfile.TemporaryDirectory() as tmp:
-            p=Path(tmp)/'memory.json';p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
-        links=n.get_links_for_event('news:exchange')
-        return round(40*(sum(x.predicted_value for x in links)/len(links)-.5),5) if links else 0.0
+        return self.memory_bias(c,a,'news:exchange',40)
+
     def decide(self,c,a):
         d=super().decide(c,a);t=self.clock(c);ch=data(c,'select payload from explore_minds where actor=?',(a,))
         info=[r for r in self.known(c,a) if r['hop']>0 and r['origin']!=a and 0<=t//48-r['origin_tick']//48<=7]
@@ -356,7 +351,7 @@ class NewsScheduler(SupplyScheduler):
                     bonus=round(8*max(r['confidence'] for r in info),3);d['scores'][k]+=bonus;d['news_context']['work_bonus']=bonus
         if ch['needs']['social']>=10:
             for b,v in self.news_candidates(c,a).items():
-                k=f'news:exchange:{b}';score=self.api.score_self_directed_action(ch,{'day':t//48,'hour':t%48//2},{'name':k,'action_type':'social','satisfies':{'social':30}})['score']
+                k=f'news:exchange:{b}';score=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':k,'action_type':'social','satisfies':{'social':30}})
                 # Personal willingness, avoid persistent solicitation of the same contact.
                 d['scores'][k]=score+(v['own_stance']+v['own_trust'])/20-12*v['prior_contacts']+bias
                 d['news_context']['candidates'][k]=v

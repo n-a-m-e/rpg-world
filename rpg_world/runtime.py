@@ -91,6 +91,8 @@ class Scheduler(Loop):
             out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
         return out
     partners = CharacterOperations.partners
+    planning_person = CharacterOperations.planning_person
+    memory_bias = CharacterOperations.memory_bias
     def market_filter(self):return ''
     def meal_view(self,c,actor,accounts):
         me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
@@ -103,8 +105,7 @@ class Scheduler(Loop):
             if native:
                 seller=dict(actor=None,enterprise=native[0],cash=int(native[1]),food=int(native[2]),native_cash=native[1],native_food=native[2],stock_id=native[3],good=me['good'],location=loc)
         if me['location']!=loc or (not me['food'] and (seller is None or me['cash']<4)):return None
-        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
-        p=self.new_person(str(actor));p['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue'])
+        p=self.planning_person(c,actor)
         tick=self.clock(c)
         vals={'cash':me['cash'],'food':me['food'],'raw':0,'position':'bakery','shop_stock':seller['food'] if seller else 0,'household_food':0,'worker':False}
         knowledge={k:{'value':v,'tick':tick,'source':'current native SQL observation at colocated market','confidence':1} for k,v in vals.items()}
@@ -148,7 +149,7 @@ class Scheduler(Loop):
                 if links:prefs[key]=100*links[0].predicted_value
         ch['activity_preferences']=prefs
         tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
-        scores={a['name']:self.api.score_self_directed_action(ch,world,a)['score'] for a in actions}
+        scores={a['name']:self.score_action(ch,world,a) for a in actions}
         # Idle is a fallback, not a scored rest action with phantom rewards.
         scores['idle']=-100
         selected=max(scores,key=lambda k:(scores[k],k))

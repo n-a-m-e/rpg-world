@@ -50,3 +50,38 @@ class CharacterOperations:
         ch['needs'][need]=round(max(0,ch['needs'][need]-amount),2)
         t=self.clock(c);self.recent(ch,{'day':t//48,'hour':t%48/2},activity,duration)
         c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor))
+
+    def memory(self,c,actor,source,correct=None):
+        n=self.api.NAc();key=f'information-source:{source}'
+        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'memory.json'
+            if prior:
+                assert sha(prior[0])==prior[1];p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
+            links=n.get_links_for_event(key);previous=links[0].predicted_value if links else None
+            if correct is None:return previous
+            clock=self.clock(c)*1800
+            with patch('time.time',return_value=clock):
+                v=n.observe(event_type='tool',event_signature=key,outcome_type='result',outcome_signature='report_accuracy',outcome_valence=self.api.Valence.POSITIVE if correct else self.api.Valence.NEGATIVE,delta_seconds=0.).predicted_value
+                n.get_links_for_event(key)[0].last_observed=clock
+                n.save(str(p),overwrite=True)
+            blob=p.read_bytes();c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256',(actor,blob,sha(blob)))
+        return v
+
+    def memory_bias(self,c,actor,signature,scale):
+        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+        if prior is None:return 0.0
+        assert sha(prior[0])==prior[1];n=self.api.NAc()
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'mem.json';p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
+        links=n.get_links_for_event(signature)
+        return round(scale*(sum(x.predicted_value for x in links)/len(links)-0.5),5) if links else 0.0
+
+    def score_action(self,character,world,action):
+        return self.api.score_self_directed_action(character,world,action)['score']
+
+    def planning_person(self,c,actor):
+        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
+        person=self.new_person(str(actor))
+        person['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue'])
+        return person

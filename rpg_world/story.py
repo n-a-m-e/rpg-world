@@ -129,13 +129,8 @@ class StoryScheduler(WorkScheduler):
         live=self.emotion.prune(entries,self.clock(c));pad=self.emotion.fold(live,base,self.clock(c))
         return {'pad':[round(x,5) for x in pad],'moodlets':live,'personality_source':'One Sim neutral defaults; no native Big Five scores'}
     def learning_bias(self,c,a):
-        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
-        if prior is None:return 0.0
-        assert sha(prior[0])==prior[1];n=self.api.NAc()
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'mem.json';p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
-        links=n.get_links_for_event('social:invitation')
-        return round(100*(sum(x.predicted_value for x in links)/len(links)-0.5),5) if links else 0.0
+        return self.memory_bias(c,a,'social:invitation',100)
+
     def candidates(self,c,a):
         if row(c,"select 1 from story_contacts x join interactions i on i.id=x.interaction where x.actor=? and i.status='pending'",(a,)):return {}
         loc=val(c,'select current_location_id from actors where id=?',(a,))
@@ -157,7 +152,7 @@ class StoryScheduler(WorkScheduler):
         if ch['needs']['social']>=10:
             for target,v in self.candidates(c,a).items():
                 name=f'social:invite:{target}';t=self.clock(c)
-                score=self.api.score_self_directed_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'social','satisfies':{'social':30}})['score']
+                score=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'social','satisfies':{'social':30}})
                 # Personal preference among familiar, favorably regarded contacts.
                 d['scores'][name]=score+(v['own_stance']+v['own_trust'])/20
                 d['social_context']['candidates'][name]=v
