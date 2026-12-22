@@ -105,3 +105,44 @@ still pending separate migration; the original loop is preserved intact for
 historical evidence. This comparison qualifies the recovered standalone
 and scheduler-mediated exploration migration against its local fixture, not every specialist engine,
 historical revision or later campaign layer.
+
+## Earlier scheduled-campaign loop revision — 2026-12-22
+
+Reviewed all 29,922 bytes of the scheduled-campaign version, preserved at
+`finished-migration/history/unified-scheduled-campaign/loop.py` (Git blob
+`dd96281ed48264f24ff9dc71fa344e7a9af76128`; SHA-256
+`5eb3a7abf3aa838b7f7e300acec6d0e80f4fb309b6be97904936afba49283d79`).
+
+The complete source diff against the already verified recovered loop shows
+only four lines added to the later CLI: reject direct loop commands if
+`sched_config` exists. The nine helpers, 17 Loop methods, schema, imports and
+every other top-level statement are identical. The coverage table above
+therefore covers this entire earlier version as well. No additional game
+logic required promotion. The canonical later scheduler-bypass protection is
+intentional; the superseded ability to bypass the scheduler is not restored.
+
+- Replayed the earlier version with the real recovered upstream sources,
+  the same native base and unchanged 25-check exploration test driver.
+  All 25 checks passed; all receipts, counts and pending objectives matched
+  the canonical run, with identical logical and byte-level database hashes
+  given above. Only elapsed time differed.
+- On the saved scheduled-campaign checkpoint, canonical direct-loop verify
+  correctly refused access (exit 2); canonical scheduler verify succeeded
+  with 42 actions, tick 142, day 2, digest
+  `4c6c89be6219565dafa60475e12be77246404ee7ab62ebdaaa7f01e61e7a6e25`.
+  Parent file SHA-256 unchanged before/after:
+  `596d3dd22a61bfeac2b8a5305747f6455e5b8a616d49fd1c29c37af7fb4de74c`.
+- Added routine CLI tests confirming the direct loop verifier works on a
+  standalone checkpoint and refuses run, retry and verify on a scheduler
+  checkpoint without changing it. All 12 routine tests passed, including
+  with site-packages disabled.
+
+For historical scheduled-milestone reproduction, overlay the matching
+`migration/history/unified-scheduled-campaign/` and
+`finished-migration/history/unified-scheduled-campaign/` directories
+in a disposable workspace. Use the original matching peer worker, test
+driver and upstream sources from the recovered scheduled archive. Do not
+substitute the later loop version for the historical one when checking
+historical provenance. Routine play uses the canonical runtime. The earlier
+version's original bytes are preserved; broader upstream qualification
+remains outstanding.

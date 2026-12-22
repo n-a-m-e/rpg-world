@@ -88,3 +88,44 @@ class ExplorationMigrationTest(unittest.TestCase):
             self.assertEqual(run_worker(root, 'access', dict(request, actors=[1, 2])),
                              [{'actor': 1, 'room': 0, 'permitted': True},
                               {'actor': 2, 'room': 0, 'permitted': False}])
+
+    def test_exploration_cli_cannot_bypass_scheduler(self):
+        # The later recovered loop deliberately added this guard. Earlier
+        # archived CLI versions lacked it, but may not reintroduce bypasses.
+        import contextlib
+        import io
+        import json
+        from unittest.mock import patch
+        from rpg_world import environment
+        from rpg_world.state import digest
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'checkpoint.db'
+            with sqlite3.connect(path) as c:
+                c.executescript('''
+                    create table explore_position(actor integer);
+                    create table explore_runs(id text, tick integer, result text);
+                ''')
+                plain_digest = digest(c)
+            prefix = ['environment', '--sources', directory, '--db', str(path)]
+            # No upstream runtime is needed to exercise these CLI gates.
+            with patch.object(environment, 'Loop'), patch('sys.argv', prefix + ['verify']):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    environment.main()
+                self.assertEqual(json.loads(output.getvalue()),
+                                 {'digest': plain_digest, 'runs': []})
+            with sqlite3.connect(path) as c:
+                c.execute('create table sched_config(id integer)')
+                protected_digest = digest(c)
+            for command in (['verify'], ['run', 'probe'], ['retry', 'probe', 'objective']):
+                with self.subTest(command=command[0]):
+                    with patch.object(environment, 'Loop') as loop:
+                        with patch('sys.argv', prefix + command):
+                            with contextlib.redirect_stderr(io.StringIO()) as output:
+                                with self.assertRaises(SystemExit) as rejected:
+                                    environment.main()
+                        self.assertEqual(rejected.exception.code, 2)
+                        self.assertIn('direct loop CLI is disabled', output.getvalue())
+                        loop.return_value.run.assert_not_called()
+                        loop.return_value.retry.assert_not_called()
+                    with sqlite3.connect(path) as c:
+                        self.assertEqual(digest(c), protected_digest)
