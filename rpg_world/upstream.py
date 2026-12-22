@@ -76,6 +76,10 @@ def metallurgy_benchmark(root):
         out.append(dict(name=name,iron=result['iron'],fuel=result['fuel'],ore=result['ore']))
     return out
 
+def aevum_decision_benchmark(root):
+    """Compare native action scores across hunger and rule obedience."""
+    return run_worker(root,'aevum_decision_benchmark',{})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -248,6 +252,16 @@ def main():
             for name,v in [('safe',Valence.POSITIVE if i<20 else Valence.NEGATIVE),('risky',Valence.NEGATIVE if i<20 else Valence.POSITIVE)]:
                 l=n.observe(event_type='tool',event_signature=name,outcome_type='result',outcome_signature='result',outcome_valence=v,delta_seconds=1.)
                 if i in [0,4,9,19,24,29,39]:out.append([i+1,name,l.predicted_value])
+        print(json.dumps(out))
+    elif mode=='aevum_decision_benchmark':
+        sys.path.insert(0,str(source(root,'Aevum-*')/'src'))
+        from aevum.character.decision import score_self_directed_action
+        out=[]
+        for h in [10,50,90]:
+            for o in [0,100]:
+                c={'needs':{'hunger':h,'family_responsibility':50,'safety':50},'traits':{'rule_obedience':o},'activity_preferences':{},'recent_actions':[]}
+                acts=[{'name':'Stay safe','action_type':'rest','satisfies':{'safety':30}}, {'name':'Paid expedition','action_type':'train','satisfies':{'hunger':40},'tags':['risk']},{'name':'Help family','action_type':'family_duty','satisfies':{'family_responsibility':40}}]
+                out.append([h,o,[score_self_directed_action(c,{'day':1,'hour':10},a)['score'] for a in acts]])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
