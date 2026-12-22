@@ -1,0 +1,112 @@
+# Recovered regional-supply migration
+
+Reviewed all 28,942 bytes of the recovered social-information archive's
+`supply.py`, distinct from its earlier regional-supply campaign revision.
+Original Git blob `3ccd81ba934c673008957717e3c85803a36d1c94`, SHA-256
+`e8b28c6e86fc794bcf64305d927cdcba72b750036d88ae061178beb819cc4b19`.
+
+The canonical `information.SupplyScheduler(RegionalSupplyOperations,
+StoryScheduler)` preserves cooperative method order. No separate inventory,
+clock, or authority was introduced.
+
+## Complete definition coverage
+
+All seven schema tables and the exact parent hash are preserved in
+`economy.SUPPLY_SCHEMA` and `SUPPLY_PARENT`. The following covers all 29
+methods and the original CLI:
+
+| Original definition(s) | Canonical implementation |
+| --- | --- |
+| `__init__, supply_installed, supply_cfg, supply_event` | `economy.RegionalSupplyOperations`; native ecology, civilian, logistics and Questless tracker imports and state unchanged. |
+| `install_supply` | Identical installation logic, renamed parent and schema constants; strict prior story checkpoint, ring-fenced reserve, no created cash or grain. |
+| `raw_budget, market_filter, world_projection` | AST-identical: only delivered allocations augment budget; receiving reserve is excluded from local sale and no invented rival. |
+| `route` | AST-identical `environment.RegionalNavigation.route`, bound into the supply operations class. |
+| `subscribe, demand, procure` | AST-identical: delayed public offers, local demand, route/cost/source validation, actual stock dispatch and savepoint rollback. |
+| `move_money` | Shared `economy.transfer_cash` with regional flag, same positivity/balance guard, native day, debit/credit, contract and metadata. |
+| `collect_supply` | `economy.reconcile_supply_shipments`: same paid-arrival allocation, conservation checks, cancelled/lost refund, and breach quarantine. |
+| `market_signal, no_local_seller, delivery_offer, food_delivery, aid_offer, aid_action` | All AST-identical: poverty vs scarcity, actual stock/seller, stationary paid delivery, emergency ration, native ledger, no instantaneous meal or wage. |
+| `decide` | Same candidates and tie-breaking; shared `characters.CharacterOperations.score_action` calls the exact Aevum scorer. |
+| `market_bid, tracker, tracker_payload, daily_needs` | AST-identical: observed funded bids, persisted Questless state, real missed meals vs unaffordable demand and no observation fabrication. |
+| `advance, check, summary_supply` | AST-identical: collect after native clock advance, reserve/cargo/payment/awareness invariants and reports. |
+| `step` | Same lifecycle, duplicate guard delegates to `runtime.Scheduler.action_exists` (same SQL); duplicate receipts never advance time or procurement. |
+| `main` | Restored supply CLI via shared `rpg_world`/information command's `--layer supply`: install, run, step, view, verify; rejects direct supply operations on news-installed checkpoints. Default remains news. |
+
+23 methods in the operations class are AST-identical; the unchanged route
+is the 24th. Five others delegate to equivalent shared operations or renamed
+constants. No duplicated engine code was introduced.
+
+## Verification approach
+
+Use real recovered engines and the saved exact story checkpoint, logical
+digest `5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47`
+and file SHA-256
+`e2336de0e14a40ec177fae3b825b839685842881b5b4bc056d835fd4650141b3`.
+The native source archive identities are in the recovered source manifest;
+not all exact upstream Git revisions/dependency locks are qualified.
+
+Both historical and canonical supply layers are installed on separate
+SQLite copies; each runs 260 actions with prefix `renewal`. Both use the
+unchanged historical `test_supply.py` verifier, which also exercises
+isolated dispatch failure, rollback/replay, fresh-process cargo continuation,
+cancellation, and route closure. The canonical test uses only temporary
+import/CLI adapters for historical peer filenames. No stand-in upstream
+engines are used for the native replay.
+
+Routine fixture tests exercise shipment outcomes (paid, cancelled, lost,
+quarantined, still in transit), refusal of inconsistent settlement and
+unfunded transfer, idempotent reconciliation, and CLI layer/guard behaviour.
+The unit fixtures are not upstream execution qualification.
+
+## Results — 2026-12-22, local CPython 3.12.16
+
+- Both original and canonical runs passed all **51** original checks. All
+  **260** action receipts matched exactly, including decisions, outcomes,
+  native clock and story narration.
+- Both reached native day 20, tick 967. Three shipments (contracts 11, 13,
+  16) each delivered and allocated four grain units. Four new paid work
+  contracts completed, four local paid deliveries settled, and 13 meals
+  consumed exactly 13 units of grain. Integrated participant cash remained
+  52 before and after; native background balances and all other summary
+  fields matched, excluding the wall-clock audit-dependent digest.
+- Full gameplay digests match:
+  `9a915991b72a62656eccfae24c4ee9038b3d59c86265f99e0eba9480618ef4d5`.
+  Raw logical digests differ (legacy
+  `e3d6c525be192810542ae0f2ad156c488489c647afd6f230c08f151b40c881df`,
+  canonical
+  `76f5656b57ee51177d722ce82dae1b0ece8babd29a202f4dff9bf296f8cb4ddb`).
+  The shared gameplay digest excludes only the defined native wall-clock
+  audit timestamps; raw database byte equality is not claimed.
+- All failure branches passed: post-dispatch injected exception and explicit
+  rollback, deterministic replay, no early arrival, native fresh-process
+  continuation, cancellation/refund, route closure, and unchanged canonical
+  database after isolated probes. The parent file SHA-256 was unchanged.
+- The canonical shared CLI verified the separately saved historical supply
+  checkpoint at tick 967/digest
+  `66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c`,
+  viewed actor 142 and replayed an existing step with no file modification.
+  Default news verify still worked at tick 1298; supply-layer verify against
+  that news checkpoint exited 2, and both saved database file hashes were
+  unchanged.
+- All **15** routine tests passed, also with site-packages disabled.
+
+These are same-host, independent database copies, not independent
+clean-runner or immutable upstream dependency qualification. Timing and
+raw audit hashes are reported separately rather than treated as equal.
+
+## Historical reproduction
+
+Original source moved unchanged to `finished-migration/recovered/supply.py`.
+Historical peer scripts still pending migration can be reconstructed by
+overlaying `migration/recovered/` and `finished-migration/recovered/` in
+a new disposable directory, using their original matching peer filenames.
+For canonical regression, the unchanged historical test driver can be
+executed in a separate directory with small import adapters for peer names:
+`supply.py` imports `SupplyScheduler, main` from
+`rpg_world.information`, `SUPPLY_PARENT as PARENT` from
+`rpg_world.economy`, and calls
+`main(['--layer', 'supply', *sys.argv[1:]])` as a script; other adapters
+delegate to `rpg_world.environment`, `runtime`, `economy` and `story`
+and import state helpers. Use `rpg_world.state.gameplay_digest` for the
+historical work adapter. Do not commit those temporary adapters or world
+databases. Current supply gameplay uses the canonical CLI in
+[rpg_world/README.md](../../rpg_world/README.md).

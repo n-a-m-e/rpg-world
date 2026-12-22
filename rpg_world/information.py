@@ -249,15 +249,25 @@ class NewsScheduler(SupplyScheduler):
         out['news_access']=[dict(r) for r in c.execute('select n.*,e.reliability,b.confidence,b.stance from news_access n join claim_evidence e on e.id=n.evidence left join actor_beliefs b on b.actor_id=n.holder and b.claim_id=n.claim order by n.tick,n.claim,n.holder')]
         out['news_delivered']=val(c,'select count(*) from news_deliveries');return out
 
-def main():
-    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
+def main(argv=None):
+    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True)
+    p.add_argument('--layer',choices=('supply','news'),default='news',help='Canonical scheduler layer (default: news)')
+    s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True);r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int);v=s.add_parser('view');v.add_argument('--actor',type=int,required=True);s.add_parser('verify');a=p.parse_args();w=NewsScheduler(a.sources)
+    a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int);v=s.add_parser('view');v.add_argument('--actor',type=int,required=True);s.add_parser('verify');a=p.parse_args(argv)
+    if a.layer=='supply' and a.cmd!='install' and Path(a.db).is_file():
+        with connect(a.db) as c:
+            if row(c,"select 1 from sqlite_master where name='news_config'"):
+                p.error('Use the news layer for this campaign; supply CLI is disabled.')
+    if a.layer=='supply':
+        w=SupplyScheduler(a.sources);install=w.install_supply;summary=w.summary_supply
+    else:
+        w=NewsScheduler(a.sources);install=w.install_news;summary=w.summary_news
     if a.cmd=='install':
         backup(a.base,a.db)
-        with connect(a.db) as c:w.install_news(c);print(dump(w.summary_news(c)))
+        with connect(a.db) as c:install(c);print(dump(summary(c)))
     elif a.cmd=='verify':
-        with connect(a.db) as c:w.verify_full(c);print(dump(w.summary_news(c)))
+        with connect(a.db) as c:w.verify_full(c);print(dump(summary(c)))
     elif a.cmd=='view':
         with connect(a.db) as c:print(dump(w.scene(c,a.actor)))
     elif a.cmd=='step':
@@ -265,7 +275,6 @@ def main():
     else:
         for i in range(a.count):
             with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
-if __name__=='__main__':main()
 
 
 def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,mutation_chance=0):
@@ -446,3 +455,5 @@ def verify_map_with_evidence(runtime,c,run,actor,oid):
     eid,belief=runtime.publish_evidence(c,saved[1],dict(evidence_kind='direct_observation',summary=f"Observed room {objective['site']}:{objective['room']} at {actual}",polarity='supports' if correct else 'contradicts',reliability=1.,source_actor_id=actor,location_id=objective['site'],available_from_day=day),actor,dict(received_day=day,access_kind='observed',reason='on_site_verification'))
     c.execute('update explore_objectives set status=? where id=?',('confirmed' if correct else 'contradicted',oid))
     return eid,belief,actual,correct
+
+if __name__=='__main__':main()

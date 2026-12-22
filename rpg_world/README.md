@@ -21,3 +21,17 @@ run `python -m rpg_world.environment --help`. The old standalone loop has
 been archived after native replay comparison; see
 [exploration migration evidence](../docs/evidence/exploration-loop-migration.md)
 for historical reconstruction and verification.
+
+For a regional-supply checkpoint (before the news layer is installed), use
+the shared command with `--layer supply`:
+
+```sh
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db install --base STORY.db
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db run --count 10 --prefix renewal
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db verify
+```
+
+The supply layer also supports `step ID --actor ACTOR` and
+`view --actor ACTOR`. Its CLI refuses to bypass an installed news layer.
+The default remains `--layer news`. See
+[regional supply migration evidence](../docs/evidence/regional-supply-migration.md).
