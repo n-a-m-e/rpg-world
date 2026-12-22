@@ -415,3 +415,18 @@ def pending_map_objectives(c,actor):
     """Read only pending objectives still supported by the actor's beliefs."""
     if not row(c,"select 1 from sqlite_master where type='table' and name='map_verification_objectives'"):return []
     return [json.loads(raw) for raw, in c.execute("""select o.payload from map_verification_objectives o join actor_beliefs b on b.actor_id=o.actor and b.claim_id=json_extract(o.payload,'$.claim') where o.actor=? and b.stance='accepts' and json_extract(o.payload,'$.status')='pending' order by o.map_id""",(actor,))]
+
+
+def complete_map_objective(c,actor,map_id,observation):
+    """Close an objective only with caller-validated direct observation of its room."""
+    if not c.in_transaction:raise ValueError('Verification requires an active transaction')
+    key=(actor,str(map_id))
+    saved=row(c,'select payload from map_verification_objectives where actor=? and map_id=?',key)
+    if not saved:raise ValueError('Unknown objective')
+    objective=json.loads(saved[0])
+    if objective['status']!='pending':return objective
+    if observation['actor']!=actor or observation['room']!=objective['room'] or observation.get('direct_observation') is not True:
+        raise ValueError('Direct room observation required')
+    objective.update(status='verified' if observation['coordinates']==objective['coordinates'] else 'disconfirmed',verification=observation)
+    c.execute('update map_verification_objectives set payload=? where actor=? and map_id=?',(dump(objective),*key))
+    return objective

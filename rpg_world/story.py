@@ -368,3 +368,32 @@ def discovery_encounters(check_encounters,location,known_facts,encounters):
     """
     state={'player':{'location':location,'knowledge':[{'id':fact} for fact in known_facts]},'encounters':encounters}
     return [encounter['id'] for encounter in check_encounters(state)]
+
+
+def rivalry_mediation_decision(runtime,c,mediator,character,memory,pair):
+    """Recover learned mediation choice against competing family duties."""
+    from .characters import weighted_expectation,learned_activity_preferences
+    key='mutual_animosity:'+':'.join(map(str,sorted(pair)))
+    if key not in runtime.patterns(c):return None
+    prediction=weighted_expectation(memory,'manor_mediation')
+    projected={**character,'activity_preferences':learned_activity_preferences(character['activity_preferences'],'socialize',prediction)}
+    tick=runtime.clock(c)
+    actions=[{'name':'mediate','action_type':'socialize','satisfies':{'connection':40}},{'name':'family','action_type':'family_duty','satisfies':{'family_responsibility':40}}]
+    scores={a['name']:runtime.score_action(projected,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
+    return dict(mediator=mediator,subjects=sorted(pair),prediction=prediction,scores=scores,choice=max(scores,key=scores.get))
+
+
+def resolve_rivalry(runtime,c,relationships,pair,day,event_id,resolution):
+    """Recover native relationship effects and re-evaluate existing story patterns."""
+    if not c.in_transaction:raise ValueError('Mediation requires an active transaction')
+    a,b=sorted(pair)
+    if a==b:raise ValueError('Distinct participants required')
+    key=f'mutual_animosity:{a}:{b}'
+    before=runtime.patterns(c)
+    if key not in before:raise ValueError('No current rivalry')
+    if resolution[0]=='full_success':
+        for source,target in ((a,b),(b,a)):
+            relationships.record_relationship_effect(c,source,target,day,source_kind='mediation',source_id=event_id,summary=resolution[1],stance_delta=8,trust_delta=5)
+    changes=runtime.refresh_patterns(c)
+    after=runtime.patterns(c)
+    return dict(resolved=sorted(set(before)-set(after)),new=sorted(set(after)-set(before)),rivalry_remaining=key in after,changes=changes)
