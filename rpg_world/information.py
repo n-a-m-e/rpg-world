@@ -4,6 +4,12 @@ from .upstream import source
 from .economy import RegionalSupplyOperations
 from .story import StoryScheduler
 
+def transmit_witness_rumor(runtime, original, source_actor):
+    """Transmit once through native identity evidence; preserve carried quality."""
+    return runtime.witness_account(original, channel='rumor', source_eid=source_actor,
+                                   confidence=1., propagation_depth=1)
+
+
 def witness_inference(api,content,tick,identity_verified=False):
     """Recovered witness inference rules; anonymous testimony is not identification."""
     world=api.build_demo_world()
