@@ -16,6 +16,10 @@ def memory_retention_benchmark(root):
         'actor': 99, 'event': 'trade-betrayal', 'seeds': [1, 2, 3, 4, 5],
     })
 
+def questless_harvest_benchmark(root):
+    """Run isolated native harvest-shock comparison, never against campaign state."""
+    return run_worker(root, 'questless_harvest_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -48,6 +52,20 @@ def main():
         sys.path.insert(0,repo('Caerness-*'))
         from engine.memory import retention_days
         print(json.dumps([retention_days(v['actor'],v['event'],seed) for seed in v['seeds']]))
+    elif mode=='questless_harvest_benchmark':
+        import os
+        questless=source(root,'questless-*').resolve()
+        sys.path.insert(0,str(questless/'src'))
+        os.chdir(questless)
+        from questless import Simulation
+        out=[]
+        for f in [1,.7,.4]:
+            sim=Simulation.from_scenario('scenarios/baseline.toml')
+            sim.step(14)
+            if f!=1:sim.shock('site_output',f,25,'harvest shock','farms')
+            sim.step(35)
+            out.append([f,len(sim.contracts())])
+        print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
         from game.identity_evidence import transmitted_subject_account,description_match_score,subject_account_conflict_read
