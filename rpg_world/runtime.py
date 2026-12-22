@@ -97,9 +97,10 @@ class Scheduler(Loop):
         ch=data(c,'select payload from explore_minds where actor=?',(actor,));loc=val(c,'select current_location_id from actors where id=?',(actor,))
         actions=[dict(name='idle',action_type='rest',satisfies={})]
         if ch['needs']['fatigue']>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
-        for oid,p,claim in c.execute("select id,payload,claim from explore_objectives where actor=? and status='pending' order by id",(actor,)):
-            o=json.loads(p);belief=row(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,claim))
-            if belief and belief[0]=='accepts' and loc==val(c,'select parent_location_id from locations where id=?',(o['site'],)):
+        from .information import pending_map_objectives
+        for oid,p,claim in pending_map_objectives(c,actor):
+            o=json.loads(p)
+            if loc==val(c,'select parent_location_id from locations where id=?',(o['site'],)):
                 actions.append(dict(name=oid,action_type='train',satisfies={'training_drive':40}))
         # Discover candidate maps from the actor's own prior room observations, not unseen rooms.
         # Offer at most one unsent map per source–recipient–room; the recipient then decides independently.

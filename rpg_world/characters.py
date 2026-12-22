@@ -191,30 +191,22 @@ def disclosure_decision(runtime,character,world,known_lead,alternative_lead):
     return dict(choice=choice,lead=known_lead if choice=='disclose' else alternative_lead,scores=scores)
 
 
-def learn_search_outcome(runtime,c,actor,source,found):
-    """Record an observed search outcome in the existing actor memory.
-
-    Caller must establish the outcome by actual observation and deduplicate it.
-    """
+def learn_observed_outcome(runtime,c,actor,signature,outcome,success):
+    """Update existing actor memory using the authoritative clock and native Maxim."""
     if not c.in_transaction:raise ValueError('Learning requires an active transaction')
-    if not isinstance(found,bool):raise ValueError('Verified boolean outcome required')
+    if not isinstance(success,bool):raise ValueError('Observed boolean outcome required')
     prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'memory.json'
         memory=runtime.load_memory(prior,path)
-        link=runtime.observe_outcome(memory,path,runtime.clock(c)*1800,event_type='social',signature=f'lead:{source}',outcome='search_found',positive=found,delay=1.)
+        link=runtime.observe_outcome(memory,path,runtime.clock(c)*1800,event_type='social',signature=signature,outcome=outcome,positive=success,delay=1.)
         runtime.store_memory(c,actor,path.read_bytes())
         return link.predicted_value
 
 
+def learn_search_outcome(runtime,c,actor,source,found):
+    return learn_observed_outcome(runtime,c,actor,f'lead:{source}','search_found',found)
+
+
 def learn_mediation_outcome(runtime,c,mediator,success):
-    """Record observed mediation results in the existing Maxim actor memory."""
-    if not c.in_transaction:raise ValueError('Learning requires an active transaction')
-    if not isinstance(success,bool):raise ValueError('Observed boolean outcome required')
-    prior=row(c,'select memory,sha256 from explore_memory where actor=?',(mediator,))
-    with tempfile.TemporaryDirectory() as tmp:
-        path=Path(tmp)/'memory.json'
-        memory=runtime.load_memory(prior,path)
-        link=runtime.observe_outcome(memory,path,runtime.clock(c)*1800,event_type='social',signature='manor_mediation',outcome='settlement',positive=success,delay=1.)
-        runtime.store_memory(c,mediator,path.read_bytes())
-        return link.predicted_value
+    return learn_observed_outcome(runtime,c,mediator,'manor_mediation','settlement',success)

@@ -166,7 +166,7 @@ class Loop:
             visible=self.api.split(list(locs),str(ri),locs,table)[0]
             g=layout['rooms'][ri]
             observation=dict(coords=[g['x'],g['y']],objects=[{'id':o[0],'kind':o[2]} for o in objs if o[0] in visible])
-            c.execute('insert into explore_visits values(?,?,?,?,?,?,?)',(run,actor,site,ri,kind,self.clock(c),dump(observation)))
+            record_path_knowledge(c,run,actor,site,ri,kind,self.clock(c),observation)
             seen[ri]=observation
         return seen
     def map(self,run,actor,room,xy,skill,kind):
@@ -410,18 +410,22 @@ def visible_path_objects(split,rooms,objects,path):
     return dict(rooms=sorted(visited),objects=sorted(seen))
 
 
-def record_path_knowledge(c,actor,receipt,site,tick,layout_hash,objects,visible):
-    """Persist only the objects observed on an actual movement trace."""
+def record_path_knowledge(c,run,actor,site,room,kind,tick,observation):
+    """Persist observed objects and coordinates in the canonical visit record."""
     if not c.in_transaction:raise ValueError('Observation requires an active transaction')
-    c.execute('create table if not exists path_object_knowledge(actor integer references actors(id),receipt text,site integer references locations(id),object_id text,tick integer,layout_hash text,payload text not null,primary key(actor,receipt,object_id))')
-    results=[]
-    for oid in sorted(set(visible)):
-        payload=dump(objects[oid])
-        key=(actor,receipt,str(oid))
-        old=row(c,'select site,tick,layout_hash,payload from path_object_knowledge where actor=? and receipt=? and object_id=?',key)
-        if old:
-            if tuple(old)!=(site,tick,layout_hash,payload):raise ValueError('Observation receipt reused with different evidence')
-        else:
-            c.execute('insert into path_object_knowledge values(?,?,?,?,?,?,?)',(actor,receipt,site,str(oid),tick,layout_hash,payload))
-        results.append(oid)
-    return results
+    payload=dump(observation)
+    old=row(c,'select site,tick,observed from explore_visits where run=? and actor=? and room=? and kind=?',(run,actor,room,kind))
+    if old:
+        if tuple(old)!=(site,tick,payload):raise ValueError('Observation identity reused with different evidence')
+    else:
+        c.execute('insert into explore_visits values(?,?,?,?,?,?,?)',(run,actor,site,room,kind,tick,payload))
+    return observation
+
+
+def known_objects(c,actor,site):
+    """Project actor-specific object knowledge without reading hidden world objects."""
+    known={}
+    for room,tick,raw in c.execute('select room,tick,observed from explore_visits where actor=? and site=? order by tick,run,room,kind',(actor,site)):
+        for obj in json.loads(raw)['objects']:
+            known[obj['id']]={**obj,'room':room,'tick':tick}
+    return list(known.values())
