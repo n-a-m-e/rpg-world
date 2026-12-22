@@ -80,6 +80,10 @@ def aevum_decision_benchmark(root):
     """Compare native action scores across hunger and rule obedience."""
     return run_worker(root,'aevum_decision_benchmark',{})
 
+def espionage_pending_benchmark(root, request):
+    """Check immediate mission assignment or restoration without completion."""
+    return run_worker(root,'espionage_pending_benchmark',request)
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -364,11 +368,23 @@ def main():
         world.day=v['day']
         response=world.resolve_interventions()[0]
         print(json.dumps(dict(noticed=response.noticed,interpretation=response.interpretation)))
-    elif mode=='espionage_progress':
+    elif mode in ('espionage_progress','espionage_pending_benchmark'):
         sys.path.insert(0,repo('aeon-*'))
         from engine.espionage.system import EspionageSystem,MissionType
         from engine.utils.rng import RNG
         t=v['tick']*1800
+        if mode=='espionage_pending_benchmark':
+            if 'snapshot' in v:
+                system=EspionageSystem.from_dict(v['snapshot'])
+                assert system.to_dict()==v['snapshot']
+            else:
+                system=EspionageSystem(RNG(7))
+                agent=system.recruit_spy(v['actor'],v['name'],current_tick=t)
+                mission=system.assign_mission(agent.spy_id,MissionType.GATHER_INTEL,target_location=None,duration_days=7,current_tick=t,description='Investigate anonymous report '+str(v['claim']))
+                assert mission is not None
+            assert not system.update(0,t)
+            print(json.dumps(system.to_dict(),sort_keys=True))
+            return
         if 'snapshot' in v:
             system=EspionageSystem.from_dict(v['snapshot'])
             system.rng=RNG(v.get('seed',7))
