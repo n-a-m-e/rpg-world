@@ -222,27 +222,15 @@ class Loop:
         c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(mid,run,source,site,target,'firsthand',dump(xy),skill,None))
         stage('Adventure: firsthand cartography',dict(map=mid,coordinates=xy))
         self.move(c,source,site,back);self.api.ecology._move_subject(c,'actor',source,parent);c.execute('delete from explore_position where actor=?',(source,));self.advance(c,2)
-        # Both actors are co-located for transmission; reliability is computed from previous independent verification.
-        assert val(c,'select current_location_id from actors where id=?',(recipient,))==parent
-        prev=self.memory(c,recipient,source)
-        confidence=max(.1,min(.95,.25+.7*(.5 if prev is None else prev)))
-        content=f'Room {site}:{target} at local coordinates {xy}'
-        rid=sha(f'{run}:{mid}:{recipient}')[:32]
-        rumor=self.api.Rumor(content,str(source),tuple(xy),rumor_id=mid,confidence_level=confidence,timestamp_created=datetime(2000,1,1)+timedelta(minutes=self.clock(c)*30))
-        with patch('uuid.uuid4',return_value=rid),patch('random.random',return_value=1.):
-            got=rumor.spread(str(source),str(recipient),mutation_chance=0)
-        claim=self.create_claim(c,'explore:report:'+rid,got.content,created_day=day)
-        e,belief=self.publish_evidence(c,claim,dict(evidence_kind='testimony',summary=got.content,reliability=got.confidence_level,source_actor_id=source,available_from_day=day),recipient,dict(received_day=day,access_kind='testimony',weight=.6))
-        br=belief.as_dict()
-        c.execute('insert into explore_reports values(?,?,?,?,?,?,?)',(rid,run,mid,source,recipient,claim,dump(dict(content=got.content,confidence=got.confidence_level,coords=xy,heard_by=sorted(got.heard_by)))))
-        stage('Age of Scribes: transmission',dict(report=rid,confidence=got.confidence_level,previous_learning=prev))
+        from .information import transmit_map_report,reconstruct_received_map
+        rid,claim,br,confidence,prev=transmit_map_report(self,c,run,mid,source,recipient)
+        stage('Age of Scribes: transmission',dict(report=rid,confidence=confidence,previous_learning=prev))
         stage('Caerness: belief formation',br)
         if br['stance']!='accepts':return finish('report_not_accepted',claim=claim,belief=br)
-        received,coords=self.map(run,recipient,target,xy,100,'secondhand')
-        c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(received,run,recipient,site,target,'secondhand',dump(coords),100,rid))
+        received,coords=reconstruct_received_map(self,c,run,recipient,rid)
         stage('Adventure: secondhand cartography',dict(map=received,coords=coords,report=rid))
         # Verification inference is fed only the recipient's report, never true coordinates.
-        w=self.api.build_demo_world();w.facts={k:self.api.Fact(id=k,proposition=v,source='campaign') for k,v in {'report':got.content,'secondhand':'Unverified map','verify':'Verify reported room coordinates'}.items()}
+        w=self.api.build_demo_world();w.facts={k:self.api.Fact(id=k,proposition=v,source='campaign') for k,v in {'report':data(c,'select payload from explore_reports where id=?',(rid,))['content'],'secondhand':'Unverified map','verify':'Verify reported room coordinates'}.items()}
         w.inference_rules={'verify':self.api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')};w.player_known_facts={'report','secondhand'}
         assert [e.fact_id for e in self.api.MysteryGraph.infer_events(w,w.player_id,self.clock(c))]==['verify']
         from .information import register_map_objective

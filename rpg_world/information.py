@@ -312,21 +312,28 @@ def publish_correction(runtime,c,claim,recipient,corrections):
     return results
 
 
-def transmit_map_report(runtime,c,rumor_type,map_id,recorded,room,sender,recipient,tick):
-    """Recover map testimony without granting direct observation of a room."""
+def transmit_map_report(runtime,c,run,map_id,sender,recipient):
+    """Transmit an owned map through the canonical report and belief stores."""
     from datetime import datetime,timedelta
     if not c.in_transaction:raise ValueError('Map report requires an active transaction')
     locations=dict(c.execute('select id,current_location_id from actors where id in (?,?)',(sender,recipient)))
     if sender==recipient or len(locations)!=2 or locations[sender] is None or locations[sender]!=locations[recipient]:
         raise ValueError('Map report requires co-located distinct actors')
-    key=sha(f'{map_id}:{sender}:{recipient}')[:32]
-    content=f'Actor {sender} reports room {room} at local coordinates {recorded}'
-    rumor=rumor_type(content,str(sender),tuple(recorded),rumor_id=map_id,confidence_level=.9,timestamp_created=datetime(2000,1,1)+timedelta(minutes=tick*30))
-    with patch('uuid.uuid4',return_value=key):
-        received=rumor.spread(str(sender),str(recipient),mutation_chance=0)
-    cid=EvidenceOperations.create_claim(runtime,c,'map-report:'+str(map_id),content)
-    eid,belief=EvidenceOperations.publish_evidence(runtime,c,cid,dict(evidence_kind='testimony',summary=received.content,reliability=received.confidence_level,source_actor_id=sender),recipient,{})
-    return dict(id=key,map=map_id,sender=sender,recipient=recipient,tick=tick,content=received.content,confidence=received.confidence_level,heard_by=sorted(received.heard_by),depth=received.spread_count,claim=cid,evidence=eid,belief=belief.as_dict(),direct_observation=False)
+    owned=row(c,'select site,room,coords from explore_maps where id=? and actor=?',(map_id,sender))
+    if not owned:raise ValueError('Sender does not own map')
+    site,room,raw=owned;xy=json.loads(raw)
+    tick=runtime.clock(c);day=tick//48
+    prev=runtime.memory(c,recipient,sender)
+    confidence=max(.1,min(.95,.25+.7*(.5 if prev is None else prev)))
+    content=f'Room {site}:{room} at local coordinates {xy}'
+    rid=sha(f'{run}:{map_id}:{recipient}')[:32]
+    rumor=runtime.api.Rumor(content,str(sender),tuple(xy),rumor_id=map_id,confidence_level=confidence,timestamp_created=datetime(2000,1,1)+timedelta(minutes=tick*30))
+    with patch('uuid.uuid4',return_value=rid),patch('random.random',return_value=1.):
+        got=rumor.spread(str(sender),str(recipient),mutation_chance=0)
+    claim=runtime.create_claim(c,'explore:report:'+rid,got.content,created_day=day)
+    e,belief=runtime.publish_evidence(c,claim,dict(evidence_kind='testimony',summary=got.content,reliability=got.confidence_level,source_actor_id=sender,available_from_day=day),recipient,dict(received_day=day,access_kind='testimony',weight=.6))
+    c.execute('insert into explore_reports values(?,?,?,?,?,?,?)',(rid,run,map_id,sender,recipient,claim,dump(dict(content=got.content,confidence=got.confidence_level,coords=xy,heard_by=sorted(got.heard_by)))))
+    return rid,claim,belief.as_dict(),got.confidence_level,prev
 
 
 def search_replan(runtime,c,actor,character,world,expectation,local_sources):
@@ -386,17 +393,18 @@ def objective_decision(runtime,c,actor,character,objectives):
     return dict(actor=actor,tick=tick,scores=scores,selected=max(scores,key=scores.get))
 
 
-def reconstruct_received_map(runtime,c,actor,report,skill=100):
-    """Recover Adventure cartography from testimony, never objective coordinates."""
-    import re
-    if report['recipient']!=actor:return None
-    belief=row(c,'select stance,confidence from actor_beliefs where actor_id=? and claim_id=?',(actor,report['claim']))
-    if not belief or belief[0]!='accepts':return None
-    match=re.fullmatch(r'.+ reports room ([\d:]+) at local coordinates (\[\d+,\s*\d+\])',report['content'])
-    if not match:raise ValueError('Unsupported map testimony')
-    room=match[1];xy=json.loads(match[2])
-    mid,recorded=runtime.map(report['id'],actor,room,xy,skill,'received')
-    return dict(map=mid,actor=actor,room=room,recorded=recorded,confidence=belief[1],direct_observation=False,claim=report['claim'],source_report=report['id'],skill=skill)
+def reconstruct_received_map(runtime,c,run,actor,report_id,skill=100):
+    """Reconstruct only the recipient's accepted report, not objective coordinates."""
+    if not c.in_transaction:raise ValueError('Cartography requires an active transaction')
+    report=row(c,'select r.claim,r.payload,m.site,m.room from explore_reports r join explore_maps m on m.id=r.map_id where r.id=? and r.recipient=?',(report_id,actor))
+    if not report:raise ValueError('Unknown received report')
+    claim,raw,site,room=report
+    belief=row(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,claim))
+    if not belief or belief[0]!='accepts':raise ValueError('Report not accepted')
+    xy=json.loads(raw)['coords']
+    mid,coords=runtime.map(run,actor,room,xy,skill,'secondhand')
+    c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(mid,run,actor,site,room,'secondhand',dump(coords),skill,report_id))
+    return mid,coords
 
 
 def register_map_objective(c,run,map_id,actor,claim,payload):
