@@ -242,18 +242,7 @@ class WorkScheduler(Scheduler):
             self.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
             self.advance(c,1)
             return {'status':'in_progress','order':order,'contract':cid,'wages_paid':0}
-        j=row(c,'select * from work_jobs where contract=?',(cid,));assert j['actor']==a and j['status']=='processing'
-        order=j['order_id'];assert val(c,'select status from craft_production_orders where id=?',(order,))=='completed'
-        assert val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))==contract.qty
-        assert self.qty(c,ent,2)==contract.qty
-        w,m=self.projection(c);before=self.accounts(c)[a];stock_before=self.qty(c,em,2);board.fulfil(w,cid,str(a))
-        # No fabricated market time series: retain upstream delivery quantity plus real native before/after observation.
-        contract.outcome={'hauled':contract.outcome['hauled'],'native_stock_before':stock_before,'native_stock_after':stock_before+contract.qty,'native_day':day,'analytics':'native stock observation; Questless seven-day analytics not connected'}
-        self.sync_ledger(c,w,m,cid,'delivery_and_wage');self.save(c,board)
-        assert self.accounts(c)[a]['cash']==before['cash']+contract.reward and self.qty(c,ent,2)==0
-        c.execute("update work_jobs set status='fulfilled' where contract=?",(cid,))
-        self.advance(c,1);pred=self.learn(c,action,a,'work:paid_shift')
-        return {'status':'completed','contract':cid,'order':order,'wages_paid':contract.reward,'delivered':contract.qty,'before':before,'after':self.accounts(c)[a],'learning':pred}
+        return fulfil_work_job(self,c,action,a,board,contract,cid,em,ent,day)
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         old=self.sim.current_day(c)
         super().advance(c,n,sleep_actor,skip_actor)
@@ -716,17 +705,33 @@ def expire_reservations(economy,tick):
 
 def reconcile_work_lifecycle(runtime,c,board,day,em):
     """Recover the existing native expiry, escrow refund and output reclamation lifecycle."""
-        for contract in board.live():
-            if day>=contract.deadline_tick:
-                w,m=runtime.projection(c);board._close(w,contract,runtime.Status.EXPIRED,runtime.Report())
-                runtime.sync_ledger(c,w,m,contract.id,'escrow_refund')
-                c.execute("update work_jobs set status='expired_pending' where contract=?",(contract.id,))
-        runtime.save(c,board)
-        # Reclaim completed output of expired jobs, never pay a lapsed contract or give away inputs.
-        for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending'").fetchall():
-            if j['order_status']=='completed':
-                ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
-                assert runtime.qty(c,ent,2)>=2
-                runtime.stock(c,ent,2,-2);runtime.stock(c,em,2,2)
-                c.execute("update work_jobs set status='reclaimed' where contract=?",(j['contract'],));runtime.event(c,'expired_output_reclaimed',j['contract'],{'quantity':2,'order':j['order_id']})
+    for contract in board.live():
+        if day>=contract.deadline_tick:
+            w,m=runtime.projection(c);board._close(w,contract,runtime.Status.EXPIRED,runtime.Report())
+            runtime.sync_ledger(c,w,m,contract.id,'escrow_refund')
+            c.execute("update work_jobs set status='expired_pending' where contract=?",(contract.id,))
+    runtime.save(c,board)
+    # Reclaim completed output of expired jobs, never pay a lapsed contract or give away inputs.
+    for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending'").fetchall():
+        if j['order_status']=='completed':
+            ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
+            assert runtime.qty(c,ent,2)>=2
+            runtime.stock(c,ent,2,-2);runtime.stock(c,em,2,2)
+            c.execute("update work_jobs set status='reclaimed' where contract=?",(j['contract'],));runtime.event(c,'expired_output_reclaimed',j['contract'],{'quantity':2,'order':j['order_id']})
     return board
+
+
+def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day):
+    """Native delivery, conserved wage settlement and persistent learning."""
+    j=row(c,'select * from work_jobs where contract=?',(cid,));assert j['actor']==a and j['status']=='processing'
+    order=j['order_id'];assert val(c,'select status from craft_production_orders where id=?',(order,))=='completed'
+    assert val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))==contract.qty
+    assert runtime.qty(c,ent,2)==contract.qty
+    w,m=runtime.projection(c);before=runtime.accounts(c)[a];stock_before=runtime.qty(c,em,2);board.fulfil(w,cid,str(a))
+    # No fabricated market time series: retain upstream delivery quantity plus real native before/after observation.
+    contract.outcome={'hauled':contract.outcome['hauled'],'native_stock_before':stock_before,'native_stock_after':stock_before+contract.qty,'native_day':day,'analytics':'native stock observation; Questless seven-day analytics not connected'}
+    runtime.sync_ledger(c,w,m,cid,'delivery_and_wage');runtime.save(c,board)
+    assert runtime.accounts(c)[a]['cash']==before['cash']+contract.reward and runtime.qty(c,ent,2)==0
+    c.execute("update work_jobs set status='fulfilled' where contract=?",(cid,))
+    runtime.advance(c,1);pred=runtime.learn(c,action,a,'work:paid_shift')
+    return {'status':'completed','contract':cid,'order':order,'wages_paid':contract.reward,'delivered':contract.qty,'before':before,'after':runtime.accounts(c)[a],'learning':pred}
