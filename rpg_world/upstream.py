@@ -55,6 +55,10 @@ def one_sim_plan_benchmark(root):
     """Compare native daily intentions under wealth, connection and scarcity changes."""
     return run_worker(root, 'one_sim_plan_benchmark', {})
 
+def worldseed_harvest_benchmark(root):
+    """Compare native regional population and state hashes under food scarcity."""
+    return run_worker(root, 'worldseed_harvest_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -181,6 +185,22 @@ def main():
                     s=SimpleNamespace(id='pov',money=money,needs={'connection':connection},goals=[],scarcity=scarce)
                     p=compile_day(s,day=2,weather='clear',bonds_get=None,seed=1)
                     out.append([money,connection,scarce,p.intent_at(750),p.intent_at(1250)])
+        print(json.dumps(out))
+    elif mode=='worldseed_harvest_benchmark':
+        import os
+        worldseed=source(root,'Worldseed-*').resolve()
+        sys.path[:0]=[str(worldseed),str(worldseed/'src')]
+        os.chdir(worldseed)
+        from worldseed.config import load_world
+        from worldseed.engine import Engine,state_hash
+        out=[]
+        for f in [1,.7,.4]:
+            s,r=load_world(Path('worlds/tabula_rasa'))
+            r['build']['farm']['produces']['food']*=f
+            e=Engine(r)
+            initial=sum(x.population for x in s.regions.values())
+            for i in range(100):s,ev,ids=e.resolve(s,[])
+            out.append([f,initial,sum(x.population for x in s.regions.values()),state_hash(s)])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
