@@ -181,3 +181,27 @@ def procurement_candidates(runtime,world,candidates):
     eligible=[r for r in results if r['choice']=='quest']
     winner=max(eligible,key=lambda r:(r['scores']['quest']-r['scores']['family'],-r['actor']))['actor'] if eligible else None
     return dict(candidates=results,winner=winner)
+
+
+def disclosure_decision(runtime,character,world,known_lead,alternative_lead):
+    """Recover motivated disclosure versus misdirection from character knowledge."""
+    actions=[{'name':'disclose','action_type':'socialize','satisfies':{'connection':40}},{'name':'misdirect','action_type':'family_duty','satisfies':{'family_responsibility':40}}]
+    scores={a['name']:runtime.score_action(character,world,a) for a in actions}
+    choice=max(scores,key=scores.get)
+    return dict(choice=choice,lead=known_lead if choice=='disclose' else alternative_lead,scores=scores)
+
+
+def learn_search_outcome(runtime,c,actor,source,found):
+    """Record an observed search outcome in the existing actor memory.
+
+    Caller must establish the outcome by actual observation and deduplicate it.
+    """
+    if not c.in_transaction:raise ValueError('Learning requires an active transaction')
+    if not isinstance(found,bool):raise ValueError('Verified boolean outcome required')
+    prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/'memory.json'
+        memory=runtime.load_memory(prior,path)
+        link=runtime.observe_outcome(memory,path,runtime.clock(c)*1800,event_type='social',signature=f'lead:{source}',outcome='search_found',positive=found,delay=1.)
+        runtime.store_memory(c,actor,path.read_bytes())
+        return link.predicted_value

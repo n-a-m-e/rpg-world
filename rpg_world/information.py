@@ -358,3 +358,16 @@ def map_verification_objective(api,c,actor,report,tick,room_verified=False):
     world.player_known_facts={'report','secondhand'}
     if 'verify' not in [e.fact_id for e in api.MysteryGraph.infer_events(world,world.player_id,tick)]:return None
     return dict(actor=actor,map=report['map'],room=report['room'],coordinates=report['recorded'],claim=report['claim'],tick=tick,status='pending',confidence=belief[1])
+
+
+def verification_check(runtime,c,actor,key,bonus,dc):
+    """Recover deterministic native Loom verification preview on the shared clock."""
+    tick=runtime.clock(c)
+    location=row(c,'select current_location_id from actors where id=?',(actor,))
+    if location is None:raise ValueError('Unknown actor')
+    request=dict(actor=actor,key=key,bonus=bonus,dc=dc,day=tick//48,tick=tick,location=location[0])
+    seed=int(sha(json.dumps(request,sort_keys=True))[:8],16)
+    state={'epoch':tick,'worldSeed':seed,'entities':{str(actor):{'properties':{},'tags':[]}}}
+    check={'type':'check','roll':{'type':'dice','equation':f'1d20+{bonus}'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
+    result=runtime.api.evaluate_action(state,check,runtime.api.make_context(state,str(actor),seed))
+    return dict(request=request,seed=seed,roll=result['roll'],degree=result['degree'],effect='preview only')
