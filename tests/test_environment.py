@@ -58,9 +58,23 @@ class ExplorationMigrationTest(unittest.TestCase):
             result = {'status': 'confirmed'}
             c.execute('insert into explore_runs values (?,?,?)', ('one', dump(request), dump(result)))
             before = digest(c)
+            # The earliest exploration loop omitted the defer argument.
+            # Its historical receipt remains reusable with the default (or
+            # explicit false), while a deferred objective is a distinct request.
             self.assertEqual(loop.run(c, 'one', 1, 2, 3), result)
+            self.assertEqual(loop.run(c, 'one', 1, 2, 3, defer=False), result)
             with self.assertRaisesRegex(ValueError, 'different parameters'):
                 loop.run(c, 'one', 1, 2, 3, dc=2)
+            with self.assertRaisesRegex(ValueError, 'different parameters'):
+                loop.run(c, 'one', 1, 2, 3, defer=True)
+            self.assertEqual(digest(c), before)
+            deferred = {'status': 'objective_created'}
+            c.execute('insert into explore_runs values (?,?,?)',
+                      ('two', dump(dict(request, defer=True)), dump(deferred)))
+            before = digest(c)
+            self.assertEqual(loop.run(c, 'two', 1, 2, 3, defer=True), deferred)
+            with self.assertRaisesRegex(ValueError, 'different parameters'):
+                loop.run(c, 'two', 1, 2, 3)
             self.assertEqual(digest(c), before)
 
     def test_access_worker_single_and_multiple_actors(self):

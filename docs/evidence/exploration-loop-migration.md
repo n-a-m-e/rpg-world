@@ -146,3 +146,50 @@ substitute the later loop version for the historical one when checking
 historical provenance. Routine play uses the canonical runtime. The earlier
 version's original bytes are preserved; broader upstream qualification
 remains outstanding.
+
+## Earliest exploration-investigation loop revision — 2026-12-22
+
+Reviewed all 29,277 bytes of `unified-exploration-investigation-loop/loop.py`.
+The unchanged original is
+`finished-migration/history/unified-exploration-investigation-loop/loop.py`
+(Git blob `48fc8899ba91f7ad31760c059f8f88dad2cc35f3`; SHA-256
+`7493a48aee21bca9d407fbda4b057645fc7b6c7706bd80e5743aa286fd6302cf`).
+
+The complete source/AST comparison against both verified successors found
+no unique definitions, schema, imports or top-level statements. All nine
+state helpers and 15 of the 17 Loop methods are AST-identical. The remaining
+two evolved by small additive changes:
+
+- `run`: added optional `defer=False`; when false, the original request
+  encoding and immediate verification path remain unchanged. True persists
+  an objective for independent scheduler selection without prematurely
+  verifying it.
+- `verify_objective`: added the optional already-persisted scheduler
+  decision. Without it, the original Aevum scoring and selection is used;
+  mismatched scheduler actor/objective decisions are refused.
+- `main`: the later recovered version adds the scheduler CLI bypass guard
+  documented above.
+
+All earlier standalone behaviour is retained. The two additive scheduler
+features and the bypass guard stay intact. No duplicate runtime
+implementation was needed.
+
+Local replay used the exact earliest loop (its SHA-256 matched the previous
+recovered exploration archive copy), the byte-identical historical test
+driver and worker, recovered native sources and unchanged Caerness base.
+All 25 original checks passed. The complete receipts, test list, counts,
+pending objectives, logical digest and final SQLite bytes matched the
+canonical replay above (database SHA-256
+`ef03f7ff2aaa9d37e8257dfbf838b3fbfbc1bca93dfbe183eb22feb1a3eb8291`).
+Only elapsed time differed; the native base SHA-256 remained unchanged. This
+is same-host replay, not independent-runner qualification.
+
+Extended the receipt regression to confirm that historical requests
+without a defer flag replay unchanged with implicit or explicit false;
+a true deferred request is distinct, replays idempotently and rejects
+conflicting reuse in either direction. All 12 routine tests passed.
+
+Reproduce the earliest historical snapshot in a disposable directory with
+this archived loop and its matching worker and test driver from the original
+exploration archive. All three historical loop revisions are now archived;
+use the canonical environment and scheduler for current gameplay.
