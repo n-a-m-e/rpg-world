@@ -31,6 +31,10 @@ def disease_progression_benchmark(root):
         'options': {'asymptomatic_chance': 0}, 'elapsed_days': 7,
     })
 
+def meditrader_harvest_benchmark(root):
+    """Replay the native three-year harvest and market-shortage comparison."""
+    return run_worker(root, 'meditrader_harvest_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -89,6 +93,19 @@ def main():
             for predators in [0,3]:
                 r=run_headless(params.load_settings(),seed,max_ticks=600,predators=predators)
                 out.append([seed,predators,r['final_alive'],r['births'],r['deaths']])
+        print(json.dumps(out))
+    elif mode=='meditrader_harvest_benchmark':
+        import os
+        import numpy as np
+        meditrader=source(root,'meditrader-*').resolve()
+        sys.path[:0]=[str(meditrader),str(meditrader/'src')]
+        os.chdir(meditrader)
+        from sim.engine import D1Config,D1Sim,V3
+        out=[]
+        for seed in [1,2,3]:
+            for f in [1,.7,.4]:
+                r=D1Sim(D1Config(seed=seed,years=3,yield_sigma=0,yield_overrides={1:f},kappa=.005,**V3)).run()
+                out.append([seed,f,float(np.mean(r['ask_mean'][365:730])),float(np.sum(r['shortage'][365:730]))])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
