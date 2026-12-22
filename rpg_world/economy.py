@@ -21,6 +21,39 @@ create table if not exists work_jobs(contract text primary key references work_c
 create table if not exists work_events(id integer primary key,tick integer not null,kind text not null,contract text,payload text not null);
 create table if not exists work_cooldowns(key text primary key,until_day integer not null);
 """
+class AccountOperations:
+    def accounts(self,c):
+        out={}
+        for a,e,g in c.execute('select actor,enterprise,food_good from sched_accounts order by actor'):
+            cash,loc=tuple(row(c,'select cash,location_id from civilian_enterprises where id=?',(e,)))
+            food=val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=? and location_id=?',(e,g,loc))
+            # Disallow fractional native balances rather than rounding or overwriting them.
+            if cash!=int(cash) or food!=int(food):raise ValueError('Fractional accounting requires explicit unit conversion')
+            out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
+        return out
+    def meal_view(self,c,actor,accounts):
+        me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
+        sellers=[a for a,v in sorted(accounts.items()) if a!=actor and v['location']==loc==val(c,'select current_location_id from actors where id=?',(a,)) and v['food']>=2]
+        seller=({'actor':sellers[0],**accounts[sellers[0]]} if sellers else None)
+        if seller is None and not me['food']:
+            # A locally observed native commercial stock lot, not newly minted food.
+            # Whole-unit planning is separate from the untouched fractional residue.
+            native=row(c,"select e.id,e.cash,s.quantity,s.id from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id where s.location_id=? and e.location_id=? and s.good_id=? and s.quantity>=2 and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "+self.market_filter()+" order by e.id,s.id limit 1",(loc,loc,me['good']))
+            if native:
+                seller=dict(actor=None,enterprise=native[0],cash=int(native[1]),food=int(native[2]),native_cash=native[1],native_food=native[2],stock_id=native[3],good=me['good'],location=loc)
+        if me['location']!=loc or (not me['food'] and (seller is None or me['cash']<4)):return None
+        p=self.planning_person(c,actor)
+        tick=self.clock(c)
+        vals={'cash':me['cash'],'food':me['food'],'raw':0,'position':'bakery','shop_stock':seller['food'] if seller else 0,'household_food':0,'worker':False}
+        knowledge={k:{'value':v,'tick':tick,'source':'current native SQL observation at colocated market','confidence':1} for k,v in vals.items()}
+        rec=['purchase','prepare']
+        v=self.View(str(actor),tick,p['condition'],knowledge,[self.goal(str(actor),'nourishment','hunger',90,100,priority=10)],p['preferences'],rec,3,p['routine'],{'due':tick+100,'fulfilled':True})
+        plan=self.planner.choose(v,horizon=3)
+        selected=plan['selected']
+        if selected is None or selected['steps'][-1]['recipe']!='prepare':
+            return None
+        return seller,v,selected
+
 class WorkScheduler(Scheduler):
     def __init__(self,sources):
         super().__init__(sources)
@@ -224,7 +257,7 @@ class WorkScheduler(Scheduler):
         if self.sim.current_day(c)!=old and row(c,"select 1 from sqlite_master where name='work_config'"):
             self.refresh(c,post=False)
     def step(self,c,action,actor=None,dc=12):
-        if not row(c,'select 1 from sched_actions where id=?',(action,)):self.refresh(c)
+        if not self.action_exists(c,action):self.refresh(c)
         return super().step(c,action,actor,dc)
     def check(self,c):
         super().check(c)
@@ -489,7 +522,7 @@ class RegionalSupplyOperations:
         super().advance(c,n,sleep_actor,skip_actor)
         if self.supply_installed(c):self.collect_supply(c)
     def step(self,c,action,actor=None,dc=12):
-        if row(c,'select 1 from sched_actions where id=?',(action,)):return super().step(c,action,actor,dc)
+        if self.action_exists(c,action):return super().step(c,action,actor,dc)
         self.collect_supply(c);self.procure(c);out=super().step(c,action,actor,dc)
         self.daily_needs(c);self.check(c);return out
     def check(self,c):

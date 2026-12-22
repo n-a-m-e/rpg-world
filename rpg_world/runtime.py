@@ -82,40 +82,17 @@ class Scheduler(Loop):
             c.execute('update explore_minds set payload=? where actor=?',(dump(ch),a))
         c.execute('update sched_roster set observed_tick=?',(new,))
     def accounts(self,c):
-        out={}
-        for a,e,g in c.execute('select actor,enterprise,food_good from sched_accounts order by actor'):
-            cash,loc=tuple(row(c,'select cash,location_id from civilian_enterprises where id=?',(e,)))
-            food=val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=? and location_id=?',(e,g,loc))
-            # Disallow fractional native balances rather than rounding or overwriting them.
-            if cash!=int(cash) or food!=int(food):raise ValueError('Fractional accounting requires explicit unit conversion')
-            out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
-        return out
+        from .economy import AccountOperations
+        return AccountOperations.accounts(self,c)
+
+    def meal_view(self,c,actor,accounts):
+        from .economy import AccountOperations
+        return AccountOperations.meal_view(self,c,actor,accounts)
+
     partners = CharacterOperations.partners
     planning_person = CharacterOperations.planning_person
     memory_bias = CharacterOperations.memory_bias
     def market_filter(self):return ''
-    def meal_view(self,c,actor,accounts):
-        me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
-        sellers=[a for a,v in sorted(accounts.items()) if a!=actor and v['location']==loc==val(c,'select current_location_id from actors where id=?',(a,)) and v['food']>=2]
-        seller=({'actor':sellers[0],**accounts[sellers[0]]} if sellers else None)
-        if seller is None and not me['food']:
-            # A locally observed native commercial stock lot, not newly minted food.
-            # Whole-unit planning is separate from the untouched fractional residue.
-            native=row(c,"select e.id,e.cash,s.quantity,s.id from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id where s.location_id=? and e.location_id=? and s.good_id=? and s.quantity>=2 and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "+self.market_filter()+" order by e.id,s.id limit 1",(loc,loc,me['good']))
-            if native:
-                seller=dict(actor=None,enterprise=native[0],cash=int(native[1]),food=int(native[2]),native_cash=native[1],native_food=native[2],stock_id=native[3],good=me['good'],location=loc)
-        if me['location']!=loc or (not me['food'] and (seller is None or me['cash']<4)):return None
-        p=self.planning_person(c,actor)
-        tick=self.clock(c)
-        vals={'cash':me['cash'],'food':me['food'],'raw':0,'position':'bakery','shop_stock':seller['food'] if seller else 0,'household_food':0,'worker':False}
-        knowledge={k:{'value':v,'tick':tick,'source':'current native SQL observation at colocated market','confidence':1} for k,v in vals.items()}
-        rec=['purchase','prepare']
-        v=self.View(str(actor),tick,p['condition'],knowledge,[self.goal(str(actor),'nourishment','hunger',90,100,priority=10)],p['preferences'],rec,3,p['routine'],{'due':tick+100,'fulfilled':True})
-        plan=self.planner.choose(v,horizon=3)
-        selected=plan['selected']
-        if selected is None or selected['steps'][-1]['recipe']!='prepare':
-            return None
-        return seller,v,selected
     def decide(self,c,actor):
         ch=data(c,'select payload from explore_minds where actor=?',(actor,));loc=val(c,'select current_location_id from actors where id=?',(actor,))
         actions=[dict(name='idle',action_type='rest',satisfies={})]
@@ -232,6 +209,9 @@ class Scheduler(Loop):
             c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,self.clock(c),dump(mem)))
         event=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'family_duty','Family duty completed',dump({'actor':actor,'kin':kin,'duration_ticks':n}),source_actor_id=actor,location_id=loc,visibility='private'))
         return dict(status='completed',kin=kin,event=event,learning=self.learn(c,action,actor,'family:duty'),duration=n)
+    def action_exists(self,c,action):
+        return row(c,'select 1 from sched_actions where id=?',(action,)) is not None
+
     def step(self,c,action,actor=None,dc=12):
         old=row(c,'select actor,decision,result from sched_actions where id=?',(action,))
         if old:

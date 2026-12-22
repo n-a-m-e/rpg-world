@@ -277,7 +277,7 @@ class StoryScheduler(WorkScheduler):
         c.execute('insert into story_packets values(?,?,?,?)',(action,a,self.clock(c),dump(payload)))
         return {'new_cues':new,'news_cues':news,'mood':scene['mood']['pad'],'narration':narration}
     def step(self,c,action,actor=None,dc=12):
-        if row(c,'select 1 from sched_actions where id=?',(action,)):return super().step(c,action,actor,dc)
+        if self.action_exists(c,action):return super().step(c,action,actor,dc)
         out=super().step(c,action,actor,dc)
         self.refresh_patterns(c);out['story']=self.packet(c,action,out['actor'],out)
         c.execute('update sched_actions set result=? where id=?',(dump(out),action))
