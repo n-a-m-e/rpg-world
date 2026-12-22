@@ -1,5 +1,9 @@
 {
   "schema_version": 1,
+  "historical_revision_provenance": {
+    "source": "unified-social-information-campaign.zip/source-manifest.json",
+    "note": "Recovered from archive filenames; repository identity and content still need verification."
+  },
   "engines": [
     {
       "id": "caerness",
@@ -28,7 +32,9 @@
       "id": "one-sim",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified"
+      "license_status": "unverified",
+      "historical_revision": "e5b113421a60813220bf30814facc4d803cf8f05",
+      "historical_revision_verified": false
     },
     {
       "id": "maxim",
@@ -49,7 +55,9 @@
       "id": "emergent-rpg-engine",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified"
+      "license_status": "unverified",
+      "historical_revision": "57827de030d6af3ea9a87a1e0bd3559576c8c96d",
+      "historical_revision_verified": false
     },
     {
       "id": "autonomous-world",
@@ -70,13 +78,17 @@
       "id": "questless",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified"
+      "license_status": "unverified",
+      "historical_revision": "7f03cf4c0c7194216f8b77baf6759a75934efec3",
+      "historical_revision_verified": false
     },
     {
       "id": "bakerrrr",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified"
+      "license_status": "unverified",
+      "historical_revision": "4ed6ee04f70e92d30a9fcc789b95e5644f32239d",
+      "historical_revision_verified": false
     },
     {
       "id": "ethosutra",
@@ -106,7 +118,9 @@
       "id": "brileta",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified"
+      "license_status": "unverified",
+      "historical_revision": "bf92f40dba87039f4441c48b31024a50c1350752",
+      "historical_revision_verified": false
     },
     {
       "id": "adventure",

@@ -43,3 +43,22 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(len(names), len(pins))
         self.assertTrue((root / probe['evidence']).is_file())
         self.assertFalse((root / 'migration/legacy/locks/autonomous-world-probe.txt').exists())
+
+
+    def test_historical_revision_provenance(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = json.loads((root / 'configuration/engines.json').read_text())
+        original = json.loads((root / 'finished-migration/historical-revisions.json').read_text())
+        self.assertEqual(registry['historical_revision_provenance'],
+                         {'source': original['source'], 'note': original['note']})
+        records = {e['id']: e for e in registry['engines'] if 'historical_revision' in e}
+        self.assertEqual({k: e['historical_revision'] for k, e in records.items()},
+                         original['revisions'])
+        for key, engine in records.items():
+            with self.subTest(engine=key):
+                self.assertRegex(engine['historical_revision'], r'^[0-9a-f]{40}$')
+                # Filename provenance is not a verified repository or execution pin.
+                self.assertIsNone(engine['revision'])
+                self.assertFalse(engine['historical_revision_verified'])
+                self.assertFalse(engine['execution_enabled'])
+        self.assertFalse((root / 'migration/historical-revisions.json').exists())

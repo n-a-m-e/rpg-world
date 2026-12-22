@@ -2,6 +2,8 @@
 
 Recover prior integration archive before replacing existing work. Verify upstream URLs, licences, immutable revisions and Python dependencies. Start with Caerness upstream tests, then shared SQLite state and adapters.
 
+The engine registry separates `historical_revision` (recovered archive-filename evidence) from `revision` (the configured upstream candidate). Historical filename evidence alone does not verify repository identity or archive content and must not enable execution. The original revision map is preserved in `finished-migration/historical-revisions.json`.
+
 1. Economic needs and quests: Caerness, Questless, Aevum, PopSim, Aeon.
 2. Character learning: One Sim, Maxim, Ethosutra.
 3. Information propagation: Age of Scribes, One Sim, Aevum.
