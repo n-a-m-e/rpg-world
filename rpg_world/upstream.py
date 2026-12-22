@@ -51,6 +51,10 @@ def interior_layout_benchmark(root):
     """Reproduce the historical Mornlight inn layout without modifying campaign state."""
     return run_worker(root, 'layout', {'name': 'Mornlight inn', 'seed': 42})
 
+def one_sim_plan_benchmark(root):
+    """Compare native daily intentions under wealth, connection and scarcity changes."""
+    return run_worker(root, 'one_sim_plan_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -162,6 +166,21 @@ def main():
                     if i==100:w.config.plant_spawn_rate*=f
                     w.step()
                 out.append([seed,f,w.stats()])
+        print(json.dumps(out))
+    elif mode=='one_sim_plan_benchmark':
+        import os
+        one_sim=(source(root,'one-sim-*')/'sim').resolve()
+        sys.path[:0]=[str(one_sim),str(one_sim/'src')]
+        os.chdir(one_sim)
+        from onesim.agent.plan import compile_day
+        from types import SimpleNamespace
+        out=[]
+        for money in [100,1000]:
+            for connection in [.2,.9]:
+                for scarce in [False,True]:
+                    s=SimpleNamespace(id='pov',money=money,needs={'connection':connection},goals=[],scarcity=scarce)
+                    p=compile_day(s,day=2,weather='clear',bonds_get=None,seed=1)
+                    out.append([money,connection,scarce,p.intent_at(750),p.intent_at(1250)])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
