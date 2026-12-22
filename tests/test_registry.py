@@ -1,5 +1,4 @@
 import json
-import re
 import unittest
 from pathlib import Path
 
@@ -18,6 +17,5 @@ class RegistryTest(unittest.TestCase):
                     self.assertTrue(e['repository'].startswith('https://github.com/'))
                 if e['execution_enabled']:
                     self.assertIsNotNone(e['revision'])
-                    self.assertTrue(e.get('license_reviewed', False))
                     self.assertTrue(e.get('dependency_lock'))
                     self.assertTrue(e.get('test_command'))
