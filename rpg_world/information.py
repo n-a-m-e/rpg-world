@@ -4,6 +4,26 @@ from .upstream import source
 from .economy import RegionalSupplyOperations
 from .story import StoryScheduler
 
+class EvidenceOperations:
+    """Native Caerness claims and evidence; no separate objective truth store."""
+
+    def publish_evidence(self,c,claim,evidence,actor,observation):
+        eid=self.api.belief.add_claim_evidence(c,claim,**evidence)
+        belief=self.api.belief.observe_claim(c,actor,claim,eid,**observation)
+        return eid,belief
+
+    def create_claim(self,c,key,statement,**metadata):
+        return self.api.belief.ensure_claim(c,key,statement,**metadata)
+
+    def record_reply(self,c,interaction,statement,source,participants,proof,status,day):
+        B=self.api.belief
+        cid=self.create_claim(c,f'story:reply:{interaction}',statement,subject_kind='actor',subject_id=source,created_day=day,source_kind='direct_interaction')
+        eid=B.add_claim_evidence(c,cid,evidence_kind='direct_reply',summary=statement,source_id=proof,source_actor_id=source,polarity='supports',reliability=1,salience=.7,domain_key='social',available_from_day=day,metadata={'interaction':interaction,'outcome':status,'not_private_attitude':True})
+        for person in participants:
+            B.grant_evidence(c,person,eid,received_day=day,access_kind='direct_reply',weight=1)
+            assert B.recompute_actor_belief(c,person,cid,day=day,reason='direct interaction reply').stance=='accepts'
+        return cid,eid
+
 class SupplyScheduler(RegionalSupplyOperations, StoryScheduler):
     """Preserve the original cooperative scheduler method order."""
 

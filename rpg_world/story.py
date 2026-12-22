@@ -202,12 +202,8 @@ class StoryScheduler(WorkScheduler):
             assert proof and proof[1]==('accept' if status=='accepted' else 'reject')
             an,bn=[val(c,'select name from actors where id=?',(x,)) for x in (a,b)]
             statement=f"{bn} {'accepted' if status=='accepted' else 'declined'} {an}'s invitation to talk."
-            B=self.api.belief
-            cid=B.ensure_claim(c,f'story:reply:{i}',statement,subject_kind='actor',subject_id=b,created_day=day,source_kind='direct_interaction')
-            eid=B.add_claim_evidence(c,cid,evidence_kind='direct_reply',summary=statement,source_id=proof[0],source_actor_id=b,polarity='supports',reliability=1,salience=.7,domain_key='social',available_from_day=day,metadata={'interaction':i,'outcome':status,'not_private_attitude':True})
-            for person in (a,b):
-                B.grant_evidence(c,person,eid,received_day=day,access_kind='direct_reply',weight=1)
-                assert B.recompute_actor_belief(c,person,cid,day=day,reason='direct interaction reply').stance=='accepts'
+            from .information import EvidenceOperations
+            cid,eid=EvidenceOperations.record_reply(self,c,i,statement,b,(a,b),proof[0],status,day)
             c.execute('update story_contacts set reply_tick=?,claim=?,evidence=? where interaction=?',(tick,cid,eid,i))
             # Distinguish felt response from objective event; never turn a refusal into proof of hostility.
             emotion=self.emotion;personality={};app=emotion.appraise({'event':True,'event_valence':.35 if status=='accepted' else -.35,'event_agency':'other'},personality)

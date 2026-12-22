@@ -169,6 +169,14 @@ class Loop:
                 m=self.maps['create_map'](obj,N(name=str(room),gx=xy[0],gy=xy[1]),creator=actor,cartography_lvl=skill)
         finally:random.setstate(old)
         return m.id,[m.gx,m.gy]
+    def create_claim(self,c,key,statement,**metadata):
+        from .information import EvidenceOperations
+        return EvidenceOperations.create_claim(self,c,key,statement,**metadata)
+
+    def publish_evidence(self,c,claim,evidence,actor,observation):
+        from .information import EvidenceOperations
+        return EvidenceOperations.publish_evidence(self,c,claim,evidence,actor,observation)
+
     observe_outcome = CharacterOperations.observe_outcome
     load_memory = CharacterOperations.load_memory
     store_memory = CharacterOperations.store_memory
@@ -214,9 +222,9 @@ class Loop:
         rumor=self.api.Rumor(content,str(source),tuple(xy),rumor_id=mid,confidence_level=confidence,timestamp_created=datetime(2000,1,1)+timedelta(minutes=self.clock(c)*30))
         with patch('uuid.uuid4',return_value=rid),patch('random.random',return_value=1.):
             got=rumor.spread(str(source),str(recipient),mutation_chance=0)
-        claim=self.api.belief.ensure_claim(c,'explore:report:'+rid,got.content,created_day=day)
-        e=self.api.belief.add_claim_evidence(c,claim,evidence_kind='testimony',summary=got.content,reliability=got.confidence_level,source_actor_id=source,available_from_day=day)
-        br=self.api.belief.observe_claim(c,recipient,claim,e,received_day=day,access_kind='testimony',weight=.6).as_dict()
+        claim=self.create_claim(c,'explore:report:'+rid,got.content,created_day=day)
+        e,belief=self.publish_evidence(c,claim,dict(evidence_kind='testimony',summary=got.content,reliability=got.confidence_level,source_actor_id=source,available_from_day=day),recipient,dict(received_day=day,access_kind='testimony',weight=.6))
+        br=belief.as_dict()
         c.execute('insert into explore_reports values(?,?,?,?,?,?,?)',(rid,run,mid,source,recipient,claim,dump(dict(content=got.content,confidence=got.confidence_level,coords=xy,heard_by=sorted(got.heard_by)))))
         stage('Age of Scribes: transmission',dict(report=rid,confidence=got.confidence_level,previous_learning=prev))
         stage('Caerness: belief formation',br)
@@ -289,8 +297,8 @@ class Loop:
         if passed:
             observed2=self.perceive(c,run,recipient,site,layout,path2,'verification')
             actual=observed2[target]['coords'];correct=actual==coords
-            eid=self.api.belief.add_claim_evidence(c,claim,evidence_kind='direct_observation',summary=f'Observed room {site}:{target} at {actual}',polarity='supports' if correct else 'contradicts',reliability=1.,source_actor_id=recipient,location_id=site,available_from_day=day)
-            br2=self.api.belief.observe_claim(c,recipient,claim,eid,received_day=day,access_kind='observed',reason='on_site_verification').as_dict()
+            eid,belief=self.publish_evidence(c,claim,dict(evidence_kind='direct_observation',summary=f'Observed room {site}:{target} at {actual}',polarity='supports' if correct else 'contradicts',reliability=1.,source_actor_id=recipient,location_id=site,available_from_day=day),recipient,dict(received_day=day,access_kind='observed',reason='on_site_verification'))
+            br2=belief.as_dict()
             c.execute('update explore_objectives set status=? where id=?',('confirmed' if correct else 'contradicted',oid))
             stage('One Sim/Caerness: verified knowledge',dict(observed=observed2,actual=actual,reported=coords,belief=br2,evidence=eid))
             # Corrected firsthand map is a separate artifact; the original report remains immutable.
