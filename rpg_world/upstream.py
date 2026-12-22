@@ -139,6 +139,25 @@ def main():
         world.day=v['day']
         response=world.resolve_interventions()[0]
         print(json.dumps(dict(noticed=response.noticed,interpretation=response.interpretation)))
+    elif mode=='espionage_progress':
+        sys.path.insert(0,repo('aeon-*'))
+        from engine.espionage.system import EspionageSystem,MissionType
+        from engine.utils.rng import RNG
+        t=v['tick']*1800
+        if 'snapshot' in v:
+            system=EspionageSystem.from_dict(v['snapshot'])
+            system.rng=RNG(v['seed'])
+            def tup(x):return tuple(map(tup,x)) if isinstance(x,list) else x
+            system.rng.set_state(tup(v['rng']))
+        else:
+            system=EspionageSystem(RNG(v['seed']))
+        if 'assignment' in v:
+            a=v['assignment']
+            agent=system.recruit_spy(a['actor'],a['name'],current_tick=t)
+            mission=system.assign_mission(agent.spy_id,MissionType.GATHER_INTEL,target_location=None,duration_days=a['duration'],current_tick=t,description='Investigate anonymous report '+str(a['claim']))
+            assert mission is not None
+        results=system.update(0,t)
+        print(json.dumps(dict(snapshot=system.to_dict(),rng=system.rng.get_state(),results=[int(x) for x in results]),sort_keys=True))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':

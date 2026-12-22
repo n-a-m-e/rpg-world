@@ -274,3 +274,24 @@ def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,m
     evidence=dict(evidence_kind='testimony',summary=carried.content,reliability=carried.confidence_level,source_actor_id=sender)
     eid,belief=EvidenceOperations.publish_evidence(runtime,c,claim,evidence,recipient,{})
     return carried,dict(sender=sender,recipient=recipient,evidence=eid,confidence=carried.confidence_level,belief=str(belief))
+
+
+def advance_espionage(c,worker,tick,seed,assignment=None):
+    """Persist native Aeon missions and RNG in the shared transaction.
+
+    Caller supplies the authoritative tick and handles action receipt deduplication.
+    """
+    if not c.in_transaction:raise ValueError('Espionage requires an active transaction')
+    c.execute('create table if not exists espionage_state(id integer primary key check(id=1),tick integer not null,payload text not null,sha256 text not null)')
+    prior=row(c,'select tick,payload,sha256 from espionage_state where id=1')
+    request=dict(tick=tick,seed=seed)
+    if prior:
+        if tick<prior[0]:raise ValueError('Espionage cannot reverse time')
+        assert sha(prior[1])==prior[2]
+        saved=json.loads(prior[1])
+        request.update(snapshot=saved['snapshot'],rng=saved['rng'])
+    if assignment is not None:request['assignment']=assignment
+    result=worker('espionage_progress',request)
+    payload=dump(dict(snapshot=result['snapshot'],rng=result['rng']))
+    c.execute('insert into espionage_state values(1,?,?,?) on conflict(id) do update set tick=excluded.tick,payload=excluded.payload,sha256=excluded.sha256',(tick,payload,sha(payload)))
+    return result
