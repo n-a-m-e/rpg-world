@@ -1,17 +1,73 @@
 """Dependency-free story boundary fixtures; native replay is recorded separately."""
 import contextlib
 import io
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from rpg_world import story
+from rpg_world.information import NewsScheduler
 from rpg_world.state import connect, digest, val
 
 
 class StoryMigrationTest(unittest.TestCase):
+    def test_story_packet_delays_extra_cues_and_preserves_supply_narration(self):
+        # Exercise canonical packet assembly and cue delivery, not an upstream narrator.
+        cues = [{'interaction': i, 'text': f'Observed reply {i}'} for i in (1, 2, 3)]
+        news = [{'claim': i, 'text': f'Report {i}'} for i in (4, 5)]
+        for cls in (story.StoryScheduler, NewsScheduler):
+            with self.subTest(layer=cls.__name__), sqlite3.connect(':memory:') as c:
+                c.row_factory = sqlite3.Row
+                c.executescript(story.SCHEMA)
+                c.executescript("""
+                    create table locations(id integer,name text);
+                    insert into locations values(1,'Stillwater');
+                    create table news_deliveries(actor integer,claim integer,action text,
+                        primary key(actor,claim));
+                """)
+                scheduler = cls.__new__(cls)
+                scheduler.clock = lambda c: 480
+                scheduler.scene = lambda c, a: {
+                    'actor': a, 'location': 1, 'mood': {'pad': [0, 0, 0]},
+                    'visible_story_cues': cues,
+                    **({'visible_work_reports': news} if cls is NewsScheduler else {})}
+                scheduler.turns = SimpleNamespace(
+                    build_narration_envelope=lambda _, __, result, post: {
+                        'summary': result['summary'], 'post': post},
+                    TemplateNarratorProvider=lambda: SimpleNamespace(
+                        narrate=lambda envelope: envelope['summary']))
+                expected_news = ([[], news[:1], news[1:], []] if cls is NewsScheduler
+                                 else [[], [], [], []])
+                actions = ('aid:collect', 'market:delivery', 'meal', 'work:deliver:C-0001')
+                new_cues = (cues[:2], cues[2:], [], [])
+                summaries = (
+                    'A ration of existing grain was received from the local employer. No meal has been eaten yet.',
+                    'A local seller delivered paid grain to the hungry character; it has not yet been eaten.',
+                    'A meal was prepared and eaten.',
+                    'The completed work was delivered and the funded wages were paid.',
+                )
+                for i, selected in enumerate(actions):
+                    action = f'test:{i}'
+                    result = scheduler.packet(c, action, 1, {
+                        'selected': selected, 'outcome': {'status': 'completed'}})
+                    self.assertEqual(result['new_cues'], new_cues[i])
+                    self.assertEqual(result['news_cues'], expected_news[i])
+                    self.assertEqual(result['narration'], summaries[i])
+                    packet = json.loads(val(c, 'select packet from story_packets where action=?', (action,)))
+                    available = new_cues[i] + expected_news[i]
+                    post = packet['narration_envelope']['post']
+                    self.assertEqual(post['story_evidence'], available)
+                    self.assertEqual(post['attention_cues'], [
+                        {'cue_type': 'reminder', 'text': v['text']} for v in available])
+                    self.assertLessEqual(len(available), 2)
+                self.assertEqual(val(c, 'select count(*) from story_deliveries'), 3)
+                self.assertEqual(val(c, 'select count(*) from news_deliveries'),
+                                 2 if cls is NewsScheduler else 0)
+
     def test_cues_require_participation_received_evidence_and_accepted_belief(self):
         scheduler = story.StoryScheduler.__new__(story.StoryScheduler)
         scheduler.clock = lambda c: 480

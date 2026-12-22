@@ -122,3 +122,77 @@ imports `StoryScheduler, attitude, PARENT, main` from
 invokes its imported main only when run as a script. Keep the repository
 on the import path. Use fresh checkpoint copies and do not commit the
 adapters, native engines or databases.
+
+## Regional-supply story revision — 2026-12-23
+
+Reviewed the largest remaining migration file, the 28,139-byte
+`migration/history/unified-regional-supply-campaign/story.py`:
+Git blob `d1754e1a503ab772a441ddc4be4f4181df6633c5`, SHA-256
+`fa0a09abba746203bc2d43237e02ae91e2bc434d35b8b43cab5a53bb2a863788`.
+The repository file matches the original regional-supply archive exactly.
+
+The whole-file diff against the already-reviewed recovered story source
+above changes only `StoryScheduler.packet`. All imports, constants,
+seven schema tables, three character projection definitions, 20 of 21
+scheduler methods and the CLI are identical. The later packet retains
+the local invitation, ration, meal, paid delivery and work narration
+and adds optional news cue delivery within the same two-cue budget,
+plus a news-exchange summary and the additive `news_cues` field.
+The canonical scheduler preserves all of these behaviors, including
+the earlier story-only packet when no news layer is active (except for
+the newer empty field). Keep the newer field and later-layer CLI guard.
+
+### Native comparison
+
+Replayed the exact regional-supply story file and matching peers on a
+fresh copy of the work checkpoint identified above, using the recovered
+native sources. Peer Git blobs match the regional-supply history
+`scheduler.py` and the recovered `loop.py`, `work.py`, `worker.py`.
+The original unchanged `test_story.py` driver was taken from the
+recovered story-test archive, Git blob
+`668323758e358ffe7faea442697c963bedac26a9`. Compared against the
+previous canonical replay from the same checkpoint and test driver.
+
+- All **66** historical checks passed in both runs, with identical names
+  and ordering. All **100** action receipts and 100 persisted story
+  packets agree after removing only the additive empty `news_cues`
+  field in the canonical new receipts/packets. Both reach day 10, tick
+  495 with 155 recognized patterns, one update, four accepted invitations,
+  one rejected and one pending, and five distinct delivered cues.
+- The earlier raw logical digest is
+  `750420ae9328b3779d759f620d5c74989bef30d008b758a5c07b079bbea85b2b`.
+  Its gameplay digest
+  `5ea4bec53e2e9b3bbfb99a312b1643cb1ba03e06949e4aa082d2d8a983856ff0`
+  matches the independently saved original story checkpoint's gameplay
+  digest. The unmodified canonical gameplay digest is
+  `ddb42fc4391240c761dd031d32c29554453144ccc718ae5a53256ab7b344d8c3`.
+  After removing those 200 empty fields from the new rows on an
+  **in-memory comparison copy only**, its full gameplay digest matches
+  the earlier digest exactly. All other report fields, excluding raw
+  digest and elapsed time, match. Native audit timestamps are excluded
+  by the existing gameplay digest; raw byte equality is not asserted.
+  All actual replay and parent databases retain their original receipts.
+- All failure, privacy, mood/learning, life-cycle, native crash/restore
+  and conservation checks passed. The base file and all historical
+  input script checksums were unchanged.
+- The earlier supply replay in [regional-supply migration evidence](regional-supply-migration.md#earlier-regional-supply-revision--2026-12-22)
+  already used this exact story peer. Its 260 historical and canonical
+  receipts matched after the additive empty news field was removed,
+  and its 51 regression checks passed in both implementations. The
+  distinct derived work provenance hashes in that supply replay are
+  explicitly documented there.
+- Added a routine packet regression fixture in `tests/test_story.py`:
+  three story reminders must be delivered once across successive
+  packets, story cues take priority over news in the shared two-cue
+  limit, and ration/local purchase/meal/funded wage narration must
+  distinguish delivery from consumption. It uses the canonical packet
+  logic and real canonical news-cue selection with a stand-in narrator,
+  not a replacement for native tests. **19/19** routine tests passed.
+
+No runtime change was needed for this revision. Preserved original bytes
+at `finished-migration/history/unified-regional-supply-campaign/story.py`.
+For reconstruction, use matching peer revisions as above (overlay the
+recovered/finished and regional-supply history directories in a disposable
+directory with the named actual matching peers). This is local same-host
+replay evidence, not independent clean-runner qualification; future native
+Maxim API compatibility and exact upstream dependency locks remain separate.
