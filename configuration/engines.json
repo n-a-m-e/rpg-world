@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "engines": [
+    {
+      "id": "caerness",
+      "role": "authoritative world",
+      "repository": "https://github.com/ferreiracade-dotcom/Caerness",
+      "revision": "b1185903d6a23cbe1ba49bb5755d1a42a762582a",
+      "historical_revision_verified": false,
+      "license_status": "unconfirmed; LICENSE, LICENSE.md and COPYING absent at inspected revision",
+      "execution_enabled": false,
+      "python": "3.13 upstream reference",
+      "dependencies": [
+        "numpy (version not yet locked)"
+      ],
+      "test_command": [
+        "python",
+        "tools/run_suite.py",
+        "--out",
+        "runs/suite"
+      ],
+      "package_command": [
+        "python",
+        "tools/package_phone.py"
+      ]
+    },
+    {
+      "id": "one-sim",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "maxim",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "age-of-scribes",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "emergent-rpg-engine",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "autonomous-world",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "questless",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "bakerrrr",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "ethosutra",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "aevum",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "popsim",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "genesis",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "brileta",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "adventure",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "loom",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "aeon",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "playing-god",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "voidnodes",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    },
+    {
+      "id": "talktown",
+      "execution_enabled": false,
+      "revision": null,
+      "license_status": "unverified"
+    }
+  ]
+}
