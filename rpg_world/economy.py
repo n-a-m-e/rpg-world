@@ -365,28 +365,7 @@ class RegionalSupplyOperations:
             except BaseException:
                 c.execute('rollback to regional_dispatch');c.execute('release regional_dispatch');raise
     def collect_supply(self,c):
-        cfg=self.cfg(c);sc=self.supply_cfg(c);recv=sc['receiving'];em=cfg['employer'];day=self.sim.current_day(c)
-        for r in c.execute("""select x.*,s.status ship_status,s.arrived_day,t.status trade_status,t.amount_paid
-          from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract
-          where x.status='in_transit' order by x.contract""").fetchall():
-            if r['ship_status']=='delivered' and r['trade_status']=='fulfilled':
-                assert r['arrived_day']<=day and abs(r['amount_paid']-r['cost'])<1e-8 and abs(self.cash(c,recv))<1e-8
-                assert abs(self.qty(c,recv,2)-r['quantity'])<1e-8
-                # Exactly the paid, physically delivered ordinary grain is reclassified as unsorted.
-                before=self.raw_available(c);self.stock(c,recv,2,-r['quantity']);self.stock(c,em,cfg['raw_good'],r['quantity'])
-                c.execute("update supply_orders set status='allocated',allocated_tick=? where contract=?",(self.clock(c),r['contract']))
-                self.supply_event(c,'allocated',r['contract'],{'quantity':r['quantity'],'native_arrived_day':r['arrived_day'],'native_paid':r['amount_paid'],'raw_before':before,'raw_after':self.raw_available(c),'conserved':True})
-            elif r['ship_status'] in ('cancelled','lost'):
-                # Native cancellation/loss must not become food. Refund any untouched reserve.
-                assert abs(self.qty(c,recv,2))<1e-8
-                if self.cash(c,recv)>0:self.move_money(c,recv,em,self.cash(c,recv),'supply_reserve_return',r['contract'])
-                c.execute("update merchant_trade_contracts set status='cancelled' where id=? and status in ('accepted','in_transit')",(r['contract'],))
-                c.execute('update supply_orders set status=? where contract=?',(r['ship_status'],r['contract']))
-                self.supply_event(c,r['ship_status'],r['contract'],{'not_allocated':True,'cargo_status':r['ship_status']})
-            elif r['trade_status']=='breached' or r['ship_status']=='delivered':
-                # Native late-delivery breach requires restitution resolution, not invented payment.
-                c.execute("update supply_orders set status='quarantined' where contract=?",(r['contract'],))
-                self.supply_event(c,'quarantined',r['contract'],{'native_trade':r['trade_status'],'native_cargo':r['ship_status'],'not_allocated':True})
+        return reconcile_supply_shipments(self,c)
     def market_signal(self,c,a):
         ch=data(c,'select payload from explore_minds where actor=?',(a,));v=self.accounts(c)[a]
         need=ch['needs']['hunger']>=15 and v['food']==0 and v['location']==val(c,'select current_location_id from actors where id=?',(a,))
@@ -740,3 +719,29 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day):
     runtime.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
     runtime.advance(c,1)
     return {'status':'in_progress','order':order,'contract':cid,'wages_paid':0}
+
+
+def reconcile_supply_shipments(runtime,c):
+    """Reconcile native regional shipments against actual payment and cargo state."""
+    cfg=runtime.cfg(c);sc=runtime.supply_cfg(c);recv=sc['receiving'];em=cfg['employer'];day=runtime.sim.current_day(c)
+    for r in c.execute("""select x.*,s.status ship_status,s.arrived_day,t.status trade_status,t.amount_paid
+      from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract
+      where x.status='in_transit' order by x.contract""").fetchall():
+        if r['ship_status']=='delivered' and r['trade_status']=='fulfilled':
+            assert r['arrived_day']<=day and abs(r['amount_paid']-r['cost'])<1e-8 and abs(runtime.cash(c,recv))<1e-8
+            assert abs(runtime.qty(c,recv,2)-r['quantity'])<1e-8
+            # Exactly the paid, physically delivered ordinary grain is reclassified as unsorted.
+            before=runtime.raw_available(c);runtime.stock(c,recv,2,-r['quantity']);runtime.stock(c,em,cfg['raw_good'],r['quantity'])
+            c.execute("update supply_orders set status='allocated',allocated_tick=? where contract=?",(runtime.clock(c),r['contract']))
+            runtime.supply_event(c,'allocated',r['contract'],{'quantity':r['quantity'],'native_arrived_day':r['arrived_day'],'native_paid':r['amount_paid'],'raw_before':before,'raw_after':runtime.raw_available(c),'conserved':True})
+        elif r['ship_status'] in ('cancelled','lost'):
+            # Native cancellation/loss must not become food. Refund any untouched reserve.
+            assert abs(runtime.qty(c,recv,2))<1e-8
+            if runtime.cash(c,recv)>0:runtime.move_money(c,recv,em,runtime.cash(c,recv),'supply_reserve_return',r['contract'])
+            c.execute("update merchant_trade_contracts set status='cancelled' where id=? and status in ('accepted','in_transit')",(r['contract'],))
+            c.execute('update supply_orders set status=? where contract=?',(r['ship_status'],r['contract']))
+            runtime.supply_event(c,r['ship_status'],r['contract'],{'not_allocated':True,'cargo_status':r['ship_status']})
+        elif r['trade_status']=='breached' or r['ship_status']=='delivered':
+            # Native late-delivery breach requires restitution resolution, not invented payment.
+            c.execute("update supply_orders set status='quarantined' where contract=?",(r['contract'],))
+            runtime.supply_event(c,'quarantined',r['contract'],{'native_trade':r['trade_status'],'native_cargo':r['ship_status'],'not_allocated':True})
