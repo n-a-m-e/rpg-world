@@ -110,3 +110,69 @@ and import state helpers. Use `rpg_world.state.gameplay_digest` for the
 historical work adapter. Do not commit those temporary adapters or world
 databases. Current supply gameplay uses the canonical CLI in
 [rpg_world/README.md](../../rpg_world/README.md).
+
+## Earlier regional-supply revision — 2026-12-22
+
+Reviewed the largest remaining migration file, the 28,712-byte
+`migration/history/unified-regional-supply-campaign/supply.py` (Git blob
+`b212cd67a5526f3ea68583b33c2de3fe7b46505a`, SHA-256
+`88be95e511c7775a3f5a6be573964ea8e5fbf71fbab5647220d4d43bfcbd410f`).
+The entire file matches the original archived regional-supply source byte
+for byte. A whole-file diff against the already-reviewed recovered revision
+shows only three added lines in the later CLI: rejecting non-install supply
+commands against news-installed databases. All imports, constants (including
+all seven schema tables and parent hash), all 29 methods, and every other
+top-level AST node are identical. The coverage table above therefore also
+covers this revision. Keep the safer later CLI guard, rather than undoing it
+to reproduce the older CLI's potential bypass of the news scheduler.
+
+Replayed the exact earlier supply source and its matching regional-supply
+archive peers on a fresh copy of the same story checkpoint. The peer Git
+blobs match the repository's earlier `history/unified-regional-supply-campaign/
+scheduler.py` and `story.py`, and the identical recovered `loop.py`,
+`work.py`, `worker.py` and `test_supply.py`. All 260 actions ran with
+prefix `renewal` using the actual recovered native engines, not fixtures.
+The previously verified canonical run above used the same parent and
+unchanged test driver.
+
+- Both reached day 20/tick 967. All 260 action receipts and 260 new persisted
+  story packets agree after removing only the additive empty `news_cues`
+  field on the canonical side. The earlier story peer did not emit this
+  field; the later peer does, even before the news layer is installed. The
+  scheduler also has a later news-exchange branch, not taken in the supply
+  run.
+- Earlier replay raw logical digest:
+  `8616007988b7c161b9646c0714302ee4e85e185abd04c29719ec8449d6351327`.
+  Its gameplay digest
+  `39e9a1f17a77b3b26f1175183d0c2dc4b3237c67617efdd2ac1a2ec9a24765e7`
+  matches the original saved historical supply checkpoint's gameplay digest.
+  The unmodified canonical gameplay digest is
+  `9a915991b72a62656eccfae24c4ee9038b3d59c86265f99e0eba9480618ef4d5`.
+- The only remaining difference after removing the empty news fields on an
+  **in-memory comparison copy** is the derived `provenance.world_hash` in
+  work contracts C-0005 through C-0009. Their evidence chains and every
+  other contract field match; the provenance algorithm takes a gameplay
+  digest of the then-current state, including the newer receipt fields.
+  After also substituting those five earlier hashes on the comparison copy,
+  the complete gameplay digest equals
+  `39e9a1f17a77b3b26f1175183d0c2dc4b3237c67617efdd2ac1a2ec9a24765e7`.
+  No stored receipts, packets, evidence, or provenance were changed in
+  either actual replay or saved historical database. This comparison
+  intentionally does not assert identical raw historical and current hashes.
+- All **51** original regression checks pass in the exact earlier replay
+  and in the canonical run. The test names and order match. All remaining
+  result/summary fields agree after the above normalization, excluding
+  elapsed time and raw digest: three paid four-grain shipments, four
+  completed work jobs, four paid local deliveries, 13 meals, and conserved
+  52 integrated cash. Native restart, rollback, exact idempotence, reserve
+  accounting, route closure and checkpoint barriers pass. Historical
+  source/peer and base file checksums remain unchanged.
+- All **15** routine tests passed. No active runtime changes were necessary
+  for this earlier revision; its unique historical file is preserved
+  unchanged at
+  `finished-migration/history/unified-regional-supply-campaign/supply.py`.
+  For historical reconstruction, use the exact peer revisions noted
+  above (overlay the matching migration and finished-migration paths
+  into a fresh disposable directory). This is same-host replay evidence,
+  not qualification on independent clean runners or a claim that all
+  upstream revisions and dependency locks are independently reproduced.
