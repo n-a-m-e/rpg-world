@@ -158,6 +158,13 @@ def main():
             assert mission is not None
         results=system.update(0,t)
         print(json.dumps(dict(snapshot=system.to_dict(),rng=system.rng.get_state(),results=[int(x) for x in results]),sort_keys=True))
+    elif mode=='metallurgy':
+        sys.path.insert(0,str(source(root,'genesis-engine-*')/'runtime'))
+        from engine.metallurgy import smelt,MetallurgyState,teach_practice
+        s=SimpleNamespace(agents=SimpleNamespace(intelligence=[v['intelligence']],conscientiousness=[v['conscientiousness']],culture=[0]),tick=v['tick'],_metal_state=MetallurgyState())
+        for practice in v.get('practices',[]):teach_practice(s._metal_state,0,practice)
+        ok,e,reason=smelt(s,0,v['ore_kind'],v['ore'],furnace=v['furnace'])
+        print(json.dumps(dict(ok=ok,reason=reason,iron=e['Fe'] if ok else 0,fuel=s._metal_state.total_fuel_kg,ore=v['ore'])))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':

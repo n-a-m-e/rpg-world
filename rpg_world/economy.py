@@ -634,3 +634,32 @@ def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,b
     assert after=={str(i):{k:ledger.balance(str(i),asset_type(k)) for k in ('coin','food')} for i in ids}
     assert all(sum(b[k] for b in before.values())==sum(b[k] for b in after.values()) for k in ('coin','food'))
     return dict(day=day,vote=vote,quantity=qty if cid else 0,contract=cid,before=before,after=after,price=price)
+
+
+def metallurgy_order(c,craft,site,recipe,day,spec):
+    """Submit a native production order for a configured smelting recipe.
+
+    Recipe inputs and output must already match the physical specification.
+    No stock is fabricated and the authoritative clock is not advanced.
+    """
+    if not c.in_transaction:raise ValueError('Production requires an active transaction')
+    if not spec['ok'] or spec['iron']<=0:raise ValueError('Invalid smelting specification')
+    order=craft.create_production_order(c,site,spec['iron'],recipe_id=recipe)
+    craft.process_order(c,order,day)
+    return metallurgy_progress(c,order)
+
+
+def metallurgy_progress(c,order):
+    status=row(c,'select status,blocked_reason from craft_production_orders where id=?',(order,))
+    return dict(order=order,status=status[0],blocked_reason=status[1],consumed=val(c,'select coalesce(sum(quantity_consumed),0) from craft_input_reservations where order_id=?',(order,)),produced=val(c,'select coalesce(sum(quantity),0) from craft_output_lots where order_id=?',(order,)))
+
+
+def competing_buyer_scores(runtime,character,world,memory,offers):
+    """Recover loyalty versus financial pressure as native Aevum scoring."""
+    from .characters import partner_expectation
+    scores=[]
+    for target,price in offers:
+        projected={**character,'activity_preferences':{**character['activity_preferences'],'socialize':100*partner_expectation(memory,target)}}
+        action={'name':str(target),'action_type':'socialize','satisfies':{'connection':40,'hunger':price*4}}
+        scores.append((runtime.score_action(projected,world,action),target,price))
+    return sorted(scores,reverse=True)

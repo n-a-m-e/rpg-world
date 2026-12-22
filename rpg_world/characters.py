@@ -156,3 +156,10 @@ def weighted_expectation(memory,signature):
     weights=[link.observation_count*(2 if link.outcome_type=='result' else 1) for link in links]
     total=sum(weights)
     return sum(link.predicted_value*w for link,w in zip(links,weights))/total if total else .5
+
+
+def partner_expectation(memory,target):
+    """Recover observation-count weighted partner reliability for trade choices."""
+    links=memory.get_links_for_event(f'partner:{target}')
+    total=sum(x.observation_count for x in links)
+    return sum(x.predicted_value*x.observation_count for x in links)/total if total else .5
