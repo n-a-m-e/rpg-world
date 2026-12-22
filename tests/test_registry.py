@@ -1,5 +1,6 @@
 import hashlib
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -62,3 +63,49 @@ class RegistryTest(unittest.TestCase):
                 self.assertFalse(engine['historical_revision_verified'])
                 self.assertFalse(engine['execution_enabled'])
         self.assertFalse((root / 'migration/historical-revisions.json').exists())
+
+
+    def test_historical_implementation_checksums(self):
+        root = Path(__file__).resolve().parents[1]
+        active = (root / 'configuration/implementation-checksums.json').read_bytes()
+        original = (root / 'finished-migration/implementation-checksums.json').read_bytes()
+        self.assertEqual(active, original)
+        checksums = json.loads(active)
+        self.assertEqual(len(checksums), 9)
+        for name, expected in checksums.items():
+            with self.subTest(file=name):
+                self.assertRegex(name, r'^[A-Za-z0-9_]+\.py$')
+                self.assertRegex(expected, r'^[0-9a-f]{64}$')
+                self.check_recovered_implementation(root, name, expected)
+        self.assertFalse((root / 'migration/implementation-checksums.json').exists())
+
+    def check_recovered_implementation(self, root, name, expected):
+        paths = [root / directory / 'recovered' / name
+                 for directory in ('migration', 'finished-migration')]
+        matches = [p for p in paths if p.is_file()]
+        self.assertEqual(len(matches), 1, f'{name}: expected exactly one historical original')
+        self.assertEqual(hashlib.sha256(matches[0].read_bytes()).hexdigest(), expected,
+                         f'{name}: historical implementation changed')
+
+    def test_historical_implementation_rejects_missing_changed_or_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / 'migration/recovered/example.py'
+            archived = root / 'finished-migration/recovered/example.py'
+            original = b'original historical source'
+            expected = hashlib.sha256(original).hexdigest()
+            with self.assertRaisesRegex(AssertionError, 'exactly one'):
+                self.check_recovered_implementation(root, 'example.py', expected)
+            old.parent.mkdir(parents=True)
+            old.write_bytes(original)
+            self.check_recovered_implementation(root, 'example.py', expected)
+            archived.parent.mkdir(parents=True)
+            old.rename(archived)
+            self.check_recovered_implementation(root, 'example.py', expected)
+            archived.write_bytes(b'changed')
+            with self.assertRaisesRegex(AssertionError, 'historical implementation changed'):
+                self.check_recovered_implementation(root, 'example.py', expected)
+            archived.write_bytes(original)
+            old.write_bytes(original)
+            with self.assertRaisesRegex(AssertionError, 'exactly one'):
+                self.check_recovered_implementation(root, 'example.py', expected)

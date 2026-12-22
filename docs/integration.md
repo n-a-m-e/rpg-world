@@ -4,6 +4,16 @@ Recover prior integration archive before replacing existing work. Verify upstrea
 
 The engine registry separates `historical_revision` (recovered archive-filename evidence) from `revision` (the configured upstream candidate). Historical filename evidence alone does not verify repository identity or archive content and must not enable execution. The original revision map is preserved in `finished-migration/historical-revisions.json`.
 
+The checksum manifest for the implementation recovered from
+`unified-social-information-campaign.zip` is preserved in
+`configuration/implementation-checksums.json`. All nine SHA-256 entries are
+checked by routine CI against the exact recovered originals in
+`migration/recovered/` or `finished-migration/recovered/`, with missing,
+changed or duplicated originals rejected. Do not regenerate these checksums
+for the reorganised runtime; they establish original-source integrity, not
+behavioural equivalence or qualification. The original manifest is archived at
+`finished-migration/implementation-checksums.json`.
+
 1. Economic needs and quests: Caerness, Questless, Aevum, PopSim, Aeon.
 2. Character learning: One Sim, Maxim, Ethosutra.
 3. Information propagation: Age of Scribes, One Sim, Aevum.
