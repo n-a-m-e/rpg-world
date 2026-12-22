@@ -1,0 +1,14 @@
+import sys,sqlite3,json,hashlib,subprocess,os
+from pathlib import Path
+p=Path(__file__).parent;r=p.parent
+sys.path.insert(0,str(r/'replan/popsim-main/src'))
+from popsim.planning import BoundedPlanner,PerceivedState,expand,initial,request
+from popsim.people import new_person
+f=p/'world.db';f.unlink(missing_ok=True)
+with sqlite3.connect(r/'unified_witness_inference/world.db') as a,sqlite3.connect(f) as b:a.backup(b)
+with sqlite3.connect(f) as c:
+ c.execute('begin immediate');day,tick=c.execute('select day,tick from integration_clock').fetchone();s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);cp=s['current_projection'];inf=cp['witness_inference'];assert inf['inferred']==['followup'] and not inf['identity_verified'];actor=142
+ loc=c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0];person=new_person(str(actor));vals={'position':str(loc),'anonymous_report':inf['anonymous_key']};routine=dict(person['routine'],conditional_steps=[request('observe')]);v=PerceivedState(str(actor),tick,person['condition'],{k:{'value':val,'tick':tick,'source':'campaign evidence','confidence':1} for k,val in vals.items()},[],person['preferences'],person['competencies']['recipes'],3,routine,{'due':tick+48,'fulfilled':True});plan=BoundedPlanner().choose(v,horizon=1);print(plan['selected']);assert plan['selected']['steps']==[request('observe')];state,err=expand(v,initial(v),request('observe'),1);assert state is not None,err
+ # Observation attempt cannot resolve identity without fresh physical evidence. Persist attempted action, not a fabricated result.
+ result=dict(actor=actor,day=day,start_tick=tick,end_tick=tick+state['elapsed'],action='observe',source_claim=inf['claim'],identity_verified=False,outcome='unresolved: no new physical evidence',condition_source='PopSim defaults, not authoritative',trajectory=state['trajectory']);c.execute('update integration_clock set tick=?',(result['end_tick'],));c.execute('update integration_aevum set tick=?',(result['end_tick'],));cp['action_tick']=result['end_tick'];cp['plan_status']='invalidated';cp['investigation_attempt']=result;c.execute('update integration_checkpoint set payload=?',(json.dumps(s,sort_keys=True),));c.execute('insert into integration_receipts values(?,?,?)',(f'investigate:{actor}:{tick}',day,'observe'));assert all(hashlib.sha256(json.dumps(s[k],sort_keys=True).encode()).hexdigest()==h for k,h in c.execute('select key,sha256 from integration_projection_registry'));assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();c.commit()
+result['restore']=json.loads(subprocess.check_output([sys.executable,str(p/'restore.py'),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
