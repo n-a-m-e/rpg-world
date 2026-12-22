@@ -397,3 +397,14 @@ def resolve_rivalry(runtime,c,relationships,pair,day,event_id,resolution):
     changes=runtime.refresh_patterns(c)
     after=runtime.patterns(c)
     return dict(resolved=sorted(set(before)-set(after)),new=sorted(set(after)-set(before)),rivalry_remaining=key in after,changes=changes)
+
+
+def mediation_feedback(runtime,c,relationships,mediator,pair,day,event_id,resolution):
+    """Apply rivalry consequences and mediator learning in the same transaction.
+
+    Caller validates and deduplicates the native mediation event.
+    """
+    from .characters import learn_mediation_outcome
+    result=resolve_rivalry(runtime,c,relationships,pair,day,event_id,resolution)
+    result['prediction']=learn_mediation_outcome(runtime,c,mediator,resolution[0]=='full_success')
+    return result

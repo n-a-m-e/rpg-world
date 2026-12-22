@@ -430,3 +430,20 @@ def complete_map_objective(c,actor,map_id,observation):
     objective.update(status='verified' if observation['coordinates']==objective['coordinates'] else 'disconfirmed',verification=observation)
     c.execute('update map_verification_objectives set payload=? where actor=? and map_id=?',(dump(objective),*key))
     return objective
+
+
+def verify_map_with_evidence(runtime,c,actor,map_id,observation):
+    """Close a pending objective and publish its observed evidence atomically.
+
+    Caller validates physical observation provenance before invoking this operation.
+    """
+    if not c.in_transaction:raise ValueError('Verification requires an active transaction')
+    saved=row(c,'select payload from map_verification_objectives where actor=? and map_id=?',(actor,str(map_id)))
+    if not saved:raise ValueError('Unknown objective')
+    prior=json.loads(saved[0])
+    if prior['status']!='pending':return prior
+    objective=complete_map_objective(c,actor,map_id,observation)
+    evidence,belief=runtime.publish_evidence(c,objective['claim'],dict(evidence_kind='direct_observation',summary='Observed room coordinates: '+dump(observation['coordinates']),source_actor_id=actor,polarity='supports' if objective['status']=='verified' else 'contradicts',reliability=1),actor,{})
+    objective.update(evidence=evidence,belief=belief.as_dict())
+    c.execute('update map_verification_objectives set payload=? where actor=? and map_id=?',(dump(objective),actor,str(map_id)))
+    return objective

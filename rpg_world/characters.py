@@ -205,3 +205,16 @@ def learn_search_outcome(runtime,c,actor,source,found):
         link=runtime.observe_outcome(memory,path,runtime.clock(c)*1800,event_type='social',signature=f'lead:{source}',outcome='search_found',positive=found,delay=1.)
         runtime.store_memory(c,actor,path.read_bytes())
         return link.predicted_value
+
+
+def learn_mediation_outcome(runtime,c,mediator,success):
+    """Record observed mediation results in the existing Maxim actor memory."""
+    if not c.in_transaction:raise ValueError('Learning requires an active transaction')
+    if not isinstance(success,bool):raise ValueError('Observed boolean outcome required')
+    prior=row(c,'select memory,sha256 from explore_memory where actor=?',(mediator,))
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/'memory.json'
+        memory=runtime.load_memory(prior,path)
+        link=runtime.observe_outcome(memory,path,runtime.clock(c)*1800,event_type='social',signature='manor_mediation',outcome='settlement',positive=success,delay=1.)
+        runtime.store_memory(c,mediator,path.read_bytes())
+        return link.predicted_value
