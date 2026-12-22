@@ -31,6 +31,18 @@ create table if not exists explore_checks(run text primary key references explor
 create table if not exists explore_memory(actor integer primary key references actors(id),memory blob not null,sha256 text not null);
 create table if not exists explore_learning(run text primary key references explore_runs(id),actor integer references actors(id),source integer references actors(id),objective text references explore_objectives(id),value real,correct integer,evidence integer references claim_evidence(id));
 """
+class RegionalNavigation:
+    def route(self,c,origin,target,day):
+        p=self.ecology.find_route_path(c,origin,target,day=day)
+        if not p:return None
+        current=origin;clock=day;legs=[]
+        for rid in p:
+            e=self.ecology.evaluate_route_leg(c,rid,current,day=clock)
+            if not e['usable']:return None
+            duration=max(1,math.ceil(e['days']));clock+=duration;current=e['target'];legs.append({'route':rid,'to':current,'days':duration})
+        assert current==target
+        return {'days':clock-day,'legs':legs}
+
 class Loop:
     def __init__(self,sources):
         self.sources=Path(sources).resolve()
@@ -156,6 +168,7 @@ class Loop:
                 m=self.maps['create_map'](obj,N(name=str(room),gx=xy[0],gy=xy[1]),creator=actor,cartography_lvl=skill)
         finally:random.setstate(old)
         return m.id,[m.gx,m.gy]
+    observe_outcome = CharacterOperations.observe_outcome
     load_memory = CharacterOperations.load_memory
     store_memory = CharacterOperations.store_memory
     memory = CharacterOperations.memory

@@ -218,9 +218,7 @@ class StoryScheduler(WorkScheduler):
                 p=Path(d)/'mem.json'
                 n=self.load_memory(prior,p)
                 clock=tick*1800
-                with patch('time.time',return_value=clock):
-                    link=n.observe(event_type='action',event_signature='social:invitation',outcome_type='result',outcome_signature=status,outcome_valence=self.api.Valence.POSITIVE if status=='accepted' else self.api.Valence.NEGATIVE,delta_seconds=(tick-j['invitation_tick'])*1800)
-                    link.last_observed=clock;n.save(str(p),overwrite=True)
+                link=self.observe_outcome(n,p,clock,event_type='action',signature='social:invitation',outcome=status,positive=status=='accepted',delay=(tick-j['invitation_tick'])*1800,first_link=False)
                 blob=p.read_bytes()
             h=self.store_memory(c,a,blob)
             c.execute('insert into story_appraisals values(?,?,?,?,?,?,?,?)',(i,a,tick,dump(personality),dump(app),dump(moodlet),dump({'signature':'social:invitation','outcome':status,'prediction':link.predicted_value}),h))

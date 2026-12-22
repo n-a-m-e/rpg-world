@@ -9,6 +9,7 @@ from pathlib import Path
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from .runtime import Scheduler
+from .environment import RegionalNavigation
 from .state import backup,connect,digest,dump,row,val,data,sha
 
 from .state import gameplay_digest
@@ -337,16 +338,8 @@ class RegionalSupplyOperations:
     def world_projection(self,c):
         # No owner on the calibrated receiving account, so it cannot create a fictional rivalry.
         return super().world_projection(c)
-    def route(self,c,origin,target,day):
-        p=self.ecology.find_route_path(c,origin,target,day=day)
-        if not p:return None
-        current=origin;clock=day;legs=[]
-        for rid in p:
-            e=self.ecology.evaluate_route_leg(c,rid,current,day=clock)
-            if not e['usable']:return None
-            duration=max(1,math.ceil(e['days']));clock+=duration;current=e['target'];legs.append({'route':rid,'to':current,'days':duration})
-        assert current==target
-        return {'days':clock-day,'legs':legs}
+    route = RegionalNavigation.route
+
     def subscribe(self,c):
         # Enterprise-level public listing service; no fictitious merchant character.
         # Awareness becomes usable only after the native route delay; no hidden stock is read here.

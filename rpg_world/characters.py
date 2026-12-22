@@ -37,9 +37,7 @@ class CharacterOperations:
             p=Path(d)/'mem.json'
             n=self.load_memory(prior,p)
             clock=self.clock(c)*1800
-            with patch('time.time',return_value=clock):
-                v=n.observe(event_type='action',event_signature=signature,outcome_type='result',outcome_signature='completed',outcome_valence=self.api.Valence.POSITIVE,delta_seconds=0).predicted_value
-                n.get_links_for_event(signature)[0].last_observed=clock;n.save(str(p),overwrite=True)
+            v=self.observe_outcome(n,p,clock,event_type='action',signature=signature,outcome='completed',positive=True,delay=0).predicted_value
             blob=p.read_bytes()
         h=self.store_memory(c,actor,blob)
         c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,signature,v,h));return v
@@ -59,10 +57,7 @@ class CharacterOperations:
             links=n.get_links_for_event(key);previous=links[0].predicted_value if links else None
             if correct is None:return previous
             clock=self.clock(c)*1800
-            with patch('time.time',return_value=clock):
-                v=n.observe(event_type='tool',event_signature=key,outcome_type='result',outcome_signature='report_accuracy',outcome_valence=self.api.Valence.POSITIVE if correct else self.api.Valence.NEGATIVE,delta_seconds=0.).predicted_value
-                n.get_links_for_event(key)[0].last_observed=clock
-                n.save(str(p),overwrite=True)
+            v=self.observe_outcome(n,p,clock,event_type='tool',signature=key,outcome='report_accuracy',positive=correct,delay=0.).predicted_value
             blob=p.read_bytes();self.store_memory(c,actor,blob)
         return v
 
@@ -94,3 +89,11 @@ class CharacterOperations:
         h=sha(blob)
         c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256',(actor,blob,h))
         return h
+
+    def observe_outcome(self,n,path,clock,*,event_type,signature,outcome,positive,delay,first_link=True):
+        with patch('time.time',return_value=clock):
+            link=n.observe(event_type=event_type,event_signature=signature,outcome_type='result',outcome_signature=outcome,outcome_valence=self.api.Valence.POSITIVE if positive else self.api.Valence.NEGATIVE,delta_seconds=delay)
+            target=n.get_links_for_event(signature)[0] if first_link else link
+            target.last_observed=clock
+            n.save(str(path),overwrite=True)
+        return link
