@@ -339,3 +339,23 @@ def ritual_consequences(c,actor,obligation,observance):
     return {'obligation':dict(record) if record else None,
             'observance_days':[x[0] for x in c.execute('select day from religious_observance_instances where observance_id=? order by day',(observance,))],
             'reputation':reputation[0] if reputation else None}
+
+
+def mediation_consequences(runtime,c,relationships,actor,partner,day,event_id,resolution):
+    """Apply a completed mediation to existing relationships and Maxim memory.
+
+    Caller validates the event, action receipt and participant access.
+    """
+    if not c.in_transaction:raise ValueError('Mediation requires an active transaction')
+    success=resolution[0]=='full_success'
+    results={}
+    for a,b in ((actor,partner),(partner,actor)):
+        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'memory.json'
+            n=runtime.load_memory(prior,path)
+            link=runtime.observe_outcome(n,path,runtime.clock(c)*1800,event_type='social',signature=f'cooperate:{b}',outcome='settlement',positive=success,delay=1.)
+            checksum=runtime.store_memory(c,a,path.read_bytes())
+        if success:relationships.record_relationship_effect(c,a,b,day,source_kind='mediation',source_id=event_id,summary='Full settlement',stance_delta=8,trust_delta=5)
+        results[a]={'prediction':link.predicted_value,'memory_hash':checksum}
+    return results

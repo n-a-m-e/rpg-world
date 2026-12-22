@@ -131,3 +131,8 @@ def health_consequences(c,actor):
     return {'conditions':[dict(x) for x in c.execute('select label,severity,status from health_conditions where actor_id=?',(actor,))],
             'psych':[dict(x) for x in c.execute('select condition_family,severity,status from psychological_conditions where actor_id=?',(actor,))],
             'disabilities':[dict(x) for x in c.execute('select label,status from disabilities where actor_id=?',(actor,))]}
+
+
+def learned_activity_preferences(preferences,activity,prediction):
+    """Recovered political/cooperation learning projection for Aevum."""
+    return {**preferences,activity:100*prediction}

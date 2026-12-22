@@ -92,6 +92,29 @@ def main():
         from ethosutra.institutions.grammar import tally
         ids=v['members']
         print(json.dumps(tally(SimpleNamespace(agents={i:SimpleNamespace(alive=True) for i in ids}),SimpleNamespace(members=ids,rules={'decision_rule':'majority'}),SimpleNamespace(votes=v['votes']))))
+    elif mode=='espionage':
+        sys.path.insert(0,repo('aeon-*'))
+        from engine.espionage.system import EspionageSystem,MissionType
+        from engine.utils.rng import RNG
+        system=EspionageSystem(RNG(v['seed']))
+        agent=system.recruit_spy(v['actor'],v['name'],**v['skills'])
+        mission=system.assign_mission(agent.spy_id,MissionType.GATHER_INTEL,target_entity_id=v['target'],difficulty=v['difficulty'],duration_days=v['duration'])
+        system.update(v['duration'],v['duration']*86400)
+        print(json.dumps(mission.to_dict(),default=str))
+    elif mode=='mediation':
+        import random
+        sys.path.insert(0,repo('voidnodes*'))
+        from engine import social
+        encounters=social._load_encounters()
+        key=v['encounter']
+        enc=encounters[key]
+        if enc['type']!='challenge':raise ValueError('Not a challenge encounter')
+        random.seed(v['seed'])
+        state=social.create_encounter_state(key,enc,str(v['partner']),v['partner_name'])
+        char=SimpleNamespace(name=v['name'],get_skill=lambda skill:v['skills'].get(skill,0))
+        game=SimpleNamespace(current_character=lambda:char,_consume_invoke_bonus=lambda **kwargs:0)
+        for step in enc['steps']:social.resolve_challenge_step(game,state,'attempt')
+        print(json.dumps(dict(encounter=key,steps=state['step_results'],resolution=social.get_challenge_resolution(state))))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':
