@@ -384,3 +384,34 @@ def objective_decision(runtime,c,actor,character,objectives):
             actions.append(dict(name='verify:'+str(objective['map']),action_type='train',satisfies={'training_drive':40}))
     scores={a['name']:runtime.score_action(character,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
     return dict(actor=actor,tick=tick,scores=scores,selected=max(scores,key=scores.get))
+
+
+def reconstruct_received_map(runtime,c,actor,report,skill=100):
+    """Recover Adventure cartography from testimony, never objective coordinates."""
+    import re
+    if report['recipient']!=actor:return None
+    belief=row(c,'select stance,confidence from actor_beliefs where actor_id=? and claim_id=?',(actor,report['claim']))
+    if not belief or belief[0]!='accepts':return None
+    match=re.fullmatch(r'.+ reports room ([\d:]+) at local coordinates (\[\d+,\s*\d+\])',report['content'])
+    if not match:raise ValueError('Unsupported map testimony')
+    room=match[1];xy=json.loads(match[2])
+    mid,recorded=runtime.map(report['id'],actor,room,xy,skill,'received')
+    return dict(map=mid,actor=actor,room=room,recorded=recorded,confidence=belief[1],direct_observation=False,claim=report['claim'],source_report=report['id'],skill=skill)
+
+
+def register_map_objective(c,objective):
+    """Persist a derived objective once, without resetting completed objectives."""
+    if not c.in_transaction:raise ValueError('Objective registration requires an active transaction')
+    if objective is None:return None
+    c.execute('create table if not exists map_verification_objectives(actor integer references actors(id),map_id text,payload text not null,primary key(actor,map_id))')
+    key=(objective['actor'],str(objective['map']))
+    old=row(c,'select payload from map_verification_objectives where actor=? and map_id=?',key)
+    if old:return json.loads(old[0])
+    c.execute('insert into map_verification_objectives values(?,?,?)',(*key,dump(objective)))
+    return objective
+
+
+def pending_map_objectives(c,actor):
+    """Read only pending objectives still supported by the actor's beliefs."""
+    if not row(c,"select 1 from sqlite_master where type='table' and name='map_verification_objectives'"):return []
+    return [json.loads(raw) for raw, in c.execute("""select o.payload from map_verification_objectives o join actor_beliefs b on b.actor_id=o.actor and b.claim_id=json_extract(o.payload,'$.claim') where o.actor=? and b.stance='accepts' and json_extract(o.payload,'$.status')='pending' order by o.map_id""",(actor,))]

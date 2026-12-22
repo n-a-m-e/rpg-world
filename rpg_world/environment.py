@@ -408,3 +408,20 @@ def visible_path_objects(split,rooms,objects,path):
     for room in sorted(visited):
         seen.update(split(list(objects),room,objects,table)[0])
     return dict(rooms=sorted(visited),objects=sorted(seen))
+
+
+def record_path_knowledge(c,actor,receipt,site,tick,layout_hash,objects,visible):
+    """Persist only the objects observed on an actual movement trace."""
+    if not c.in_transaction:raise ValueError('Observation requires an active transaction')
+    c.execute('create table if not exists path_object_knowledge(actor integer references actors(id),receipt text,site integer references locations(id),object_id text,tick integer,layout_hash text,payload text not null,primary key(actor,receipt,object_id))')
+    results=[]
+    for oid in sorted(set(visible)):
+        payload=dump(objects[oid])
+        key=(actor,receipt,str(oid))
+        old=row(c,'select site,tick,layout_hash,payload from path_object_knowledge where actor=? and receipt=? and object_id=?',key)
+        if old:
+            if tuple(old)!=(site,tick,layout_hash,payload):raise ValueError('Observation receipt reused with different evidence')
+        else:
+            c.execute('insert into path_object_knowledge values(?,?,?,?,?,?,?)',(actor,receipt,site,str(oid),tick,layout_hash,payload))
+        results.append(oid)
+    return results
