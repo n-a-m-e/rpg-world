@@ -1,0 +1,11 @@
+import os, subprocess, concurrent.futures,json,pathlib
+base=pathlib.Path('/tmp/benchnew'); out=pathlib.Path(__file__).parent
+jobs={'Aevum-main':'python -m pytest -q tests','Maxim-main':'python -m pytest -q tests/learning --maxfail=1','neighborly-main':'python -m pytest -q tests --maxfail=1','talktown-master':'python -c "import person, relationship, routine"','genesis-main':'python -m pytest -q tests/test_discovery.py tests/test_affordances_experiment.py tests/test_cast.py','The-Playing-God-main':'python -m pytest -q tests --maxfail=1','popsim-main':'python -m popsim.benchmark --population 4 --ticks 192 --max-seconds 10','worldsim-main':'python -m pytest -q tests/test_baseline.py tests/test_agents.py --maxfail=1','loom-engine-main/python':'python -m pytest -q tests --maxfail=1','Life-Game-main':'python src/headless.py --seed 7 --steps 100 --log-dir /tmp/lifebench','evoforge-main/Evoforge_v2.2':'python -m pytest -q tests --maxfail=1','Agent-Based-Life-Simulator-main':'python generate.py --runs 1 --ticks 100','civ_sim-main':'python -m pytest -q tests --maxfail=1','civitas-main':'python main.py','MMO_Simulator-main':'python -m pytest -q simulation_framework/tests --maxfail=1','age-of-scribes-sse-main':'python false_accusation_scenario.py','df-llm-main':'python -m tests.run','text-adventures-for-mortals-main':'python -c "import rpg_engine.npc_voice, rpg_engine.trigger_engine, rpg_engine.action_resolver"','MayaSim-master':'python -c "from mayasim.model import ModelCore; m=ModelCore(); m.run(2)"'}
+def run(item):
+ p,c=item; d=base/p; env={**os.environ,'PYTHONPATH':str(d)+':'+str(d/'src'),'SDL_VIDEODRIVER':'dummy','MPLBACKEND':'Agg','OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1'}; f=out/(p.replace('/','_')+'.log')
+ with f.open('w') as h:r=subprocess.run(['/usr/bin/time','-f','WALL=%e RSS_KB=%M','timeout','12','bash','-c',c],cwd=d,env=env,stdout=h,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL)
+ return dict(name=p,command=c,exit=r.returncode,tail=f.read_text(errors='replace')[-1300:])
+with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+ results=list(ex.map(run,jobs.items()))
+(out/'results.json').write_text(json.dumps(results,indent=2))
+for r in results:print(r)
