@@ -322,3 +322,20 @@ def main():
         for i in range(a.count):
             with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
 if __name__=='__main__':main()
+
+
+def register_ritual(c,religion,actor,location,day,tradition,label,*,practice_intensity=60,due_after=5,recurrence_days=7,reputation_stakes=20):
+    """Recovered native religious obligation and recurring observance transition."""
+    if not c.in_transaction:raise ValueError('Ritual registration requires an active transaction')
+    religion.set_affiliation(c,actor,tradition,practice_intensity=practice_intensity)
+    obligation=religion.add_obligation(c,label,obligation_kind='ritual',due_day=day+due_after,actor_id=actor,tradition=tradition,reputation_stakes=reputation_stakes)
+    observance=religion.add_observance(c,tradition,label,due_day=day+due_after,recurrence_days=recurrence_days,location_id=location)
+    return obligation,observance
+
+
+def ritual_consequences(c,actor,obligation,observance):
+    record=row(c,'select status,fulfilled_day from religious_obligations where id=?',(obligation,))
+    reputation=row(c,"select value from social_reputation where subject_kind='actor' and subject_id=? and domain='religious_reliability'",(actor,))
+    return {'obligation':dict(record) if record else None,
+            'observance_days':[x[0] for x in c.execute('select day from religious_observance_instances where observance_id=? order by day',(observance,))],
+            'reputation':reputation[0] if reputation else None}

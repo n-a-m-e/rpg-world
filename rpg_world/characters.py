@@ -116,3 +116,18 @@ def capacity_check(api,actor,bonus,dc,seed):
     state={'epoch':0,'worldSeed':0,'entities':{actor:{'properties':{},'tags':[]}}}
     check={'type':'check','roll':{'type':'dice','equation':f'1d20+{bonus}'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
     return api.evaluate_action(state,check,api.make_context(state,actor,seed))
+
+
+def record_expedition_injury(c,health,psych,actor,label='Expedition injury'):
+    """Recovered native injury and trauma transition; caller owns the transaction."""
+    if not c.in_transaction:raise ValueError('Injury requires an active transaction')
+    cid=health.add_condition(c,actor,'injury',label,severity=80,capacity_impact=50,pain_impact=40,recovery_rate_per_30=30,next_review_days=14,metadata={'can_leave_disability':True})
+    psych.record_psychological_stressor(c,actor,'trauma',burden=80,source_kind='expedition',source_ref_kind='health_condition',source_ref_id=cid)
+    return cid
+
+
+def health_consequences(c,actor):
+    """Read the native physical, psychological and disability consequences."""
+    return {'conditions':[dict(x) for x in c.execute('select label,severity,status from health_conditions where actor_id=?',(actor,))],
+            'psych':[dict(x) for x in c.execute('select condition_family,severity,status from psychological_conditions where actor_id=?',(actor,))],
+            'disabilities':[dict(x) for x in c.execute('select label,status from disabilities where actor_id=?',(actor,))]}
