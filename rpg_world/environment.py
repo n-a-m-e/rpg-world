@@ -10,6 +10,7 @@ from types import SimpleNamespace as N
 from unittest.mock import patch
 import numpy as np
 
+from .upstream import source, run_worker
 from .state import dump, sha, digest, row, val, data, connect, backup, integrity
 
 SCHEMA="""
@@ -32,7 +33,7 @@ create table if not exists explore_learning(run text primary key references expl
 class Loop:
     def __init__(self,sources):
         self.sources=Path(sources).resolve()
-        def repo(q): return next(self.sources.glob(q))
+        def repo(q): return source(self.sources,q)
         sys.path[:0]=[str(repo('Caerness-*')),str(repo('Aevum-*')/'src'),str(repo('Maxim-*')/'src'),str(repo('popsim-*')/'src'),str(repo('loom-engine-*')/'python'),str(repo('brileta-*')),str(repo('emergent-rpg-*')/'src'),str(repo('one-sim-*')/'sim'),str(repo('age-of-scribes-*')),str(repo('Adventure-*'))]
         from engine import belief,ecology
         from aevum.character.decision import score_self_directed_action
@@ -57,7 +58,7 @@ class Loop:
         names={'TABLE','BED','CHEST','FIREPLACE','THRONE','BOOKSHELF','BARREL','ANVIL','FORGE_FIRE','FOUNTAIN','PILLAR','ALTAR'}
         self.object_codes={n.value.value:n.targets[0].id for n in settings.body if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in names and isinstance(n.value,ast.Constant)}
     def worker(self,mode,v):
-        return json.loads(subprocess.check_output([sys.executable,str(Path(__file__).with_name('upstream.py')),str(self.sources),mode],input=dump(v),text=True))
+        return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):
         # Refuse old unified snapshots instead of silently creating a competing clock.
         if row(c,"select 1 from sqlite_master where name='integration_clock'"):

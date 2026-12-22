@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace as N
 from unittest.mock import patch
+from .upstream import source
 from .state import backup,connect,data,digest,dump,row,sha,val
 from .economy import WorkScheduler
 
@@ -32,7 +33,7 @@ class StoryScheduler(WorkScheduler):
         self.interactions=interactions;self.relationships=relationships;self.turns=turns;self.emotion=emotion
         # Talktown is Python 2. Convert only print-statement syntax, do not replace
         # recognition predicates. The original archive and hashes stay untouched.
-        root=next(self.sources.glob('talktown-*'))
+        root=source(self.sources,'talktown-*')
         code=(root/'drama.py').read_text()
         code=re.sub(r'(?m)^(\s*)print (.+)$',r'\1print(\2)',code)
         ns={};exec(compile(code,str(root/'drama.py'),'exec'),ns)

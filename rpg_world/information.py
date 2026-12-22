@@ -6,6 +6,7 @@ import argparse,collections,json,math
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace as N
+from .upstream import source
 from .state import backup,connect,data,digest,dump,row,val
 from .story import StoryScheduler
 SUPPLY_PARENT='5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47'
@@ -283,7 +284,7 @@ create table news_deliveries(actor integer references actors(id),claim integer r
 class NewsScheduler(SupplyScheduler):
     def __init__(self,sources):
         super().__init__(sources)
-        sys.path.insert(0,str(next(self.sources.glob('The-Playing-God-*'))/'src'))
+        sys.path.insert(0,str(source(self.sources,'The-Playing-God-*')/'src'))
         from playing_god.core import information,perception
         self.info=information;self.perception=perception
     def installed_news(self,c):return row(c,"select 1 from sqlite_master where name='news_config'") is not None

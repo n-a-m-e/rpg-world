@@ -7,7 +7,9 @@ import argparse,contextlib,copy,io,json,sqlite3,sys,tempfile
 from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
+from .characters import CharacterOperations
 from .environment import Loop
+from .upstream import source
 from .state import backup,connect,data,digest,dump,integrity,row,sha,val
 
 SCHEMA="""
@@ -23,7 +25,7 @@ create table if not exists sched_perceptions(actor integer references actors(id)
 class Scheduler(Loop):
     def __init__(self,sources):
         super().__init__(sources)
-        sys.path.insert(0,str(next(self.sources.glob('questless-*'))/'src'))
+        sys.path.insert(0,str(source(self.sources,'questless-*')/'src'))
         from questless.sim.ledger import Ledger,Asset
         from engine import simulation,agriculture,merchant
         from popsim.people import new_person,goal,RECOVERY
@@ -88,9 +90,7 @@ class Scheduler(Loop):
             if cash!=int(cash) or food!=int(food):raise ValueError('Fractional accounting requires explicit unit conversion')
             out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
         return out
-    def partners(self,c,actor):
-        loc=val(c,'select current_location_id from actors where id=?',(actor,))
-        return [r[0] for r in c.execute("""select distinct a.id from kinship_links k join actors a on a.id=k.actor_b_id where k.actor_a_id=? and k.ended_day is null and a.current_location_id=? and a.status='active' order by a.id""",(actor,loc))]
+    partners = CharacterOperations.partners
     def market_filter(self):return ''
     def meal_view(self,c,actor,accounts):
         me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
@@ -153,24 +153,8 @@ class Scheduler(Loop):
         scores['idle']=-100
         selected=max(scores,key=lambda k:(scores[k],k))
         return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(val(c,'select payload from explore_minds where actor=?',(actor,))),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
-    def learn(self,c,action,actor,signature):
-        n=self.api.NAc();prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'mem.json'
-            if prior:
-                assert sha(prior[0])==prior[1];p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
-            clock=self.clock(c)*1800
-            with patch('time.time',return_value=clock):
-                v=n.observe(event_type='action',event_signature=signature,outcome_type='result',outcome_signature='completed',outcome_valence=self.api.Valence.POSITIVE,delta_seconds=0).predicted_value
-                n.get_links_for_event(signature)[0].last_observed=clock;n.save(str(p),overwrite=True)
-            blob=p.read_bytes()
-        h=sha(blob);c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256',(actor,blob,h))
-        c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,signature,v,h));return v
-    def reward_need(self,c,actor,need,amount,activity,duration=0.5):
-        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
-        ch['needs'][need]=round(max(0,ch['needs'][need]-amount),2)
-        t=self.clock(c);self.recent(ch,{'day':t//48,'hour':t%48/2},activity,duration)
-        c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor))
+    learn = CharacterOperations.learn
+    reward_need = CharacterOperations.reward_need
     def meal(self,c,action,actor,decision):
         acc=self.accounts(c);me=acc[actor];loc=decision['location'];seller,view,plan=self.meal_view(c,actor,acc)
         assert plan==decision['meal'] and seller==decision['meal_seller']

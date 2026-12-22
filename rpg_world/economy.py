@@ -11,15 +11,7 @@ from types import SimpleNamespace as N
 from .runtime import Scheduler
 from .state import backup,connect,digest,dump,row,val,data,sha
 
-def gameplay_digest(c):
-    # Preserve the native audit timestamps in SQL; exclude them only for replay comparison.
-    prefixes=('INSERT INTO "enterprise_accounts" VALUES(', 'INSERT INTO "events" VALUES(', 'INSERT INTO "world_state" VALUES(', 'INSERT INTO "process_execution_log" VALUES(', 'INSERT INTO "interactions" VALUES(', 'INSERT INTO "interaction_actions" VALUES(')
-    lines=[]
-    for st in c.iterdump():
-        if st.startswith(prefixes):
-            st=re.sub(r",'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'\);$"," ,'AUDIT_TIME');",st)
-        lines.append(st)
-    return sha('\n'.join(lines))
+from .state import gameplay_digest
 
 SCHEMA="""
 create table if not exists work_config(id integer primary key check(id=1),parent text not null,employer integer references civilian_enterprises(id),escrow integer references civilian_enterprises(id),raw_good integer references market_goods(id),recipe integer references craft_recipes(id),location integer references locations(id),target integer not null);

@@ -2,9 +2,17 @@
 import sys,json,dataclasses
 from pathlib import Path
 from types import SimpleNamespace
+def source(root, pattern):
+    return next(Path(root).glob(pattern))
+
+def run_worker(root, mode, value):
+    import subprocess
+    from .state import dump
+    return json.loads(subprocess.check_output([sys.executable, str(Path(__file__)), str(root), mode], input=dump(value), text=True))
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
-    def repo(pattern): return str(next(root.glob(pattern)))
+    def repo(pattern): return str(source(root, pattern))
     if mode=='layout':
         sys.path.insert(0,repo('autonomous_world-*'))
         from game.systems.interior_gen import generate_realistic_interior
