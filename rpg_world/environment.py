@@ -156,6 +156,8 @@ class Loop:
                 m=self.maps['create_map'](obj,N(name=str(room),gx=xy[0],gy=xy[1]),creator=actor,cartography_lvl=skill)
         finally:random.setstate(old)
         return m.id,[m.gx,m.gy]
+    load_memory = CharacterOperations.load_memory
+    store_memory = CharacterOperations.store_memory
     memory = CharacterOperations.memory
     score_action = CharacterOperations.score_action
 

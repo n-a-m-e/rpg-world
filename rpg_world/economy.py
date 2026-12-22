@@ -178,10 +178,8 @@ class WorkScheduler(Scheduler):
                     ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
                     mem=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
                     if mem:
-                        assert sha(mem[0])==mem[1]
-                        n=self.api.NAc()
                         with tempfile.TemporaryDirectory() as tmp:
-                            p=Path(tmp)/'memory.json';p.write_bytes(mem[0]);n.load(str(p),apply_decay=False)
+                            n=self.load_memory(mem,Path(tmp)/'memory.json')
                         links=n.get_links_for_event('work:paid_shift')
                         if links:
                             ch.setdefault('activity_preferences',{})['work']=100*links[0].predicted_value

@@ -141,9 +141,8 @@ class Scheduler(Loop):
         # Restore learned action preference from the SAME actor's Maxim memory.
         prefs=dict(ch.get('activity_preferences',{}));memory=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
         if memory:
-            assert sha(memory[0])==memory[1];n=self.api.NAc()
             with tempfile.TemporaryDirectory() as d:
-                p=Path(d)/'n.json';p.write_bytes(memory[0]);n.load(str(p),apply_decay=False)
+                n=self.load_memory(memory,Path(d)/'n.json')
             for key,sig in [('prepare','meal:prepared'),('family_duty','family:duty')]:
                 links=n.get_links_for_event(sig)
                 if links:prefs[key]=100*links[0].predicted_value

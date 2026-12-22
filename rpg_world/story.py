@@ -213,17 +213,16 @@ class StoryScheduler(WorkScheduler):
             emotion=self.emotion;personality={};app=emotion.appraise({'event':True,'event_valence':.35 if status=='accepted' else -.35,'event_agency':'other'},personality)
             label=emotion.label_emotion(app);dp=app['desirability'];deltas=emotion.pad_deltas(label,dp)
             moodlet=emotion.moodlet(label,statement,*deltas,tick,48)
-            prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,));n=self.api.NAc()
+            prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
             with tempfile.TemporaryDirectory() as d:
                 p=Path(d)/'mem.json'
-                if prior:
-                    assert sha(prior[0])==prior[1];p.write_bytes(prior[0]);n.load(str(p),apply_decay=False)
+                n=self.load_memory(prior,p)
                 clock=tick*1800
                 with patch('time.time',return_value=clock):
                     link=n.observe(event_type='action',event_signature='social:invitation',outcome_type='result',outcome_signature=status,outcome_valence=self.api.Valence.POSITIVE if status=='accepted' else self.api.Valence.NEGATIVE,delta_seconds=(tick-j['invitation_tick'])*1800)
                     link.last_observed=clock;n.save(str(p),overwrite=True)
                 blob=p.read_bytes()
-            h=sha(blob);c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256',(a,blob,h))
+            h=self.store_memory(c,a,blob)
             c.execute('insert into story_appraisals values(?,?,?,?,?,?,?,?)',(i,a,tick,dump(personality),dump(app),dump(moodlet),dump({'signature':'social:invitation','outcome':status,'prediction':link.predicted_value}),h))
             # The reply is social contact but is not evidence of a physical meeting.
             # Acceptance gives a modest benefit; rejection gives no fictitious social fulfillment.
