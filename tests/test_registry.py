@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -19,3 +20,26 @@ class RegistryTest(unittest.TestCase):
                     self.assertIsNotNone(e['revision'])
                     self.assertTrue(e.get('dependency_lock'))
                     self.assertTrue(e.get('test_command'))
+
+
+    def test_autonomous_world_probe_lock(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = json.loads((root / 'configuration/engines.json').read_text())
+        engine = next(e for e in registry['engines'] if e['id'] == 'autonomous-world')
+        probe = engine['probe']
+        self.assertFalse(engine['execution_enabled'])
+        self.assertFalse(engine['historical_revision_verified'])
+        self.assertEqual(engine['revision'], 'ac786586a5189bd8129abf1f117f67100153160c')
+        lock = (root / probe['dependency_lock']).read_bytes()
+        original = (root / 'finished-migration/legacy/locks/autonomous-world-probe.txt').read_bytes()
+        self.assertEqual(lock, original)
+        self.assertEqual(hashlib.sha256(lock).hexdigest(), probe['lockfile_sha256'])
+        pins = lock.decode('ascii').splitlines()
+        self.assertEqual(len(pins), 23)
+        names = set()
+        for pin in pins:
+            self.assertRegex(pin, r'^[A-Za-z0-9_.-]+==[A-Za-z0-9.+!-]+$')
+            names.add(pin.split('==')[0].lower().replace('_', '-'))
+        self.assertEqual(len(names), len(pins))
+        self.assertTrue((root / probe['evidence']).is_file())
+        self.assertFalse((root / 'migration/legacy/locks/autonomous-world-probe.txt').exists())

@@ -58,7 +58,13 @@
       "license_status": "candidate licence inspected: MIT License  Copyright (c) 2026 George D. Dickinson  Permission is hereby granted, free of charge, t",
       "repository": "https://github.com/gddickinson/autonomous_world",
       "historical_revision_verified": false,
-      "license_path": "LICENSE"
+      "license_path": "LICENSE",
+      "probe": {
+        "dependency_lock": "configuration/locks/autonomous-world-probe.txt",
+        "lockfile_sha256": "a9abc36e69d34395893b0912177351974cfdcaf4ac6f77395a3ae90f79e9f656",
+        "dependency_lock_status": "historical version pins only; wheel hashes pending",
+        "evidence": "docs/evidence/autonomous-world.md"
+      }
     },
     {
       "id": "questless",
