@@ -39,6 +39,10 @@ def life_season_benchmark(root):
     """Replay isolated native seasonal scarcity comparisons."""
     return run_worker(root, 'life_season_benchmark', {})
 
+def item_entitlement(root, owner, context, actor):
+    """Assess native item provenance and entitlement, not proof of theft."""
+    return run_worker(root, 'item_entitlement', dict(owner=owner, context=context, actor=actor))
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -128,6 +132,13 @@ def main():
                         sim.step()
                     out.append([seed,f,sim.summary()])
         print(json.dumps(out))
+    elif mode=='item_entitlement':
+        sys.path.insert(0,repo('bakerrrr-*'))
+        from game.system_support.item_provenance_runtime import stamp_item_provenance,item_entitlement_for_actor
+        owner,context=v['owner'],v['context']
+        item={'owner_eid':owner,'owner_tag':'private' if owner else 'scene'}
+        item['metadata']=stamp_item_provenance(None,item,source_context=context)
+        print(json.dumps(item_entitlement_for_actor(None,v['actor'],item)))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
         from game.identity_evidence import transmitted_subject_account,description_match_score,subject_account_conflict_read
