@@ -39,8 +39,11 @@
     {
       "id": "age-of-scribes",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "a4e474d1702d11801d70501a3118fa2d972934be",
+      "license_status": "candidate licence inspected: MIT License  Copyright (c) 2025 JCorellaFSL  Permission is hereby granted, free of charge, to any pe",
+      "repository": "https://github.com/JCorellaFSL/age-of-scribes-sse",
+      "historical_revision_verified": false,
+      "license_path": "LICENSE"
     },
     {
       "id": "emergent-rpg-engine",
@@ -51,8 +54,11 @@
     {
       "id": "autonomous-world",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "ac786586a5189bd8129abf1f117f67100153160c",
+      "license_status": "candidate licence inspected: MIT License  Copyright (c) 2026 George D. Dickinson  Permission is hereby granted, free of charge, t",
+      "repository": "https://github.com/gddickinson/autonomous_world",
+      "historical_revision_verified": false,
+      "license_path": "LICENSE"
     },
     {
       "id": "questless",
@@ -99,8 +105,10 @@
     {
       "id": "adventure",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "3c774875db0a6880bbd3cc4567e7f65dad86417c",
+      "license_status": "unverified",
+      "repository": "https://github.com/BriannaLadson/Adventure",
+      "historical_revision_verified": false
     },
     {
       "id": "loom",
@@ -111,8 +119,10 @@
     {
       "id": "aeon",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "53004047a148b6dc7ff3e3596cc4c4729d06df14",
+      "license_status": "unverified",
+      "repository": "https://github.com/SMNRFD/aeon-engine",
+      "historical_revision_verified": false
     },
     {
       "id": "playing-god",
