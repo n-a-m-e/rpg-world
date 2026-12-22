@@ -1,0 +1,11 @@
+{
+  "news.py": "050a8fece4807dad5b2109d580ed8ae2765d1395e9bb81c2cd3ee1e6feba5824",
+  "supply.py": "e8b28c6e86fc794bcf64305d927cdcba72b750036d88ae061178beb819cc4b19",
+  "story.py": "c68fb640ced8ad183f6156ee9ec8eb621a04768b3d6a9fc9f656a27b825d1ae1",
+  "work.py": "fa90ec5e586efb1bbd1deff6ddbfc4ed1e26b9427ec3807b19b684cbd9c17a7a",
+  "scheduler.py": "448cbcfefc9a940bd68eac1d48a2e124ae8eb1c5545e3ad87b3c5b538b01f395",
+  "loop.py": "1cc20588d7d4feaa7e8d6f12e17765cdb7396d7c332703b76bb65a37f978d0ce",
+  "worker.py": "816448d34fb85d9e4836f002b4711474e600457edf28b73b15f62d321f01d2f2",
+  "prepare_sources.py": "8774fb3e59a0e3c4f114bcdf1b4de7cffa276217772b6f3abdc56e5a9c1f7c43",
+  "test_news.py": "7e104b1a4659a6eacb20d7db1b00e60a44afe767edf8228e025f23811c00df38"
+}
