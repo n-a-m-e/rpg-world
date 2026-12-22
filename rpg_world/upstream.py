@@ -35,6 +35,10 @@ def meditrader_harvest_benchmark(root):
     """Replay the native three-year harvest and market-shortage comparison."""
     return run_worker(root, 'meditrader_harvest_benchmark', {})
 
+def life_season_benchmark(root):
+    """Replay isolated native seasonal scarcity comparisons."""
+    return run_worker(root, 'life_season_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -106,6 +110,23 @@ def main():
             for f in [1,.7,.4]:
                 r=D1Sim(D1Config(seed=seed,years=3,yield_sigma=0,yield_overrides={1:f},kappa=.005,**V3)).run()
                 out.append([seed,f,float(np.mean(r['ask_mean'][365:730])),float(np.sum(r['shortage'][365:730]))])
+        print(json.dumps(out))
+    elif mode=='life_season_benchmark':
+        import os,tempfile
+        life=(source(root,'Life-Game-*')/'src').resolve()
+        sys.path[:0]=[str(life),str(life/'src')]
+        os.chdir(life)
+        from simulation import Simulation
+        out=[]
+        for seed in [1,2,3]:
+            for f in [1,.4]:
+                with tempfile.TemporaryDirectory() as d:
+                    sim=Simulation(seed=seed,log_dir=d)
+                    orig=sim.env.get_season_factor
+                    for i in range(150):
+                        if i==50:sim.env.get_season_factor=lambda t:orig(t)*f
+                        sim.step()
+                    out.append([seed,f,sim.summary()])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
