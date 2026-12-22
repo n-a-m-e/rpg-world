@@ -280,7 +280,7 @@ class StoryScheduler(WorkScheduler):
         if self.action_exists(c,action):return super().step(c,action,actor,dc)
         out=super().step(c,action,actor,dc)
         self.refresh_patterns(c);out['story']=self.packet(c,action,out['actor'],out)
-        c.execute('update sched_actions set result=? where id=?',(dump(out),action))
+        self.complete_action(c,action,out)
         self.check(c)
         return json.loads(dump(out))
     def check(self,c):

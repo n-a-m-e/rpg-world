@@ -212,16 +212,28 @@ class Scheduler(Loop):
     def action_exists(self,c,action):
         return row(c,'select 1 from sched_actions where id=?',(action,)) is not None
 
-    def step(self,c,action,actor=None,dc=12):
+    def action_receipt(self,c,action,actor=None,dc=12):
         old=row(c,'select actor,decision,result from sched_actions where id=?',(action,))
         if old:
             if actor is not None and old[0]!=actor:raise ValueError('conflicting duplicate actor')
             if json.loads(old[1]).get('dc')!=dc:raise ValueError('conflicting duplicate DC')
             return json.loads(old[2])
+        return None
+
+    def register_action(self,c,action,actor,dc):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
+        return actor,d,tick,selected
+
+    def complete_action(self,c,action,result):
+        c.execute('update sched_actions set result=? where id=?',(dump(result),action))
+
+    def step(self,c,action,actor=None,dc=12):
+        receipt=self.action_receipt(c,action,actor,dc)
+        if receipt is not None:return receipt
+        actor,d,tick,selected=self.register_action(c,action,actor,dc)
         length=6 if selected=='family' else 2 if selected=='meal' or (selected.startswith('verify:') or selected.startswith('survey:')) else 1
         # Plan/review boundary: don't execute an activity with old-day preconditions across midnight.
         if tick%48+length>=48 and selected!='sleep':
@@ -252,7 +264,7 @@ class Scheduler(Loop):
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
         result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=data(c,'select payload from explore_minds where actor=?',(actor,))['needs'])
-        c.execute('update sched_actions set result=? where id=?',(dump(result),action));self.check(c);return json.loads(dump(result))
+        self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)

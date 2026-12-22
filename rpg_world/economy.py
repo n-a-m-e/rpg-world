@@ -21,6 +21,21 @@ create table if not exists work_jobs(contract text primary key references work_c
 create table if not exists work_events(id integer primary key,tick integer not null,kind text not null,contract text,payload text not null);
 create table if not exists work_cooldowns(key text primary key,until_day integer not null);
 """
+def transfer_cash(c,day,source,target,amount,kind,metadata,*,regional=False,contract=None):
+    """Preserve the two historical ledger policies without duplicating balance updates."""
+    cash=val(c,'select cash from civilian_enterprises where id=?',(source,))
+    assert amount>0 and cash+(1e-8 if regional else 0)>=amount
+    for enterprise,delta in ((source,-amount),(target,amount)):
+        if regional:
+            c.execute('update civilian_enterprises set cash=cash+?,updated_day=? where id=?',(delta,day,enterprise))
+        else:
+            c.execute('update civilian_enterprises set cash=cash+? where id=?',(delta,enterprise))
+    if regional:
+        c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,trade_contract_id,metadata_json) values(?,?,?,?,?,?,?)',(day,source,target,amount,kind,contract,dump(metadata)))
+    else:
+        c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,metadata_json) values(?,?,?,?,?,?)',(day,source,target,amount,kind,dump(metadata)))
+
+
 class AccountOperations:
     def accounts(self,c):
         out={}
@@ -74,9 +89,8 @@ class WorkScheduler(Scheduler):
         loc=val(c,'select location_id from civilian_enterprises where id=?',(e,))
         return self.agriculture._stock_upsert(c,e,loc,g,n,self.sim.current_day(c))
     def transfer(self,c,src,dst,n,kind,cid):
-        assert n>0 and self.cash(c,src)>=n
-        for e,d in [(src,-n),(dst,n)]:c.execute('update civilian_enterprises set cash=cash+? where id=?',(d,e))
-        c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,metadata_json) values(?,?,?,?,?,?)',(self.sim.current_day(c),src,dst,n,kind,dump({'questless_contract':cid})))
+        transfer_cash(c,self.sim.current_day(c),src,dst,n,kind,{'questless_contract':cid})
+
     def event(self,c,kind,cid,payload):
         c.execute('insert into work_events(tick,kind,contract,payload) values(?,?,?,?)',(self.clock(c),kind,cid,dump(payload)))
     def install_work(self,c):
@@ -359,9 +373,8 @@ class RegionalSupplyOperations:
             if v['cash']<4 and v['food']==0 and ch['needs']['hunger']>=15 and v['location']==loc==val(c,'select current_location_id from actors where id=?',(a,)) and val(c,'select status from actors where id=?',(a,))=='active':out.append({'actor':a,'hunger':ch['needs']['hunger'],'cash':v['cash'],'food':v['food']})
         return out
     def move_money(self,c,source,target,amount,kind,contract=None):
-        assert amount>0 and self.cash(c,source)+1e-8>=amount
-        for e,delta in ((source,-amount),(target,amount)):c.execute('update civilian_enterprises set cash=cash+?,updated_day=? where id=?',(delta,self.sim.current_day(c),e))
-        c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,trade_contract_id,metadata_json) values(?,?,?,?,?,?,?)',(self.sim.current_day(c),source,target,amount,kind,contract,dump({'authority':'INTEGRATION_CALIBRATION','source':'regional_procurement_reserve'})))
+        transfer_cash(c,self.sim.current_day(c),source,target,amount,kind,{'authority':'INTEGRATION_CALIBRATION','source':'regional_procurement_reserve'},regional=True,contract=contract)
+
     def procure(self,c):
         cfg=self.cfg(c);sc=self.supply_cfg(c);day=self.sim.current_day(c);em=cfg['employer'];recv=sc['receiving'];q=sc['quantity']
         if self.raw_available(c)>=2 or self.qty(c,em,2)>=cfg['target'] or self.cash(c,em)<4 or row(c,"select 1 from supply_orders where status in ('in_transit','quarantined')"):return
