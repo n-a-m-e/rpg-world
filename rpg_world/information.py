@@ -371,3 +371,16 @@ def verification_check(runtime,c,actor,key,bonus,dc):
     check={'type':'check','roll':{'type':'dice','equation':f'1d20+{bonus}'},'dc':{'type':'literal','value':dc},'degrees':{'success':{'condition':{'type':'delta_gte','value':0},'mutations':[]}}}
     result=runtime.api.evaluate_action(state,check,runtime.api.make_context(state,str(actor),seed))
     return dict(request=request,seed=seed,roll=result['roll'],degree=result['degree'],effect='preview only')
+
+
+def objective_decision(runtime,c,actor,character,objectives):
+    """Recover native Aevum competition between daily needs and investigations."""
+    tick=runtime.clock(c)
+    actions=[dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}),dict(name='meal',action_type='prepare',satisfies={'hunger':23}),dict(name='rest',action_type='sleep',satisfies={'fatigue':40})]
+    for objective in sorted(objectives,key=lambda o:str(o['map'])):
+        if objective['actor']!=actor or objective['status']!='pending':continue
+        belief=row(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,objective['claim']))
+        if belief and belief[0]=='accepts':
+            actions.append(dict(name='verify:'+str(objective['map']),action_type='train',satisfies={'training_drive':40}))
+    scores={a['name']:runtime.score_action(character,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
+    return dict(actor=actor,tick=tick,scores=scores,selected=max(scores,key=scores.get))

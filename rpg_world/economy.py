@@ -696,3 +696,31 @@ def reconcile_procurement(c,contract_status):
             c.execute("update opportunity_proposals set status='expired' where id=? and status='draft'",(pid,))
             changes.append(dict(proposal=pid,contract=cid,status=external))
     return changes
+
+
+def restore_reservations(c,economy_type,tick):
+    """Restore the shared native reservation projection, including pending conflicts."""
+    from .state import sha
+    if not row(c,"select 1 from sqlite_master where type='table' and name='procurement_reservations'"):return economy_type()
+    saved=row(c,'select tick,payload,sha256 from procurement_reservations where id=1')
+    if saved is None:return economy_type()
+    if saved[0]>tick or sha(saved[1])!=saved[2]:raise ValueError('Invalid reservation checkpoint')
+    return economy_type(**json.loads(saved[1]))
+
+
+def persist_reservations(c,economy,tick):
+    """Persist native PopSim state atomically with the authoritative transaction."""
+    from .state import sha
+    if not c.in_transaction:raise ValueError('Reservation persistence requires an active transaction')
+    c.execute('create table if not exists procurement_reservations(id integer primary key check(id=1),tick integer not null,payload text not null,sha256 text not null)')
+    prior=row(c,'select tick from procurement_reservations where id=1')
+    if prior and prior[0]>tick:raise ValueError('Reservation clock reversal')
+    payload=dump(asdict(economy))
+    c.execute('insert into procurement_reservations values(1,?,?,?) on conflict(id) do update set tick=excluded.tick,payload=excluded.payload,sha256=excluded.sha256',(tick,payload,sha(payload)))
+
+
+def expire_reservations(economy,tick):
+    """Recover expiry at the authoritative tick, without advancing time."""
+    expired=sorted(k for k,v in economy.reservations.items() if v['end']<=tick)
+    for key in expired:del economy.reservations[key]
+    return expired
