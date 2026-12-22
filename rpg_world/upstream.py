@@ -348,9 +348,10 @@ def main():
         t=v['tick']*1800
         if 'snapshot' in v:
             system=EspionageSystem.from_dict(v['snapshot'])
-            system.rng=RNG(v['seed'])
-            def tup(x):return tuple(map(tup,x)) if isinstance(x,list) else x
-            system.rng.set_state(tup(v['rng']))
+            system.rng=RNG(v.get('seed',7))
+            if 'rng' in v:
+                def tup(x):return tuple(map(tup,x)) if isinstance(x,list) else x
+                system.rng.set_state(tup(v['rng']))
         else:
             system=EspionageSystem(RNG(v['seed']))
         if 'assignment' in v:
