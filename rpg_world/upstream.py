@@ -10,6 +10,12 @@ def run_worker(root, mode, value):
     from .state import dump
     return json.loads(subprocess.check_output([sys.executable, str(Path(__file__)), str(root), mode], input=dump(value), text=True))
 
+def memory_retention_benchmark(root):
+    """Replay the historical Caerness retention probe without modifying world state."""
+    return run_worker(root, 'memory_retention', {
+        'actor': 99, 'event': 'trade-betrayal', 'seeds': [1, 2, 3, 4, 5],
+    })
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -38,6 +44,10 @@ def main():
             a=evaluate_property_access(sim,v['actor'],prop,x=r['x']+1,y=r['y']+1,z=0)
             out.append({'room':i,**dataclasses.asdict(a)})
         print(json.dumps(out))
+    elif mode=='memory_retention':
+        sys.path.insert(0,repo('Caerness-*'))
+        from engine.memory import retention_days
+        print(json.dumps([retention_days(v['actor'],v['event'],seed) for seed in v['seeds']]))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
         from game.identity_evidence import transmitted_subject_account,description_match_score,subject_account_conflict_read
