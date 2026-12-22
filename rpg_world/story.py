@@ -359,3 +359,12 @@ def mediation_consequences(runtime,c,relationships,actor,partner,day,event_id,re
         if success:relationships.record_relationship_effect(c,a,b,day,source_kind='mediation',source_id=event_id,summary='Full settlement',stance_delta=8,trust_delta=5)
         results[a]={'prediction':link.predicted_value,'memory_hash':checksum}
     return results
+
+
+def discovery_encounters(check_encounters,location,known_facts,encounters):
+    """Evaluate recovered native knowledge-gated story triggers.
+
+    Only facts actually available to the acting character may be supplied.
+    """
+    state={'player':{'location':location,'knowledge':[{'id':fact} for fact in known_facts]},'encounters':encounters}
+    return [encounter['id'] for encounter in check_encounters(state)]

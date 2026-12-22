@@ -115,6 +115,30 @@ def main():
         game=SimpleNamespace(current_character=lambda:char,_consume_invoke_bonus=lambda **kwargs:0)
         for step in enc['steps']:social.resolve_challenge_step(game,state,'attempt')
         print(json.dumps(dict(encounter=key,steps=state['step_results'],resolution=social.get_challenge_resolution(state))))
+    elif mode=='disease_progression':
+        import random
+        sys.path.insert(0,repo('primordial*'))
+        from systems.diseases.pathogen import Pathogen,InfectionState
+        random.seed(v['seed'])
+        pathogen=Pathogen(*v['parameters'],**v.get('options',{}))
+        infection=InfectionState(pathogen)
+        rows=[]
+        for day in range(1,v['elapsed_days']+1):
+            infection.advance(1)
+            rows.append(dict(day=day,phase=infection.phase.name,contagious=infection.is_contagious()))
+        print(json.dumps(rows))
+    elif mode=='dream':
+        sys.path.insert(0,str(source(root,'The-Playing-God-*')/'src'))
+        from playing_god.core.world import World
+        world=World(seed=v['seed'],population=2)
+        target=world.agents[0]
+        target.traits.update(v['traits'])
+        target.stress=v['stress']
+        world.day=v['day']-1
+        world.create_intervention(kind='dream',target_id=target.id,theme=v['theme'],suggested_action=v['action'],strength=v['strength'])
+        world.day=v['day']
+        response=world.resolve_interventions()[0]
+        print(json.dumps(dict(noticed=response.noticed,interpretation=response.interpretation)))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':

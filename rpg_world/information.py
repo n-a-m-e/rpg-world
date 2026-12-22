@@ -260,3 +260,17 @@ def main():
         for i in range(a.count):
             with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
 if __name__=='__main__':main()
+
+
+def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,mutation_chance=0):
+    """Recover native rumor transmission and recipient-specific testimony.
+
+    The caller supplies the existing rumor, claim and elapsed authoritative time.
+    No world advancement or objective policy mutation occurs here.
+    """
+    if not c.in_transaction:raise ValueError('Report transmission requires an active transaction')
+    carried=rumor.spread(str(sender),str(recipient),mutation_chance=mutation_chance)
+    carried.decay(elapsed_days)
+    evidence=dict(evidence_kind='testimony',summary=carried.content,reliability=carried.confidence_level,source_actor_id=sender)
+    eid,belief=EvidenceOperations.publish_evidence(runtime,c,claim,evidence,recipient,{})
+    return carried,dict(sender=sender,recipient=recipient,evidence=eid,confidence=carried.confidence_level,belief=str(belief))
