@@ -1,0 +1,10 @@
+# Development policy
+
+Adapted from [CommonGround](https://github.com/n-a-m-e/commonground/blob/main/AGENTS.md) and [Apple SDK conformance](https://github.com/n-a-m-e/apple-sdk-conformance/blob/main/README.md).
+
+- Prefer maintained upstream implementations, immutable revisions, reviewed dependency locks and minimal Python adapters. No vendoring, forks or submodules by default. Record provenance and licence before executing candidates. No Docker, paid infrastructure or self-hosted runners by default.
+- One canonical build/test definition; CI and ChatGPT use the same Python entry points. Nix may provide pinned development tooling but must not be required for gameplay. No non-Python application runtime. Prefer declarative configuration and pinned upstream actions; minimal command glue only when necessary, with rationale. Never regenerate reviewed locks in normal CI.
+- Caerness owns objective state, IDs, time and transactions. Specialist state must be persisted in the same database with explicit ownership. Subjective knowledge is not objective truth. No independent authoritative simulation clocks or inventories.
+- Use small auditable increments, preserve upstream tests and previous evidence, add positive and negative fixtures, record earliest failing stage. Never weaken tests or count skipped checks as passes. Separate routine CI from independent reproducibility checks. Compare full deterministic distribution payloads and replay results on independent clean runners; record environment and hashes. No qualification without evidence.
+- Use read-only CI credentials, no secrets in fixtures or artifacts, no real campaign data in routine CI. Protect validation policy from candidate changes. No automatic publication or campaign mutation from test workflows. Serialize campaign writes and validate checkpoint integrity.
+- Keep requirements and evidence in this repository; use small logically scoped commits. Do not claim integration success from scaffold tests. Preserve historical failures and exact upstream revisions.
