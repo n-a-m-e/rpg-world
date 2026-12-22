@@ -4,6 +4,17 @@ from .upstream import source
 from .economy import RegionalSupplyOperations
 from .story import StoryScheduler
 
+def witness_inference(api,content,tick,identity_verified=False):
+    """Recovered witness inference rules; anonymous testimony is not identification."""
+    world=api.build_demo_world()
+    facts={'report':content,'unidentified':'Witness did not establish identity','followup':'Identity verification required','identified':'Identity verified','culprit':'Responsibility established'}
+    world.facts={k:api.Fact(id=k,proposition=v,source='campaign') for k,v in facts.items()}
+    world.inference_rules={'verify':api.FactInferenceRule(id='verify',premises={'report','unidentified'},conclusion='followup')}
+    # Do not equate identification with responsibility, even though the old probe had that rule.
+    world.player_known_facts={'report','identified' if identity_verified else 'unidentified'}
+    return [e.fact_id for e in api.MysteryGraph.infer_events(world,world.player_id,tick)]
+
+
 class EvidenceOperations:
     """Native Caerness claims and evidence; no separate objective truth store."""
 

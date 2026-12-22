@@ -71,6 +71,12 @@ class Loop:
         settings=ast.parse((repo('autonomous_world-*')/'game/settings.py').read_text())
         names={'TABLE','BED','CHEST','FIREPLACE','THRONE','BOOKSHELF','BARREL','ANVIL','FORGE_FIRE','FOUNTAIN','PILLAR','ALTAR'}
         self.object_codes={n.value.value:n.targets[0].id for n in settings.body if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in names and isinstance(n.value,ast.Constant)}
+    def witness_account(self,original,**parameters):
+        return self.worker('witness',dict(operation='transmit',original=original,parameters=parameters))
+
+    def compare_witness_accounts(self,original,other):
+        return self.worker('witness',dict(operation='compare',original=original,other=other))
+
     def worker(self,mode,v):
         return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):

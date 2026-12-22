@@ -38,6 +38,17 @@ def main():
             a=evaluate_property_access(sim,v['actor'],prop,x=r['x']+1,y=r['y']+1,z=0)
             out.append({'room':i,**dataclasses.asdict(a)})
         print(json.dumps(out))
+    elif mode=='witness':
+        sys.path.insert(0,repo('bakerrrr-*'))
+        from game.identity_evidence import transmitted_subject_account,description_match_score,subject_account_conflict_read
+        original=v['original']
+        if v['operation']=='transmit':
+            out=transmitted_subject_account(original,**v['parameters'])
+        elif v['operation']=='compare':
+            other=v['other']
+            out={'conflict':subject_account_conflict_read(original,other),'similarity':description_match_score(original['description'],other['description'])}
+        else: raise ValueError(v['operation'])
+        print(json.dumps(out))
     else: raise ValueError(mode)
 
 if __name__ == '__main__':
