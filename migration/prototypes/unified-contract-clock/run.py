@@ -1,0 +1,40 @@
+import sys,os,sqlite3,json,hashlib
+from pathlib import Path
+from types import SimpleNamespace as N
+from dataclasses import asdict
+p=Path(__file__).parent;r=p.parent;q=next((r/'quest_bridge/src').iterdir());sys.path[:0]=[str(r/'retest/src/Caerness-master'),str(q/'src')]
+from engine import db,simulation,merchant
+from questless.contracts.needs import NeedTracker
+from questless.contracts.engine import ContractBoard,ContractTickReport
+from questless.contracts.validation import check_board
+from questless.contracts.provenance import verify
+from questless.sim.ledger import Asset,Ledger
+from questless.sim.entities import ESCROW,TOWN,OUTSIDE,Profession
+out={}
+for blocked in (False,True):
+ f=p/f'{blocked}.db';f.unlink(missing_ok=True)
+ with sqlite3.connect(r/'unified_settlement/continuous.db') as a,sqlite3.connect(f) as b:a.backup(b)
+ os.environ['CAERNESS_DB_PATH']=str(f)
+ with db.connect() as c:
+  d,raw=c.execute('select day,payload from integration_checkpoint').fetchone();s=json.loads(raw);seller,buyer,offer=s['trade_fixture'];price=int(c.execute('select unit_price from merchant_trade_offers where id=?',(offer,)).fetchone()[0]);ids=list(map(str,[seller,buyer]))
+  def balances():return {str(i):dict(coin=int(c.execute('select cash from civilian_enterprises where id=?',(i,)).fetchone()[0]),food=int(c.execute('select sum(quantity) from commercial_stock where enterprise_id=? and good_id=2',(i,)).fetchone()[0])) for i in (seller,buyer)}
+  before=balances();ledger=Ledger()
+  for i in (ESCROW,TOWN,OUTSIDE):ledger.open_account(i,{})
+  for i,b in before.items():ledger.open_account(i,{Asset(k):v for k,v in b.items()})
+  ledger.seal();npc=[N(id=i,account=i,site_account=i,history=[],traits=N(patience=2,stock_days=6),profession=Profession.MERCHANT,guild_id=None,name=i) for i in ids];tracker=NeedTracker();board=ContractBoard();cfg=N(transport_backlog_days=2,max_open=10,max_new_per_tick=2,npc_premium=1.,town_max_share=1.,urgency_step=0.,max_urgency=1.,min_reward=1,deadline_days=7,caravan_days=1,resolve_days=2,cooldown_days=2)
+  blank=N(market={Asset.FOOD:N(unfilled=0)},produced_by_site={},produced={},prices={Asset.FOOD:price});w=N(tick=d,npcs={n.id:n for n in npc},npcs_in_order=lambda:npc,npcs_by_profession=lambda x:[],stats=[blank]*(d+1),config=N(contracts=cfg,professions={Profession.MERCHANT:N(equipment=None,crafts_per_day=0)},needs=N(food_per_day=1)),ledger=ledger,needs=tracker,guilds={},modifiers=N(shocks=[]),unit_price=lambda g:price,state_hash=lambda:hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest());reports=[]
+  # Two synthetic market observations, not actual elapsed campaign days.
+  for tick in (d,d+1):
+   if tick>d: simulation.advance_connection(c,1); assert simulation.current_day(c)==tick
+   current=balances()
+   w.tick=tick;gap=max(0,6-current[ids[1]]['food']);unfilled=min(gap,current[ids[1]]['coin']//price) if blocked else 0
+   for n in npc:n.history.append(N(unmet={Asset.FOOD:gap if n.id==ids[1] else 0},unfilled={Asset.FOOD:unfilled if n.id==ids[1] else 0},unaffordable={},produced={},idle=0))
+   stat=N(market={Asset.FOOD:N(unfilled=unfilled)},produced_by_site={},produced={},prices={Asset.FOOD:price});w.stats=w.stats[:tick]+[stat];tracker.update(w);report=ContractTickReport();board.generate(w,report);check_board(w,board);reports.append(asdict(report))
+  result=dict(before=before,reports=reports,contracts=[],day=simulation.current_day(c),before_settlement=balances()); assert balances()==before; c.commit()
+  if blocked:
+   assert len(board.contracts)==1;ct=next(iter(board.contracts.values()));assert not verify(w,ct);board.accept(w,ct.id,ids[0]);board.fulfil(w,ct.id,ids[0]);check_board(w,board);assert ct.reward==ct.qty*price
+   c.execute('begin immediate');cid=merchant.create_trade_contract(c,buyer,offer,ct.qty,metadata={'questless_contract':ct.id});merchant.dispatch_trade_contract(c,cid);assert c.execute('select status from merchant_trade_contracts where id=?',(cid,)).fetchone()[0]=='fulfilled';after=balances();assert after=={i:{k:ledger.balance(i,Asset(k)) for k in ('coin','food')} for i in ids};result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN));s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed';c.commit()
+  else:assert not board.contracts;result['after']=balances()
+  s['contract_clock_test']=result;s['day']=d+1;s['current_projection']={'day':d+1,'economic_projection':balances(),'plan_status':'invalidated','memory_status':'historical; not advanced','location_status':'requires refresh'};c.execute('update integration_checkpoint set day=?,payload=?',(d+1,json.dumps(s,default=str)));c.commit();assert simulation.current_day(c)==d+1
+  assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();out[str(blocked)]=result
+(p/'results.json').write_text(json.dumps(out,default=str,indent=2));print(json.dumps(out,default=str))
