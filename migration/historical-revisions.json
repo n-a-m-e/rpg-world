@@ -1,0 +1,11 @@
+{
+  "source": "unified-social-information-campaign.zip/source-manifest.json",
+  "revisions": {
+    "bakerrrr": "4ed6ee04f70e92d30a9fcc789b95e5644f32239d",
+    "brileta": "bf92f40dba87039f4441c48b31024a50c1350752",
+    "emergent-rpg-engine": "57827de030d6af3ea9a87a1e0bd3559576c8c96d",
+    "one-sim": "e5b113421a60813220bf30814facc4d803cf8f05",
+    "questless": "7f03cf4c0c7194216f8b77baf6759a75934efec3"
+  },
+  "note": "Recovered from archive filenames; repository identity and content still need verification."
+}
