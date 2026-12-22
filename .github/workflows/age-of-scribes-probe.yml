@@ -1,0 +1,30 @@
+name: Age of Scribes candidate probe
+on:
+  push:
+    paths:
+      - '.github/workflows/age-of-scribes-probe.yml'
+      - 'probes/age_of_scribes.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rumor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JCorellaFSL/age-of-scribes-sse
+          ref: a4e474d1702d11801d70501a3118fa2d972934be
+          path: upstream/age-of-scribes
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - run: python project/probes/age_of_scribes.py
+        env:
+          PYTHONPATH: upstream/age-of-scribes
