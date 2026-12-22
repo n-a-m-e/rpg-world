@@ -20,6 +20,10 @@ def questless_harvest_benchmark(root):
     """Run isolated native harvest-shock comparison, never against campaign state."""
     return run_worker(root, 'questless_harvest_benchmark', {})
 
+def goblets_population_benchmark(root):
+    """Compare native population outcomes with and without predators in isolation."""
+    return run_worker(root, 'goblets_population_benchmark', {})
+
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
@@ -65,6 +69,19 @@ def main():
             if f!=1:sim.shock('site_output',f,25,'harvest shock','farms')
             sim.step(35)
             out.append([f,len(sim.contracts())])
+        print(json.dumps(out))
+    elif mode=='goblets_population_benchmark':
+        import os
+        goblets=source(root,'Agent-Based-Life-Simulator-*').resolve()
+        sys.path[:0]=[str(goblets),str(goblets/'src')]
+        os.chdir(goblets)
+        import params
+        from sim import run_headless
+        out=[]
+        for seed in [1,2,3]:
+            for predators in [0,3]:
+                r=run_headless(params.load_settings(),seed,max_ticks=600,predators=predators)
+                out.append([seed,predators,r['final_alive'],r['births'],r['deaths']])
         print(json.dumps(out))
     elif mode=='witness':
         sys.path.insert(0,repo('bakerrrr-*'))
