@@ -2,6 +2,14 @@
 
 Recover prior integration archive before replacing existing work. Verify upstream URLs, licences, immutable revisions and Python dependencies. Start with Caerness upstream tests, then shared SQLite state and adapters.
 
+The [recovered artifact catalog](evidence/recovered-artifact-catalog.json)
+indexes historical Library filenames, byte sizes and recorded creation
+timestamps, with their original page and record position. See
+[artifact inventory evidence](evidence/artifact-inventory-migration.md)
+for the inventory boundaries and exact snapshot checks. It is not a
+live Library listing, an upstream revision lock or proof that any
+referenced archive has been fully recovered or implemented.
+
 The engine registry separates `historical_revision` (recovered archive-filename evidence) from `revision` (the configured upstream candidate). Historical filename evidence alone does not verify repository identity or archive content and must not enable execution. The original revision map is preserved in `finished-migration/historical-revisions.json`.
 
 The checksum manifest for the implementation recovered from
