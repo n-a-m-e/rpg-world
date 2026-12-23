@@ -76,3 +76,18 @@ copies it without overwriting an existing destination. The work module
 also supports `step ID --actor ACTOR` and refuses to run, step or verify
 a later layer through the work CLI. See
 [work migration evidence](../docs/evidence/work-migration.md).
+
+For the social-information continuation of the exact historical regional
+supply checkpoint, use the news layer (also the default):
+
+```sh
+python -m rpg_world --layer news --sources SRC --db NEWS.db install --base SUPPLY.db
+python -m rpg_world --layer news --sources SRC --db NEWS.db run --count 10 --prefix diffusion
+python -m rpg_world --layer news --sources SRC --db NEWS.db verify
+python -m rpg_world --layer news --sources SRC --db NEWS.db view --actor 142
+```
+
+The news layer also supports `step ID --actor ACTOR`, with the same
+durable action receipts and shared native clock. The supply CLI refuses
+to bypass an installed news layer. See
+[news migration evidence](../docs/evidence/news-migration.md).
