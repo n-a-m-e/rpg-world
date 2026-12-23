@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests import native_story, native_supply
+from tests import native_news, native_story, native_supply
 
 
 class NativeReplayTest(unittest.TestCase):
@@ -73,3 +73,6 @@ class NativeReplayTest(unittest.TestCase):
 
     def test_native_story_verifier_isolated(self):
         self.assert_verifier_isolated(native_story)
+
+    def test_native_news_verifier_isolated(self):
+        self.assert_verifier_isolated(native_news)

@@ -156,3 +156,106 @@ The historical Maxim API emits a deprecation warning for
 The evidence is local same-host native replay, not independent
 clean-runner qualification or proof that all upstream revisions and
 dependency locks are independently reproducible.
+
+## Migration of the historical news regression driver (2026-12-23)
+
+At repository head `7c784cfee10eeb17aa31389dbf9ceb37b069aef7`,
+`migration/recovered/test_news.py` (13,081 bytes) was the largest
+remaining migration file and the only remaining historical file with
+that basename. Whole-file diff against the exact recovered
+social-information archive's original `test_news.py` was empty.
+Original Git blob `65411a5236d0fa0fd94636adebb6672c6a745968`, SHA-256
+`7e104b1a4659a6eacb20d7db1b00e60a44afe767edf8228e025f23811c00df38`.
+
+The entire driver is now active at `tests/native_news.py`, alongside
+the small routine boundary checks in `tests/test_news.py`.
+The 33 static check-call ASTs are identical (names and predicates),
+expanding to 44 actual named checks on the historical continuation.
+All three explicit assert ASTs are unchanged as well. The original
+four CLI parameters and eleven JSON report fields remain. Shared state
+helpers and `rpg_world.information.NewsScheduler, PARENT` replace
+legacy imports; pending-contact resumption and fresh-process verify
+invoke the canonical `python -m rpg_world --layer news` command.
+The shared `tests/native_replay.py` wrapper requires assertions and
+copies both checkpoints before running any checks, guards distinct
+existing inputs and report path aliases, and only emits the historical
+report after successful verification. The routine wrapper suite now
+also checks the news entrypoint's isolation, missing/aliased inputs
+and report protections with small artificial fixtures; it does not
+substitute fixtures for the native checks.
+
+From the repository root:
+
+```sh
+python -m tests.native_news --sources SRC --base SUPPLY.db --db NEWS.db --results news-results.json
+```
+
+To generate a fresh 140-action continuation, use a new destination:
+
+```sh
+python -m rpg_world --layer news --sources SRC --db NEWS.db install --base SUPPLY.db
+python -m rpg_world --layer news --sources SRC --db NEWS.db run --count 140 --prefix diffusion
+python -m tests.native_news --sources SRC --base SUPPLY.db --db NEWS.db --results news-results.json
+```
+
+All historical tests remain: exact parent and twelve prior-table
+preservation, contiguous Caerness clock, native production and wage
+origins, installation-time knowledge, accepted recipient conversation
+proof, actual multi-hop lineage, Playing God attenuation, cycle and
+duplicate prevention, native access/beliefs, read-only diffusion,
+occurrence-age, narration, privacy, Maxim learning and later Aevum
+choice, report influence on eligible funded work, real meals and wages,
+idempotence and SQLite integrity. The isolation branches test duplicate
+transmission, revoked access and rollback, origin-only installation
+grants, injected native contact failure and retry, fresh-process pending
+contact continuation, cancellation without testimony or learning, and
+fresh verification of the unchanged checkpoint.
+
+### Native verification of the port
+
+Verified the active source/test blobs and matching historical script
+blobs against the repository tree before execution. CPython 3.12.16,
+actual recovered native source trees, exact prior regional supply parent
+and saved verified news checkpoint (not the earlier failed experiment).
+The original driver uses all seven exact legacy peers documented
+above; it runs against a disposable copy of the saved continuation.
+The new driver was separately run against that same saved continuation
+and a newly generated 140-action canonical continuation.
+
+| Verification | Checks passed |
+| --- | ---: |
+| Original native driver, saved continuation | 44/44 |
+| Canonical native driver, saved continuation | 44/44 |
+| Canonical native driver, fresh 140-action continuation | 44/44 |
+| Routine tests (`python -S -m unittest discover -s tests -q`) | 38/38 |
+
+The three reports have exactly the same 44 names and order. The legacy
+and new saved-continuation reports agree in every field except elapsed
+time, including raw digest
+`3e56031548470b8ee87c82b1e7f67ffd11c8de85651c5bb273682ba333c40020`.
+The exact parent digest is
+`66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c`.
+
+In the fresh canonical run, all 626 complete persisted scheduler action
+rows, 500 story packet rows, 12 origin rows, 21 access rows, eight
+contact rows and two cue delivery rows agree exactly with the saved
+historical continuation. The gameplay digest of both is
+`051f09b56bf8fa3b74199ea470dfb939dabbbfc49f3ec60d1248d3c48c7a5443`,
+with no receipt-field normalization needed. The fresh raw digest is
+`2b9c1339e63aae86395443b6c14dad3ce56ed4369ecc3f224ff881235a885448`.
+The complete native reports match except elapsed time and the raw
+audit-dependent digest (including the summary digest). Both complete
+day 25, tick 1227, seven accepted news exchanges and one pending, nine
+relayed access grants, four additional paid jobs, eight actual meals,
+two rations and one eligible work decision influenced by a report.
+No fixture substitution or campaign-state mutation was used in the
+comparison. The raw database byte hashes of both saved input
+checkpoints and all historical test/peer source files were checked
+before and after the runs and were unchanged.
+
+The original driver is retained byte-for-byte at
+`finished-migration/recovered/test_news.py`. The canonical verifier no
+longer requires the temporary adapters described in earlier historical
+evidence. No gameplay runtime changes were necessary. This is same-host
+native replay evidence, not independent clean-runner reproducibility or
+qualification of upstream revisions and dependency locks.

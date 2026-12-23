@@ -114,3 +114,15 @@ The news layer also supports `step ID --actor ACTOR`, with the same
 durable action receipts and shared native clock. The supply CLI refuses
 to bypass an installed news layer. See
 [news migration evidence](../docs/evidence/news-migration.md).
+
+The full historical 44-check news verifier is an opt-in native
+regression. From the repository root, with the exact regional supply
+parent, completed 140-action `diffusion` continuation and matching
+upstream sources, run:
+
+```sh
+python -m tests.native_news --sources SRC --base SUPPLY.db --db NEWS.db --results news-results.json
+```
+
+It uses the same disposable-checkpoint and report protections as the
+story and supply verifiers, separate from routine unittest discovery.
