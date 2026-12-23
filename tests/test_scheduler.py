@@ -9,10 +9,59 @@ from unittest.mock import Mock, patch
 
 from rpg_world import runtime
 from rpg_world.information import pending_map_objectives
-from rpg_world.state import connect, digest, dump
+from rpg_world.state import connect, digest, dump, val
 
 
 class SchedulerMigrationTest(unittest.TestCase):
+    def test_regional_dispatch_persists_receipt_and_replans_at_midnight(self):
+        # Test scheduler routing, not the native market/social handlers.
+        for selected, method, status in (
+            ('market:bid', 'market_bid', 'unfilled'),
+            ('market:delivery', 'food_delivery', 'completed'),
+            ('aid:collect', 'aid_action', 'completed'),
+            ('news:exchange:142', 'news_action', 'invited'),
+        ):
+            with self.subTest(selected=selected), sqlite3.connect(':memory:') as c:
+                c.row_factory = sqlite3.Row
+                c.executescript(runtime.SCHEMA + """
+                    create table explore_clock(tick integer);
+                    insert into explore_clock values(40);
+                    create table explore_minds(actor integer,payload text);
+                    insert into explore_minds values(645,'{"needs":{}}');
+                    insert into sched_roster values(142,40),(645,40);
+                    insert into sched_config values(1,645,'fixture');
+                """)
+                scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
+                scheduler.sim = Mock()
+                scheduler.sim.current_day.side_effect = lambda db: scheduler.clock(db)//48
+                scheduler.decide = lambda db, actor: {'selected': selected}
+                scheduler.check = Mock()
+                def advance(db, n):
+                    db.execute('update explore_clock set tick=tick+?', (n,))
+                    db.execute('update sched_roster set observed_tick=observed_tick+?', (n,))
+                scheduler.advance = advance
+
+                def handle(db, action, actor, decision):
+                    scheduler.advance(db, 1)
+                    return {'status': status, 'duration': 1}
+                handler = Mock(side_effect=handle)
+                setattr(scheduler, method, handler)
+                receipt = scheduler.step(c, 'regional:0')
+                self.assertEqual(receipt['outcome']['status'], status)
+                self.assertEqual(receipt['tick_after'], 41)
+                self.assertEqual(val(c, 'select next_actor from sched_config'), 142)
+                handler.assert_called_once_with(c, 'regional:0', 645, {'selected': selected, 'dc': 12})
+                before = digest(c)
+                self.assertEqual(scheduler.step(c, 'regional:0'), receipt)
+                self.assertEqual(digest(c), before)
+                handler.assert_called_once()
+                c.execute('update explore_clock set tick=47')
+                c.execute('update sched_roster set observed_tick=47')
+                next_receipt = scheduler.step(c, 'regional:midnight', 645)
+                self.assertEqual(next_receipt['outcome']['status'], 'replan_next_day')
+                self.assertEqual(next_receipt['tick_after'], 48)
+                handler.assert_called_once()
+
     def test_duplicate_receipt_rejects_conflicting_request_without_mutation(self):
         scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:

@@ -126,3 +126,103 @@ commit adapters, native source trees or campaign databases.
 This is same-host native replay evidence, not independent clean-runner
 qualification or a claim that all source versions and upstream locks
 are independently reproduced.
+
+## Regional-supply scheduler revision — 2026-12-23
+
+Reviewed the 25,937-byte
+`migration/history/unified-regional-supply-campaign/scheduler.py`:
+Git blob `54c4cd7021dfae1fad2d0331d58999a6d7951a92`, SHA-256
+`44a9731d334deef6caa205c0c42767027b843bf37697371a41869e6fb72569fc`.
+It matches the original regional-supply archive exactly. The whole-file
+diff against the now archived recovered scheduler differs only by one
+later branch in `step`: dispatch of `news:exchange:` to
+`news_action`. All other methods (13/14), schema, imports, constants,
+and CLI are identical. The canonical `runtime.Scheduler.step`
+maintains all earlier regional dispatches (`market:bid`,
+`market:delivery`, `aid:collect`), the same action/clock/receipt
+lifecycle, and the later news-exchange branch. Their native handlers
+are in `economy.RegionalSupplyOperations` and
+`information.NewsScheduler`. No earlier functionality is removed,
+and the stronger later-layer CLI barriers remain.
+
+### Native comparison
+
+CPython 3.12.16, actual recovered source trees. Replayed the exact
+regional-supply scheduler with matching recovered `loop.py` and
+`worker.py` peers, and the current canonical scheduler, on separate
+copies of the exploration parent identified above. Used the unchanged
+original 37-check `test_scheduler.py` driver and the same temporary
+canonical import adapters. Verified the current active files and
+original peer Git blobs against the repository before execution.
+
+- **37/37** historical checks passed on both replays with identical
+  names and order. All **42/42** actions, persisted decisions and
+  receipts matched exactly. Both reach day 2, tick 142, with four
+  native purchases (two external), 11 meals, three independent
+  survey objectives, no pending objectives, and conserved coin.
+  All remaining summary/count fields and database size match.
+- The full gameplay digest of both replays is
+  `452737c6d2e69e56f140f9dfe4a51e8eff0c8af3f797036ddfa1c5b1bb7ab844`,
+  matching the original saved scheduler checkpoint. Raw logical
+  digests differ (regional replay
+  `6d358dd68ba3d3a4221728292d292a981b621ad6e2f6f2b75e1cc73c2e3e4142`,
+  canonical
+  `5a6dc01e1b4eb9221238cac78442cddde4d7bfb815b6bc37fefff83268c33879`);
+  the existing gameplay digest excludes only defined native audit
+  timestamps. Exact raw byte equality is not asserted.
+- The earlier [regional-supply migration replay](regional-supply-migration.md#earlier-regional-supply-revision--2026-12-22)
+  already ran all 260 actions and 51 checks in both implementations
+  using this exact original scheduler peer. Its additive empty
+  news-cue fields and derived work-contract provenance hashes are
+  explicitly accounted for there. Historical receipt selection
+  included four paid `market:delivery` actions and five
+  `aid:collect` rations, but no autonomous unfilled funded bid.
+- As an additional compatibility check, ran the unchanged historical
+  `test_supply.py` (blob
+  `8f6a7d3f74a37acc105d606fb5ff07325c0922e2`) with canonical
+  SupplyScheduler and matching CLI adapters on a disposable copy
+  of the original saved regional checkpoint. All **51/51** checks
+  passed, validating all 260 existing historical receipts and
+  executing fresh native transaction-failure, rollback, replay,
+  cancellation, delayed awareness, route closure and restart probes.
+  The original saved raw digest
+  `66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c`
+  and copied continuation digest were unchanged after the checks.
+  Three shipments of four grain, four paid work jobs, four local
+  paid deliveries, 13 meals and 52 conserved integrated cash retain
+  their original values. This is a re-verification of saved regional
+  state plus isolated native branches, not a claim of another full
+  260-action replay.
+- Explicit native funded-bid test (not a new autonomous policy):
+  on separate disposable copies of that saved checkpoint at tick 967
+  (day 20), used the exact original regional peer scripts and the
+  canonical SupplyScheduler. In a test-only transaction transferred
+  four existing coins from the employer (87) to hungry actor 142's
+  existing account (105), verified genuine absence of an eligible
+  local seller and real funded need, and requested the existing
+  eligible `market:bid` through the scheduler's actual decision
+  function (recorded the unmodified autonomous selection). Both
+  implementations recorded native private unfilled event 57 with
+  quantity two, advanced to tick 968, retained four coins and zero
+  food on the actor, did not reduce hunger or create an economy
+  journal for the bid, and conserved total native cash. Duplicate
+  request returned the exact receipt without changes. After dropping
+  only the additive empty `news_cues` field, the two receipts
+  matched exactly. Each fixture was rolled back and the full saved
+  logical digest matched its pre-fixture value. Neither checkpoint
+  nor historical source was modified.
+- Added one dependency-free routing regression fixture in
+  `tests/test_scheduler.py` for the three regional actions and the
+  subsequent news branch: correct handler, one receipt, duplicate
+  no-op, and midnight replan without a stale handler invocation.
+  Uses handler doubles only for this routing test. **25/25** current
+  routine tests pass, separate from the real native checks.
+
+No active runtime changes were needed. Archived the exact original
+at `finished-migration/history/unified-regional-supply-campaign/scheduler.py`.
+For regional reconstruction, overlay exact matching regional-supply
+`scheduler.py`, `story.py`, `supply.py` from finished-migration
+and recovered `loop.py`, `work.py`, `worker.py` and
+`test_supply.py` from migration/finished-migration into a disposable
+directory. This is same-host evidence; independent clean-runner and
+exact upstream lock qualification remain outstanding.
