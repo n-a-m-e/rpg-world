@@ -61,6 +61,17 @@ It also supports `step ID --actor ACTOR` and `view --actor ACTOR`. The
 story CLI rejects later-layer checkpoints; select the supply or news layer
 instead. See [story migration evidence](../docs/evidence/story-migration.md).
 
+Run the historical 66-check story regression separately from routine CI,
+using the exact work parent, completed 100-action `story` continuation
+and matching upstream sources:
+
+```sh
+python -m tests.native_story --sources SRC --base WORK.db --db STORY.db --results story-results.json
+```
+
+Both native story and supply verifiers share the same checkpoint-copy
+and report safeguards.
+
 For an exploration checkpoint continuing into the autonomous scheduler
 (or an already installed scheduler-only checkpoint), use:
 

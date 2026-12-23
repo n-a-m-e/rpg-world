@@ -3,12 +3,13 @@
 Run via python -m tests.native_supply, separately from routine unit discovery.
 """
 from __future__ import annotations
-import argparse,collections,json,math,subprocess,sys,tempfile,time
+import json,subprocess,sys,tempfile,time
 from pathlib import Path
 from unittest.mock import patch
-from rpg_world.state import backup,connect,data,digest,dump,row,val,gameplay_digest
+from rpg_world.state import backup,connect,digest,row,val,gameplay_digest
 from rpg_world.economy import SUPPLY_PARENT as PARENT
 from rpg_world.information import SupplyScheduler
+from tests.native_replay import verify_on_copies
 
 def run_checks(a):
  s=SupplyScheduler(a.sources);cli=[sys.executable,'-m','rpg_world','--layer','supply'];tests=[];start=time.perf_counter()
@@ -102,33 +103,8 @@ def run_checks(a):
 
 
 def main(argv=None):
-    if not __debug__:
-        raise RuntimeError("Native regression requires assertions enabled")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sources', required=True)
-    parser.add_argument('--base', required=True, help='Exact historical story parent')
-    parser.add_argument('--db', required=True, help='Completed 260-action supply checkpoint')
-    parser.add_argument('--results', required=True, help='JSON report path')
-    args = parser.parse_args(argv)
-    base, db, results = (Path(p).resolve() for p in (args.base, args.db, args.results))
-    if not base.is_file() or not db.is_file():
-        parser.error('Both input checkpoint files must exist')
-    if base.samefile(db):
-        parser.error('Parent and continuation must be distinct files')
-    if results in (base, db) or (results.exists() and
-                                  (results.samefile(base) or results.samefile(db))):
-        parser.error('Report must not overwrite either input checkpoint')
-    # Even the verifier and historical no-op retries use disposable copies.
-    # The caller owns the inputs; native test branches must never mutate them.
-    with tempfile.TemporaryDirectory(prefix='rpg-native-supply-') as tmp:
-        parent = Path(tmp) / 'parent.db'
-        continuation = Path(tmp) / 'continuation.db'
-        backup(base, parent)
-        backup(db, continuation)
-        report = run_checks(argparse.Namespace(
-            sources=args.sources, base=str(parent), db=str(continuation)))
-    results.write_text(json.dumps(report, indent=2, sort_keys=True))
-    print('ALL', report['passed'], 'CHECKS PASSED', flush=True)
+    return verify_on_copies(argv, __doc__, 'Exact historical story parent',
+                            'Completed 260-action supply checkpoint', run_checks)
 
 
 if __name__ == '__main__':

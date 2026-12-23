@@ -275,3 +275,114 @@ and finished-migration into a disposable directory for reproduction.
 The historic unguarded CLI is not a supported active alternative to
 the canonical layer barriers. This is local same-host native replay
 evidence, not independent clean-runner/upstream lock qualification.
+
+
+## Migration of the historical story regression driver (2026-12-23)
+
+At repository head `ff7606fba3f4f3761c3c5206cb8174cf25426919`,
+`migration/recovered/test_story.py` (15,783 bytes) was the largest
+remaining migration file and the sole remaining historical file with
+that basename. Whole-file diff against the recovered story-feedback
+archive's `test_story.py` was empty. Original Git blob
+`668323758e358ffe7faea442697c963bedac26a9`, SHA-256
+`e66ceb02d22c9450e78d9efb6ac6d791e653efaf79c33a75478edd2024684700`.
+
+The entire regression driver is active in `tests/native_story.py`,
+complementing the small routine fixtures in `tests/test_story.py`.
+All 48 static named check-call ASTs (names and predicates) are identical,
+expanding to 66 checks on the native campaign. All four original CLI
+parameters and seven JSON report fields are preserved. Shared state
+helpers and `rpg_world.story.StoryScheduler` replace standalone peer
+imports. Fresh-process verification and pending-invitation continuation
+call the canonical story module; obsolete work, scheduler and
+exploration probes use their canonical modules. The deliberate
+uncommitted subprocess exit imports the canonical scheduler/state
+directly, retaining the same exit code 77 and exact digest assertion.
+The native civilian enterprise fixture still invokes the actual
+upstream engine, not a substitute.
+
+Both the new story verifier and the existing supply verifier use
+`tests/native_replay.py`, extracted from the already verified supply
+wrapper without weakening input protections. It requires assertions,
+validates distinct existing checkpoints and rejects report aliases
+(including hardlinks), runs on disposable SQLite copies, and writes the
+historical JSON report only after the checks pass. Routine
+`tests/test_native_replay.py` covers both entrypoints with dependency-free
+fixtures; the native verifiers remain explicitly invoked and do not
+load campaign data in routine CI.
+
+From the repository root:
+
+```sh
+python -m tests.native_story --sources SRC --base WORK.db --db STORY.db --results story-results.json
+```
+
+To generate a fresh continuation first, with a new destination:
+
+```sh
+python -m rpg_world.story --sources SRC --db STORY.db install --base WORK.db
+python -m rpg_world.story --sources SRC --db STORY.db run --count 100 --prefix story
+python -m tests.native_story --sources SRC --base WORK.db --db STORY.db --results story-results.json
+```
+
+### Native verification
+
+Executed on CPython 3.12.16 using the actual recovered native source
+tree and exact saved work and story checkpoints. Verified the canonical
+source/test files and legacy peers against the current Git tree.
+For the legacy driver the exact story-feedback history
+`story.py`, `work.py`, `scheduler.py`, recovered `loop.py` and
+`worker.py` match the original archive Git blobs listed above.
+No native test used a synthetic substitute.
+
+| Run | Checks passed |
+| --- | ---: |
+| Exact legacy driver, saved story continuation | 66/66 |
+| Canonical driver, same saved continuation | 66/66 |
+| Canonical driver, independently generated 100-action continuation on the same host | 66/66 |
+| Native supply regression after wrapper extraction (saved continuation) | 51/51 |
+| Routine tests (`python -S -m unittest discover -s tests -q`) | 34/34 |
+
+All 66 names and ordering match in the three native reports. The two
+saved-continuation reports agree in every field except elapsed time,
+including the exact raw logical digest
+`5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47`.
+The shared parent digest is
+`d995730e7352b6a1c5c18183e87ab65c0b7b4fb30d325da2d6b0ae1b43f75f47`.
+
+The fresh canonical continuation has raw digest
+`3d6e0867fa35abb831d268be10368bf0f4388b07f7732863a9d4929a12a5097a`
+and gameplay digest
+`ddb42fc4391240c761dd031d32c29554453144ccc718ae5a53256ab7b344d8c3`.
+All 100 new action receipts and 100 new story packets match the saved
+historical checkpoint after removing only the previously documented
+empty `news_cues` field. That exact normalization on an in-memory
+comparison copy yields the full saved gameplay digest
+`5ea4bec53e2e9b3bbfb99a312b1643cb1ba03e06949e4aa082d2d8a983856ff0`.
+The complete reports agree after accounting for those fields,
+elapsed time and raw digest (raw timestamps are not claimed identical).
+Both reach day 10/tick 495, preserve all 126 prior scheduler receipts,
+exploration receipts and paid-work ledgers, identify 155 native
+patterns (131 asymmetric attitudes, 24 mutual animosities),
+record one update, produce 100 narrative packets and deliver five
+distinct verified cues. Four invitations are accepted, one rejected
+and one pending.
+
+Coverage includes participant-only direct evidence, directional native
+relationship consequences, recipient response privacy, learned Maxim
+memory and Aevum choice, One Sim mood decay, all five pattern
+recognizers, stable resolved/reopened identities, cue gating, SQLite
+integrity, exact duplicate receipts, read-only views, injected
+invitation failure, rollback/replay, real process crash before commit,
+pending invitation continuation and undeliverable cancellation without
+invented refusal or learning. The prior native supply report also matches in every field except
+elapsed time after wrapper extraction. The source/checkpoint checksums
+are unchanged, and only comparison copies were normalized.
+
+The original driver is preserved byte-for-byte at
+`finished-migration/recovered/test_story.py`. Use the active verifier
+directly for canonical regression; the temporary import adapters
+described in earlier historical evidence are no longer needed.
+There are no gameplay runtime changes. Same-host native evidence is
+not qualification on independent clean runners; previously documented
+native dependency/API limitations still apply.
