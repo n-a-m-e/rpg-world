@@ -226,3 +226,86 @@ and recovered `loop.py`, `work.py`, `worker.py` and
 `test_supply.py` from migration/finished-migration into a disposable
 directory. This is same-host evidence; independent clean-runner and
 exact upstream lock qualification remain outstanding.
+
+## Story-feedback scheduler revision — 2026-12-23
+
+Reviewed the largest remaining migration file, the 25,706-byte
+`migration/history/unified-story-feedback-campaign/scheduler.py`:
+Git blob `a9bd00c29a547bd3460049deef8ab9145a9d91f4`, SHA-256
+`814f0dbc029ba5e16e2d9a16d5097987f172c10ce061db188f0a44b92e2e5d86`.
+It matches the exact original story-feedback archive.
+
+A full-file diff against the archived regional-supply scheduler changes
+only three later dispatch cases in `step` (`market:bid`,
+`market:delivery`, `aid:collect`); the later recovered revision adds
+news exchange. All eight schema tables, imports, constants, CLI and
+the other 13/14 methods are identical. The existing canonical scheduler
+preserves work and social delegation to `economy.WorkScheduler.job_action`
+and `story.StoryScheduler.social_action`, respectively, and the same
+clock, decision, receipt and retry lifecycle. Later regional and
+news dispatch and stronger CLI barriers are retained.
+
+### Native verification
+
+CPython 3.12.16, actual recovered sources. Replayed this exact
+story-feedback scheduler with its matching recovered `loop.py`,
+`worker.py` peers and the current canonical scheduler on separate
+copies of the exact exploration parent described above. The unchanged
+`test_scheduler.py` driver (blob
+`02a7465e9d4ef0075d1a3fca46a97f981fdb623b`) and the documented temporary
+canonical adapters were used. All active modules and tests were
+verified against the repository tree before execution.
+
+- All **37/37** checks passed in both runs, with identical names
+  and order. All **42/42** action receipts and decisions matched
+  exactly, as did every result/report field except wall elapsed
+  seconds. Both reached day 2, tick 142 with 11 meals, four native
+  purchases (two external), three family actions, eight exploration
+  verification/survey actions, and no pending objectives.
+- Both raw logical digests matched in these concurrent local runs:
+  `0fa1b534618d466af74dc5b417b05566a0e0bb2cb4ff22453645458df8fc3a8b`.
+  Both gameplay digests match the original saved scheduler
+  checkpoint: `452737c6d2e69e56f140f9dfe4a51e8eff0c8af3f797036ddfa1c5b1bb7ab844`.
+  The physical database files also had identical SHA-256
+  `990c0bb052bffe7b2cb15f23d2a134a383b745eb7ef740bef3533c60cb56d8d1`.
+  Exact raw equality here is not a general guarantee about
+  native wall-clock audit fields in separate future runs.
+- The [original story-feedback migration replay](story-migration.md#original-story-feedback-revision--2026-12-23)
+  already used this exact scheduler peer for 100 additional story
+  actions and all 66 checks in both implementations. The only
+  later receipt/packet difference was additive empty news metadata;
+  the complete gameplay state matched after that documented
+  normalization.
+- As a fresh compatibility test, ran the unchanged historical
+  `test_story.py` (blob `668323758e358ffe7faea442697c963bedac26a9`)
+  using the canonical StoryScheduler and temporary CLI adapters on
+  a disposable copy of the original story-feedback checkpoint. All
+  **66/66** checks passed, validating all 100 historical story
+  actions, six actual invitations (four accepted, one rejected,
+  one pending), actor-specific evidence, private cues, native
+  emotional learning, recognition lifecycle, duplicate receipts,
+  failed transaction and crash recovery, later continuation and
+  cancellation. This is a re-verification of existing historical
+  story state plus fresh isolated native branches, not another
+  complete 100-action replay. The copy and original saved raw
+  logical digest remained exactly
+  `5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47`.
+  Exploration/work parent, original story checkpoint and all
+  original input script SHA-256 hashes were unchanged.
+- Extended the existing dependency-free routing test to cover
+  `work:start:`, `work:deliver:` and `social:invite:` explicitly
+  (same correct-handler, persisted-receipt, duplicate and midnight
+  replan assertions). Handler doubles verify routing only; they
+  do not replace the above real native engine checks.
+  **25/25** routine tests pass, including all seven specialist
+  routing subcases.
+
+No active runtime changes were required. The original file is
+archived unchanged at
+`finished-migration/history/unified-story-feedback-campaign/scheduler.py`.
+Reconstruct with matching history `story.py`, `work.py` and
+recovered `loop.py`, `worker.py`, `test_story.py` and
+`test_scheduler.py` as appropriate, overlaying migration and
+finished-migration into a disposable directory. This is same-host
+native replay evidence, not independent clean-runner or upstream
+dependency lock qualification.

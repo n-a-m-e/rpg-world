@@ -13,9 +13,12 @@ from rpg_world.state import connect, digest, dump, val
 
 
 class SchedulerMigrationTest(unittest.TestCase):
-    def test_regional_dispatch_persists_receipt_and_replans_at_midnight(self):
-        # Test scheduler routing, not the native market/social handlers.
+    def test_specialist_dispatch_persists_receipt_and_replans_at_midnight(self):
+        # Test scheduler routing, not the native specialist handlers.
         for selected, method, status in (
+            ('work:start:C-0001', 'job_action', 'in_progress'),
+            ('work:deliver:C-0001', 'job_action', 'completed'),
+            ('social:invite:142', 'social_action', 'invited'),
             ('market:bid', 'market_bid', 'unfilled'),
             ('market:delivery', 'food_delivery', 'completed'),
             ('aid:collect', 'aid_action', 'completed'),
@@ -46,18 +49,18 @@ class SchedulerMigrationTest(unittest.TestCase):
                     return {'status': status, 'duration': 1}
                 handler = Mock(side_effect=handle)
                 setattr(scheduler, method, handler)
-                receipt = scheduler.step(c, 'regional:0')
+                receipt = scheduler.step(c, 'specialist:0')
                 self.assertEqual(receipt['outcome']['status'], status)
                 self.assertEqual(receipt['tick_after'], 41)
                 self.assertEqual(val(c, 'select next_actor from sched_config'), 142)
-                handler.assert_called_once_with(c, 'regional:0', 645, {'selected': selected, 'dc': 12})
+                handler.assert_called_once_with(c, 'specialist:0', 645, {'selected': selected, 'dc': 12})
                 before = digest(c)
-                self.assertEqual(scheduler.step(c, 'regional:0'), receipt)
+                self.assertEqual(scheduler.step(c, 'specialist:0'), receipt)
                 self.assertEqual(digest(c), before)
                 handler.assert_called_once()
                 c.execute('update explore_clock set tick=47')
                 c.execute('update sched_roster set observed_tick=47')
-                next_receipt = scheduler.step(c, 'regional:midnight', 645)
+                next_receipt = scheduler.step(c, 'specialist:midnight', 645)
                 self.assertEqual(next_receipt['outcome']['status'], 'replan_next_day')
                 self.assertEqual(next_receipt['tick_after'], 48)
                 handler.assert_called_once()
