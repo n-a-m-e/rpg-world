@@ -7,13 +7,66 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from rpg_world import economy
+from rpg_world.information import SupplyScheduler
 from rpg_world.state import connect, digest, dump
 
 
 class WorkMigrationTest(unittest.TestCase):
+    def test_raw_budget_preserves_initial_grain_and_counts_only_allocated_supply(self):
+        # Exercise the real work invariant and regional budget SQL, not
+        # unrelated native board/craft/calendar validation (covered by replay).
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory = sqlite3.Row
+            c.executescript(economy.SCHEMA + """
+                create table civilian_enterprises(id integer,cash real);
+                insert into civilian_enterprises values(1,8),(2,0);
+                create table commercial_stock(enterprise_id integer,
+                    good_id integer,quantity real);
+                insert into commercial_stock values(1,12,8);
+                insert into work_config values(1,'fixture',1,2,12,1,51,20);
+            """)
+            scheduler = SupplyScheduler.__new__(SupplyScheduler)
+            scheduler.board = Mock(return_value=SimpleNamespace(
+                contracts={}, live=lambda: []))
+            scheduler.projection = Mock(return_value=(None, {}))
+            scheduler.check_board = Mock()
+            scheduler.sim = SimpleNamespace(current_day=lambda db: 2)
+            with patch.object(economy.Scheduler, 'check'):
+                self.assertEqual(scheduler.raw_budget(c), 8)
+                before = digest(c)
+                economy.WorkScheduler.check(scheduler, c)
+                self.assertEqual(digest(c), before)
+                for qty in (7, 9):
+                    with self.subTest(raw=qty):
+                        c.execute('update commercial_stock set quantity=?', (qty,))
+                        before = digest(c)
+                        with self.assertRaises(AssertionError):
+                            economy.WorkScheduler.check(scheduler, c)
+                        self.assertEqual(digest(c), before)
+                c.executescript("""
+                    create table supply_config(id integer);
+                    create table supply_orders(quantity integer,status text);
+                    insert into supply_orders values
+                        (4,'allocated'),(4,'in_transit'),(4,'cancelled'),
+                        (4,'lost'),(4,'quarantined');
+                    update commercial_stock set quantity=12;
+                """)
+                before = digest(c)
+                self.assertEqual(scheduler.raw_budget(c), 12)
+                economy.WorkScheduler.check(scheduler, c)
+                self.assertEqual(digest(c), before)
+                for qty in (8, 16):
+                    with self.subTest(regional_raw=qty):
+                        c.execute('update commercial_stock set quantity=?', (qty,))
+                        before = digest(c)
+                        with self.assertRaises(AssertionError):
+                            economy.WorkScheduler.check(scheduler, c)
+                        self.assertEqual(digest(c), before)
+
     def test_work_cash_transfer_preserves_native_balance_and_metadata(self):
         with sqlite3.connect(':memory:') as c:
             c.executescript("""

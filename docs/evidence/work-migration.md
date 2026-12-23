@@ -144,3 +144,118 @@ native upstream sources, temporary adapters or campaign databases.
 
 This is same-host native equivalence evidence, not independent
 clean-runner or exact upstream lock qualification.
+
+## Story-feedback work revision — 2026-12-23
+
+The largest remaining migration file was the 23,713-byte
+`migration/history/unified-story-feedback-campaign/work.py`, Git blob
+`89d708b67cbc6b5375dadeafbf4cfd37905add66`, SHA-256
+`db4789f7daaa00802e3db6c49e552b39429d0fe2353efa9b2ae4d3e63b83c9e7`.
+It matches the original story-feedback campaign archive exactly.
+
+### Whole-file comparison
+
+Compared the full file against the already archived recovered work
+revision. Only two changes occur in the later file: addition of
+`raw_budget(c)` returning eight, and replacement of the literal
+`raw_available(c) + 2 * count(work_jobs) == 8` in `check` with the
+parameterized conservation check (absolute tolerance 1e-8).
+The earlier file has 23 methods; 22 are AST-identical to the recovered
+revision. All six schema tables, imports, digest helper (including
+interaction and interaction-action audit fields), constants and CLI
+are identical. The only changed method is `check`.
+
+The complete coverage table above therefore covers all 23 methods.
+Sixteen are directly AST-identical to the canonical methods; the six
+shared-delegate methods and the parameterized `check` have been
+reviewed. `economy.WorkScheduler.raw_budget` returns eight, as in
+the original work/story campaign. `economy.RegionalSupplyOperations`
+extends it only by the quantities of actual allocated supply orders;
+in-transit, lost, cancelled or quarantined cargo is not counted.
+The tolerance accommodates later native fractional roundoff, not
+unaccounted discrete input. All other parts of `check` are identical
+to the historical file. The newer supply extension, shared state,
+corrected direct module entrypoint and stronger later-layer guard
+from the recovered migration are deliberately preserved.
+
+### Fresh native verification
+
+CPython 3.12.16 with actual recovered native source trees. Verified
+the exact Git blobs of the active modules and tests, and the original
+story-feedback work, scheduler (`a9bd00c29a547bd3460049deef8ab9145a9d91f4`),
+recovered loop (`aee2b9fee0e5be9ff6cb800362fe58f33c20771c`) and
+worker (`da69a9cc808200db482b8f2b906f270aa4616e4f`) peers. Replayed
+the exact historical work implementation and the canonical module
+(`python -m rpg_world.economy`) on separate disposable copies of the
+same original scheduler parent identified above. The unchanged original
+work driver (`4c5bbe0dad4ed67e952e9747597eaac100f4e99c`) exercised
+both runs using the documented temporary adapters for the canonical
+driver imports.
+
+- **37/37** historical checks passed in both runs with identical
+  names, order and **84/84** new action receipts. All **126/126**
+  persisted scheduler action rows, including decisions, original
+  prior receipts and new receipts, match both replays and the
+  original saved work checkpoint exactly. Every report field
+  except elapsed time agrees, including complete raw logical digest.
+  Both reach day 6, tick 305; four actual paid contracts and four
+  deliveries process eight input and eight output units; pay 16 coins
+  in wages; leave zero escrow and raw input; 13 completed meals and
+  six purchase chains conserve integrated cash. Both NPCs independently
+  chose work and learned preferences re-enter decision-making.
+  The idempotency, expiry, early/wrong actor fulfillment refusal,
+  injected start and delivery failure rollback, restart and real
+  process-crash checks all passed.
+- The shared gameplay digest of both replays and the separately
+  saved original work checkpoint is
+  `e6b1d6a19713e9c39602370f76e04c746f83368bb4deb8cd1a5b5023068ee837`.
+  Both concurrent local runs also have identical raw logical digest
+  `9c1d63e5bb57c144a125c2a93fe2a96ea337bdf0c45d2226a2a49b1fb9577ae4`
+  and identical physical database SHA-256
+  `75323980bafc123079f23079948803a32fcc628a19e1821c501e88944473b3c6`.
+  This raw equality is not a guarantee for future runs with distinct
+  native wall-clock audit timestamps.
+- The [original story-feedback migration replay](story-migration.md#original-story-feedback-revision--2026-12-23)
+  already used this exact work peer to replay 100 story actions and
+  all 66 historical checks in both implementations. Its additive
+  empty news metadata difference is documented there. As a fresh
+  compatibility check, ran the unchanged story driver
+  (`668323758e358ffe7faea442697c963bedac26a9`) using the current
+  canonical story scheduler on a disposable copy of the saved
+  story-feedback checkpoint. All **66/66** checks passed, validating
+  the 226 persisted scheduler receipts (including 100 story actions)
+  and fresh native social, evidence, pattern, learning, rollback,
+  cancellation and restart probes. The saved and copied logical
+  digests remain identical
+  `5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47`.
+  This is saved-state re-verification and isolated native testing,
+  not another complete 100-action replay.
+- Tested the changed raw-budget invariant directly using the current
+  canonical WorkScheduler, StoryScheduler and SupplyScheduler with
+  disposable copies of actual native saved checkpoints. Work and
+  story both have budget 8, four jobs and zero raw remainder. The
+  tested regional checkpoint (raw logical digest
+  `6e7178ee8ad948cbbc0465565d1a3bec8faaaf7fa5e46909f29f71eaa3060d1b`)
+  has budget 16, six jobs and four raw units remaining. All three
+  pass the normal check. On each copy injected one additional
+  raw unit via the native stock operation in a test transaction.
+  Each failed specifically at the raw-budget conservation assertion;
+  rollback restored the exact original logical digest, and the
+  unmodified invariant check passed again. All input script and saved
+  database file SHA-256 hashes were unchanged.
+
+Added a dependency-free regression for the earlier eight-unit invariant,
+the later real allocated-supply SQL budget, exclusion of unallocated
+cargo states, and rejection without mutation of missing or extra input;
+unrelated native board/calendar validation is doubled only for this
+fixture. **29/29** routine tests pass with site packages disabled.
+No production runtime change was required.
+
+Archived the exact original blob at
+`finished-migration/history/unified-story-feedback-campaign/work.py`.
+For reconstruction, overlay the matching story-feedback history work,
+scheduler and story files and the recovered loop, worker, and historical
+test drivers as appropriate into disposable directories. The canonical
+work CLI and adapter commands are described above. Same-host evidence;
+independent clean-runner and exact upstream dependency lock qualification
+remain outstanding.
