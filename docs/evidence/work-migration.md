@@ -380,3 +380,108 @@ canonical commands and replay adapters are given above. All three
 work.py source revisions have now been individually reviewed and
 archived. Same-host native replay evidence, not independent clean-runner
 or exact upstream dependency lock qualification.
+
+## Migration of the historical work regression driver (2026-12-23)
+
+At repository head `b066ddec8e9ace352e66c7778caf2d611086a9e8`,
+`migration/recovered/test_work.py` (12,301 bytes) was the largest
+remaining migration file and the only remaining historical file with
+that basename. The full-file diff against the original recovered
+work-contract archive's driver was empty. Original Git blob
+`4c5bbe0dad4ed67e952e9747597eaac100f4e99c`, SHA-256
+`a2baecffd831e9cc762a9382275364accce0c133248f0f5f0bd7a7df76a2df95`.
+
+The complete driver is active at `tests/native_work.py`, complementing
+the small routine fixtures in `tests/test_work.py`. All 33 static
+check sites are preserved (32 name/predicate ASTs exactly identical;
+the remaining restart check changes only the executable argument
+list from the standalone script to the canonical CLI). All three
+explicit assert ASTs are unchanged. The static sites expand to 37
+named checks on the historical native campaign, with the same names
+and ordering. The verifier uses the shared state helpers and
+`rpg_world.economy.WorkScheduler`; fresh verification, restart and
+obsolete scheduler/exploration probes invoke the canonical module
+entrypoints. The intentional abrupt uncommitted subprocess exit
+imports the current scheduler directly and preserves exit 77 and
+the exact pre-transaction digest check.
+
+The four original CLI parameters, all ten historical report fields,
+original JSON key order and summary line are preserved, including
+`final_digest`, `seconds` and `results` (not the later verifiers'
+`canonical_digest`, `elapsed_seconds` and `actions`). The existing
+shared `tests/native_replay.py` wrapper adds explicit formatting
+options for the work report without adding or removing any report
+fields; default formatting and status output for news, story and
+supply are unchanged. It prevents aliasing of input/output files,
+requires assertions and runs on disposable checkpoint backups.
+Routine wrapper tests now cover all four entrypoints, original
+report formatting and summary lines, input/output alias and missing
+file protections, without loading real campaign data in routine CI.
+
+From the repository root:
+
+```sh
+python -m tests.native_work --sources SRC --base SCHED.db --db WORK.db --results work-results.json
+```
+
+To generate a new 84-action continuation first, use a new destination:
+
+```sh
+python -m rpg_world.economy --sources SRC --db WORK.db install --base SCHED.db
+python -m rpg_world.economy --sources SRC --db WORK.db run --count 84 --prefix work
+python -m tests.native_work --sources SRC --base SCHED.db --db WORK.db --results work-results.json
+```
+
+### Native verification of the port
+
+CPython 3.12.16 with actual recovered upstream trees. Verified the
+active runtime/test blobs and the exact legacy driver and four peers
+against the repository tree. The legacy original work/scheduler
+history peers and recovered loop/worker match the work-contract
+archive Git blobs noted above. Used the exact saved scheduler parent
+and work continuation in the original driver and the canonical port,
+and ran a fresh canonical 84-action continuation from that same parent.
+
+| Run | Checks passed |
+| --- | ---: |
+| Original driver, saved work continuation | 37/37 |
+| Canonical driver, same saved continuation | 37/37 |
+| Canonical driver, fresh 84-action continuation | 37/37 |
+| Routine tests (`python -S -m unittest discover -s tests -q`) | 39/39 |
+
+The original and canonical saved-state reports agree in every field
+apart from elapsed seconds (including raw logical digest
+`d995730e7352b6a1c5c18183e87ab65c0b7b4fb30d325da2d6b0ae1b43f75f47`).
+The shared exact scheduler parent digest is
+`4c6c89be6219565dafa60475e12be77246404ee7ab62ebdaaa7f01e61e7a6e25`.
+
+The fresh replay raw digest is
+`e8d5b41cd17166ece0f59d09a34e523d4fbe67e3d4aa3b5f542f8d55718738aa`.
+All 126 persisted scheduler rows (decisions, receipt payloads and
+metadata), four contract payloads, four jobs, 13 work events, one
+work configuration and two worksite records match the saved
+historical continuation exactly. The full gameplay digest in both is
+`e6b1d6a19713e9c39602370f76e04c746f83368bb4deb8cd1a5b5023068ee837`
+with no receipt-field normalization. All three reports match except
+elapsed time and the raw audit-dependent digest (including summary
+digest). Both complete day 6, tick 305, four actual paid contracts,
+eight input units consumed, eight output produced, 16 coins in wages,
+zero escrow/raw remainder, six purchase chains and 13 completed meals
+with integrated cash and physical grain conserved.
+
+The preserved checks cover prior scheduler/exploration receipts,
+contract settlement, native craft and worker assignments, escrow,
+payment/meal causality, reserved stock, conservation, native learned
+preferences, stock exhaustion, shared time and integrity, exact retry,
+work-only checkpoint barriers, injected funding/production rollback,
+wrong/early fulfillment rejection, unfinished order restart,
+delivery/wage rollback and deterministic replay, both accepted and
+unaccepted expiry/refund, real output reclamation, and abrupt process
+termination before commit. The original driver and peer/source file
+hashes and both saved checkpoint file hashes remain unchanged.
+
+The original driver is archived byte-for-byte at
+`finished-migration/recovered/test_work.py`. No temporary canonical
+import adapters are now required, and no gameplay runtime changes
+were necessary. This is same-host native evidence, not independent
+clean-runner reproducibility or exact upstream lock qualification.

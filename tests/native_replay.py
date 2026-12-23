@@ -7,7 +7,8 @@ from pathlib import Path
 from rpg_world.state import backup
 
 
-def verify_on_copies(argv, description, base_help, db_help, run_checks):
+def verify_on_copies(argv, description, base_help, db_help, run_checks, *,
+                     sort_keys=True, success_message=None):
     if not __debug__:
         raise RuntimeError("Native regression requires assertions enabled")
     parser = argparse.ArgumentParser(description=description)
@@ -33,6 +34,8 @@ def verify_on_copies(argv, description, base_help, db_help, run_checks):
         backup(db, continuation)
         report = run_checks(argparse.Namespace(
             sources=args.sources, base=str(parent), db=str(continuation)))
-    results.write_text(json.dumps(report, indent=2, sort_keys=True))
-    print('ALL', report['passed'], 'CHECKS PASSED', flush=True)
+    results.write_text(json.dumps(report, indent=2, sort_keys=sort_keys))
+    message = (success_message(report) if success_message is not None
+               else f"ALL {report['passed']} CHECKS PASSED")
+    print(message, flush=True)
 

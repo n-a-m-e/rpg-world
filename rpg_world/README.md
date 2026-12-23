@@ -100,6 +100,18 @@ also supports `step ID --actor ACTOR` and refuses to run, step or verify
 a later layer through the work CLI. See
 [work migration evidence](../docs/evidence/work-migration.md).
 
+The complete historical 37-check work regression is an explicit native
+test. From the repository root, with the exact scheduler parent,
+completed 84-action `work` continuation and matching upstream sources:
+
+```sh
+python -m tests.native_work --sources SRC --base SCHED.db --db WORK.db --results work-results.json
+```
+
+It checks disposable copies, preserving the original work report
+(schema, field ordering and final summary line), and is separate
+from routine unittest discovery.
+
 For the social-information continuation of the exact historical regional
 supply checkpoint, use the news layer (also the default):
 
