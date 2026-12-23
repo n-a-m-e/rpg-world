@@ -309,3 +309,153 @@ recovered `loop.py`, `worker.py`, `test_story.py` and
 finished-migration into a disposable directory. This is same-host
 native replay evidence, not independent clean-runner or upstream
 dependency lock qualification.
+
+## All remaining scheduler revisions — 2026-12-23
+
+The largest remaining migration file was the work-contract scheduler.
+The recursive repository tree contained exactly two unarchived files
+with basename `scheduler.py` (205 migration blobs overall):
+
+| Original migration path (under `migration/history/`) | Bytes | Git blob |
+| --- | ---: | --- |
+| `unified-work-contract-campaign/scheduler.py` | 25,621 | `6050f8a450cb169ccfbd204f5c83123e20f123ce` |
+| `unified-scheduled-campaign/scheduler.py` | 25,229 | `04839f3030e7b5d398468c522741b21a4f697ea3` |
+
+Their SHA-256 hashes are, respectively,
+`e37236d21f4f64c981ed86e37552feb397869a3fbe4dd3c8e7d11a534c549fef`
+and `7b89460d5558a3766e70baf2aab6e1e680e62fade585a3387a35554c99d4b9d9`.
+The exact original archive copies match the repository Git blobs.
+
+### Complete pairwise diff and coverage
+
+Compared the complete contents of both remaining files, then all ten
+pairs among the five chronological revisions (including the three
+previously archived schedulers). The following cells give removed /
+added source lines, with no diff-context lines counted:
+
+| Earlier → later | Work-contract | Story-feedback | Regional-supply | Recovered/news |
+| --- | ---: | ---: | ---: | ---: |
+| Scheduled | 1 / 7 | 1 / 8 | 1 / 11 | 1 / 12 |
+| Work-contract | — | 0 / 1 | 0 / 4 | 0 / 5 |
+| Story-feedback | — | — | 0 / 3 | 0 / 4 |
+| Regional-supply | — | — | — | 0 / 1 |
+
+All imports, constants, and eight table definitions are the same across
+these revisions. The earliest has 13 scheduler methods and the others
+14. Full source and AST comparison against the latest recovered
+scheduler shows only the following work-contract changes:
+
+- Add the default empty `market_filter` method and interpolate it in
+  the non-roster native seller query in `meal_view`. The canonical
+  `Scheduler.market_filter` is empty for the scheduler-only campaign;
+  `economy.AccountOperations.meal_view` delegates to the same hook.
+  `economy.WorkScheduler.market_filter` excludes both the actual work
+  sites and the escrow enterprise. No reserved work stock is exposed
+  as ordinary purchasable food.
+- Add the `work:` dispatch case in `step`. The canonical scheduler
+  retains the identical branch and calls
+  `economy.WorkScheduler.job_action`, which dispatches the native
+  production start and fulfillment operations. The action receipt,
+  common clock, round-robin progression, duplicate/replan and integrity
+  lifecycle are retained.
+- Guard the old scheduler CLI against a work-layer checkpoint. The
+  canonical runtime guards run, step and verify before loading native
+  engines, directing the caller to `python -m rpg_world.economy`
+  (or the most advanced subsequent installed layer).
+
+The next three historical revisions only add the already-reviewed
+social, regional and news branches in `step`. All other methods are
+identical across the historical versions, and their canonical coverage
+is listed in the complete coverage table above. No earlier alternate
+implementation or additional behavior was found.
+
+### Fresh native equivalence replays
+
+CPython 3.12.16; actual recovered native source trees, exact source
+blobs verified against the repository, separate disposable databases,
+unchanged original historical test scripts, and temporary adapters for
+the canonical module names.
+
+1. Replayed the **42** scheduler actions independently with each of
+   the two old schedulers and the canonical scheduler from the exact
+   original exploration parent (logical digest recorded above).
+   All three passed **37/37** original scheduler checks. Each persisted
+   decision and action receipt is exactly identical in SQL, and every
+   report field other than elapsed time and raw digest matches.
+   The shared gameplay digest is
+   `452737c6d2e69e56f140f9dfe4a51e8eff0c8af3f797036ddfa1c5b1bb7ab844`,
+   also identical to the historical saved scheduler checkpoint:
+   day 2, tick 142, 11 meals, four native purchases (two external),
+   three family duties, eight verification/survey actions,
+   14 activity-learning receipts, no pending objectives.
+   The exact earlier scheduled peers are `loop.py`
+   (`dd96281ed48264f24ff9dc71fa344e7a9af76128`) and
+   `worker.py` (`da69a9cc808200db482b8f2b906f270aa4616e4f`).
+   The work-contract peer `loop.py` is the recovered revision
+   (`aee2b9fee0e5be9ff6cb800362fe58f33c20771c`).
+   Both used the same original scheduler driver
+   (`02a7465e9d4ef0075d1a3fca46a97f981fdb623b`).
+2. From separate copies of the exact saved scheduler checkpoint
+   (raw logical digest
+   `4c6c89be6219565dafa60475e12be77246404ee7ab62ebdaaa7f01e61e7a6e25`),
+   installed work and replayed **84** additional autonomous actions
+   with the exact work-contract scheduler/work peers and the canonical
+   WorkScheduler. All **37/37** checks in the unchanged `test_work.py`
+   (`4c5bbe0dad4ed67e952e9747597eaac100f4e99c`) passed in both runs.
+   The original `work.py` was
+   `f783768e0438659c0de4dcaabc20b3f8a7835401`.
+   All 126 persisted old and new action decisions and receipts are
+   exactly identical; work report and summary fields agree except raw
+   digest and elapsed time. The complete gameplay digest is
+   `e6b1d6a19713e9c39602370f76e04c746f83368bb4deb8cd1a5b5023068ee837`
+   in both new replays and the original saved work checkpoint.
+   Both end on day 6, tick 305. Four starts and four deliveries
+   fulfill all four real contracts, consume eight input units,
+   produce eight output units, pay 16 coins in wages, leave zero
+   escrow, and lead to six native purchase chains and 13 completed
+   meals without creating or destroying coin. Both actors
+   independently selected paid work and native learned preferences
+   re-entered decision-making. Negative and recovery tests exercised
+   both obsolete CLI barriers, rejected early/wrong-actor settlement,
+   accepted and unaccepted contract expiry, failed craft start and
+   delivery/wage rollback, deterministic replays, duplicate receipts,
+   fresh process restart, and actual interrupted-process recovery.
+
+Raw logical digests for the three scheduler replays (scheduled,
+work-contract, canonical respectively):
+
+- `6fe966e1e1551cc69773e5573e216913ec2fd5579f69bc686537e7cea07a455f`
+- `d4ab70fb54b85fa54df963ca56faf45e3745d5618355fae744fd63e1dac912cf`
+- `a26299d34303e5ceda1f198f833a81bbc7adf6980b8e908a4379495e08d8e51e`
+
+Raw logical digests for the work-contract replay (historical, canonical):
+
+- `b4f85274830b73e99004c7007196b7d033955d937aef78e0652a31046830ede2`
+- `93b8aaad75014830f592c1fec6c240b655eea97cd4bf66dd038c708123023222`
+
+The shared gameplay digest excludes the defined native wall-clock
+audit timestamps; raw byte equality is not claimed. Original source
+script and all three input/saved checkpoint file hashes were unchanged.
+The original saved work logical digest remained
+`d995730e7352b6a1c5c18183e87ab65c0b7b4fb30d325da2d6b0ae1b43f75f47`.
+
+Added a dependency-free regression using actual seller-selection SQL
+for both the empty default market filter and the work-layer exclusion
+of reserved work-site stock and escrow stock, with an eligible ordinary
+seller and a no-eligible-seller case. Only the planning step is doubled.
+No state mutation occurs in the fixture. **26/26** routine tests pass
+with site packages disabled. No production runtime changes were needed.
+
+Both original files are preserved byte-for-byte at their corresponding
+paths under `finished-migration/history/`; no `scheduler.py` remains
+under migration. For reproduction, overlay the exact matching earlier
+scheduler, loop, worker, and (for the work layer) work script and test
+driver in disposable directories. The canonical adapters import
+`Scheduler, main` from `rpg_world.runtime`, `Loop, main` from
+`rpg_world.environment` with helpers from `rpg_world.state`, and
+`WorkScheduler, gameplay_digest, main` from `rpg_world.economy`.
+The native work replay uses install with the original scheduler base
+followed by run with count 84 and prefix work, then the unchanged
+historical test driver. This is same-host native replay evidence,
+not independent clean-runner qualification or a claim that all upstream
+versions and dependency locks have been independently qualified.

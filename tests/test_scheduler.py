@@ -8,11 +8,62 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from rpg_world import runtime
+from rpg_world.economy import WorkScheduler
 from rpg_world.information import pending_map_objectives
 from rpg_world.state import connect, digest, dump, val
 
 
 class SchedulerMigrationTest(unittest.TestCase):
+    def test_meal_market_filter_excludes_work_sites_and_escrow(self):
+        # Real seller selection SQL; the planner is a double only for this
+        # inventory boundary, not a substitute for native meal/craft replay.
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""
+                create table actors(id integer,current_location_id integer);
+                create table civilian_enterprises(id integer,cash real,
+                    location_id integer,status text);
+                create table commercial_stock(id integer,enterprise_id integer,
+                    location_id integer,good_id integer,quantity real);
+                create table work_sites(enterprise integer);
+                create table work_config(escrow integer);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+                insert into actors values(645,51);
+                insert into civilian_enterprises values
+                    (1,0,51,'active'),(2,0,51,'active'),
+                    (3,2,51,'active'),(106,4,51,'active');
+                insert into commercial_stock values
+                    (10,1,51,2,2),(20,2,51,2,2),(30,3,51,2,2);
+                insert into work_sites values(1);
+                insert into work_config values(2);
+            """)
+            c.executescript(runtime.SCHEMA)
+            c.execute('insert into sched_accounts values(645,106,2)')
+            accounts = {645: dict(enterprise=106,good=2,food=0,cash=4,location=51)}
+            base = runtime.Scheduler.__new__(runtime.Scheduler)
+            work = WorkScheduler.__new__(WorkScheduler)
+            for scheduler in (base, work):
+                scheduler.planning_person = Mock(return_value={
+                    'condition': {}, 'preferences': {}, 'routine': {}})
+                scheduler.View = Mock()
+                scheduler.goal = Mock()
+                scheduler.planner = Mock()
+                scheduler.planner.choose.return_value = {
+                    'selected': {'steps': [{'recipe': 'purchase'}, {'recipe': 'prepare'}]}}
+            before = digest(c)
+            self.assertEqual(base.meal_view(c,645,accounts)[0]['enterprise'],1)
+            self.assertEqual(work.meal_view(c,645,accounts)[0]['enterprise'],3)
+            self.assertEqual(digest(c),before)
+            c.execute('delete from commercial_stock where enterprise_id=1')
+            before = digest(c)
+            self.assertEqual(base.meal_view(c,645,accounts)[0]['enterprise'],2)
+            self.assertEqual(work.meal_view(c,645,accounts)[0]['enterprise'],3)
+            self.assertEqual(digest(c),before)
+            c.execute('delete from commercial_stock where enterprise_id=3')
+            before = digest(c)
+            self.assertIsNone(work.meal_view(c,645,accounts))
+            self.assertEqual(digest(c),before)
+
     def test_specialist_dispatch_persists_receipt_and_replans_at_midnight(self):
         # Test scheduler routing, not the native specialist handlers.
         for selected, method, status in (
