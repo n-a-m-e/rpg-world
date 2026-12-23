@@ -196,3 +196,82 @@ recovered/finished and regional-supply history directories in a disposable
 directory with the named actual matching peers). This is local same-host
 replay evidence, not independent clean-runner qualification; future native
 Maxim API compatibility and exact upstream dependency locks remain separate.
+
+## Original story-feedback revision — 2026-12-23
+
+Reviewed the 27,237-byte
+`migration/history/unified-story-feedback-campaign/story.py`:
+Git blob `c2f56d81215fc9e57941a8b3c616661e741e827d`, SHA-256
+`c62f3d60302c3f704b30125e855946336d9d6bbdc9990a9d7173bdd563241e50`.
+It matches the original story-feedback archive byte for byte.
+
+A whole-file diff against the already archived regional-supply story
+revision shows only four added outcome-specific narration branches in
+`packet` (ration, meal, paid local delivery and funded wage) and a
+three-line later-layer CLI guard in `main`. The seven schema tables,
+parent checksum, three character projection definitions, 20/21
+scheduler methods and the other top-level definitions are identical.
+The next recovered revision also adds the optional news cues described
+above. All early story behavior is present in the canonical modules;
+the later additive narration and stronger supply/news checkpoint guard
+are intentionally retained, not reverted. The previous packet fixture
+already exercises the added supply and news narration boundaries.
+
+For native comparison, installed this exact original file and the
+current canonical story CLI on separate disposable copies of the
+same exact work parent noted above. The original peer Git blobs match
+the story-feedback history `scheduler.py`
+(`a9bd00c29a547bd3460049deef8ab9145a9d91f4`) and `work.py`
+(`89d708b67cbc6b5375dadeafbf4cfd37905add66`), plus recovered
+`loop.py`, `worker.py`, and unchanged `test_story.py`
+(`668323758e358ffe7faea442697c963bedac26a9`). Compared the peer
+differences too: later scheduler dispatch adds supply/news actions
+not selected in the original story run; the later work raw budget
+check is parameterized while the earlier non-supply budget remains
+eight. Used the same 100-action `story` prefix and 66-check historical
+test driver on the original and canonical runs with actual recovered
+upstream sources, using only the temporary canonical import adapters
+described above. Verified the active modules and tests against the
+current repository tree before execution.
+
+Results (CPython 3.12.16):
+
+- **66/66** original checks passed in both runs with identical names
+  and ordering; **100/100** action receipts and 100 persisted story
+  packets match after excluding only the additive empty `news_cues`
+  field. Both reach native day 10/tick 495, preserve the work ledger
+  and prior receipts, recognize the same 155 patterns, deliver five
+  verified cues, and record four accepted, one rejected and one
+  pending local invitation. No supply or news actions occur.
+- Earlier raw logical digest:
+  `28ee125fc92d880e9e90bc4329075b9f66db7a57fbaa64c67469b7e66ce62141`.
+  Canonical raw logical digest:
+  `54fccb38b545e2fc8d9d3063402b64c75775dfee3b24de54cabb0ad638be7dc0`.
+  Earlier gameplay digest:
+  `5ea4bec53e2e9b3bbfb99a312b1643cb1ba03e06949e4aa082d2d8a983856ff0`,
+  identical to the separately saved original story-feedback checkpoint.
+  Unmodified canonical gameplay digest:
+  `ddb42fc4391240c761dd031d32c29554453144ccc718ae5a53256ab7b344d8c3`.
+  Removing only the 200 empty news fields (from the new action
+  receipts and story packets) on an in-memory comparison copy gives
+  the exact earlier full gameplay digest. All remaining report
+  fields agree, apart from the raw digest and elapsed time.
+  Raw equality is not claimed because native wall-clock audit
+  fields and the later empty metadata differ. No actual replay or
+  historical receipts were modified during comparison.
+- Privacy, native directional reply effects, emotional learning,
+  all five recognition predicates, restart, crash/rollback, cancellation,
+  cue delivery and ledger invariants passed. All original input file
+  hashes, including the work parent, remained unchanged.
+- **19/19** current routine tests passed with site-packages disabled.
+  Existing regression coverage already covers the earlier story
+  functionality and later additions, so no redundant tests or
+  active runtime changes were required.
+
+The original is archived unchanged at
+`finished-migration/history/unified-story-feedback-campaign/story.py`.
+Overlay the exact matching peer revisions listed above from migration
+and finished-migration into a disposable directory for reproduction.
+The historic unguarded CLI is not a supported active alternative to
+the canonical layer barriers. This is local same-host native replay
+evidence, not independent clean-runner/upstream lock qualification.
