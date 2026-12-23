@@ -176,3 +176,97 @@ unchanged test driver.
   into a fresh disposable directory). This is same-host replay evidence,
   not qualification on independent clean runners or a claim that all
   upstream revisions and dependency locks are independently reproduced.
+
+
+## Migration of the historical supply regression driver (2026-12-23)
+
+At repository head `acfc3c079936f8d8bcebd5389753499c88c939c8`,
+`migration/recovered/test_supply.py` (16,189 bytes) was the largest
+remaining migration file and the only remaining file with that basename.
+A full diff against the exact recovered regional-supply archive's
+`test_supply.py` was empty. Original Git blob
+`8f6a7d3f74a37acc105d606fb5ff07325c0922e2`, SHA-256
+`d149ccfd444e18d1122d9738c20eea329a9aaba2e6c70facd720c19faaa30b38`.
+
+The whole verifier is now active at `tests/native_supply.py`; its 39
+static named check call sites (including parameterized shipment and
+obsolete-entrypoint checks) have identical predicate and name ASTs.
+They expand to **51 actual checks** on the historical campaign. All
+original CLI parameters and JSON report fields remain. The imports now
+use shared state helpers, `economy.SUPPLY_PARENT` and
+`information.SupplyScheduler`. Fresh-process supply verification and
+cargo resume invoke `python -m rpg_world --layer supply`; the obsolete
+story/work/scheduler/exploration probes invoke their canonical module
+entrypoints. Their original failure-code and digest predicates remain.
+The wrapper refuses optimized Python execution, rejects aliased inputs
+or report destinations, and runs on SQLite backups of both checkpoints.
+Routine discovery only tests the wrapper's isolation and pre-existing
+small synthetic fixtures; it does not require native campaign data.
+
+Explicit native verification from the repository root:
+
+```sh
+python -m tests.native_supply --sources SRC --base STORY.db --db SUPPLY.db --results supply-results.json
+```
+
+For a fresh replay instead of a saved continuation, create a new
+destination first:
+
+```sh
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db install --base STORY.db
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db run --count 260 --prefix renewal
+python -m tests.native_supply --sources SRC --base STORY.db --db SUPPLY.db --results supply-results.json
+```
+
+### Coverage and execution evidence
+
+Compared the original test driver (using the exact matching legacy
+regional-supply peers) and the canonical port against copies of the
+same original saved supply continuation. Also ran a new canonical
+260-action supply continuation from the exact prior story checkpoint.
+Python 3.12.16; same previously recovered native source tree and
+checkpoint inputs, no fixture substitution in any of the native runs.
+
+| Run | Historical checks |
+| --- | ---: |
+| Exact legacy driver, saved continuation | 51/51 |
+| Canonical driver, saved continuation | 51/51 |
+| Canonical driver, fresh 260-action continuation | 51/51 |
+| Routine suite (separate, `python -S -m unittest discover -s tests -q`) | 33/33 |
+
+All 51 names and their order are identical in the three real reports.
+The original vs canonical saved-continuation reports match **every**
+field except elapsed time, including the raw logical checkpoint digest
+`66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c`.
+The shared story parent digest is
+`5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47`.
+
+The fresh continuation has raw digest
+`e53e5de490158acc0209668576d28d96240db19f5655334e52d1e1e641dd34bf`
+and gameplay digest
+`9a915991b72a62656eccfae24c4ee9038b3d59c86265f99e0eba9480618ef4d5`.
+Compared all 260 receipts and 260 new story packets; every difference
+is the previously documented additive empty `news_cues` field. The
+five contract payload differences (C-0005 through C-0009) are solely
+their derived `provenance.world_hash` fields. Normalizing these exact
+fields only on an in-memory comparison copy produces the full original
+gameplay digest
+`39e9a1f17a77b3b26f1175183d0c2dc4b3237c67617efdd2ac1a2ec9a24765e7`.
+The complete JSON reports also agree with these differences, raw
+digest and elapsed time accounted for. Both have three paid regional
+shipments, four completed work jobs, four paid local deliveries, 13
+meals, and 52 integrated cash conserved. Tests also exercise all
+historical receipts, native listings/awareness, shipment allocation,
+wages, physical grain, daily need classification, story packets,
+idempotence and checkpoint integrity, fresh-process restore, obsolete
+entrypoint barriers, injected dispatch failure, rollback/retry,
+in-transit restart, cancellation and actual route closure.
+
+Input hashes were checked before and after all runs: the original
+source and six legacy peers and both saved input checkpoints are
+unchanged. No historical assertion or report field was removed.
+The original file is retained byte-for-byte at
+`finished-migration/recovered/test_supply.py`. This migrates the test
+driver; no production runtime changes were necessary. This remains
+same-host native replay evidence, not independent clean-runner or
+upstream qualification.

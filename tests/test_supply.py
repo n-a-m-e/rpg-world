@@ -12,6 +12,7 @@ from unittest.mock import patch
 from rpg_world import information
 from rpg_world.economy import RegionalSupplyOperations
 from rpg_world.state import connect, digest, val
+from tests import native_supply
 
 
 class SupplyFixture(RegionalSupplyOperations):
@@ -44,6 +45,48 @@ class SupplyFixture(RegionalSupplyOperations):
 
 
 class SupplyMigrationTest(unittest.TestCase):
+    def test_native_verifier_copies_inputs_and_preserves_report(self):
+        # Test only wrapper isolation; the explicit native verifier exercises
+        # the actual historical campaign, not this artificial fixture.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, db, result = (root / name for name in
+                                ('parent.db', 'supply.db', 'report.json'))
+            for path, tick in ((base, 40), (db, 44)):
+                with sqlite3.connect(path) as c:
+                    c.execute('create table clock(tick integer)')
+                    c.execute('insert into clock values(?)', (tick,))
+            before = {p: p.read_bytes() for p in (base, db)}
+            report = {'passed': 1, 'tests': ['wrapper fixture only']}
+
+            def mutate_copies(args):
+                for source, copy in ((base, args.base), (db, args.db)):
+                    self.assertNotEqual(source, Path(copy))
+                    with sqlite3.connect(copy) as c:
+                        c.execute('update clock set tick=tick+1')
+                return report
+
+            with patch.object(native_supply, 'run_checks',
+                              side_effect=mutate_copies) as checks, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                native_supply.main(['--sources', directory, '--base', str(base),
+                                    '--db', str(db), '--results', str(result)])
+            checks.assert_called_once()
+            self.assertEqual(json.loads(result.read_text()), report)
+            self.assertEqual({p: p.read_bytes() for p in (base, db)}, before)
+
+            # An alias of either input must not be opened as the output report.
+            for invalid in (base, db):
+                with self.subTest(invalid=invalid), \
+                     patch.object(native_supply, 'run_checks') as checks, \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as stopped:
+                        native_supply.main(['--sources', directory, '--base', str(base),
+                                            '--db', str(db), '--results', str(invalid)])
+                    self.assertEqual(stopped.exception.code, 2)
+                    checks.assert_not_called()
+            self.assertEqual({p: p.read_bytes() for p in (base, db)}, before)
+
     def make_db(self, ship, trade, paid, cash, stock):
         c = sqlite3.connect(':memory:')
         self.addCleanup(c.close)

@@ -36,6 +36,18 @@ The supply layer also supports `step ID --actor ACTOR` and
 The default remains `--layer news`. See
 [regional supply migration evidence](../docs/evidence/regional-supply-migration.md).
 
+The historical 51-check native supply regression is now an opt-in test
+against the canonical modules. From the repository root, with the exact
+story parent, completed 260-action `renewal` continuation and matching
+upstream sources, run:
+
+```sh
+python -m tests.native_supply --sources SRC --base STORY.db --db SUPPLY.db --results supply-results.json
+```
+
+It tests disposable SQLite copies, preserves the historical JSON report,
+and is intentionally separate from routine unittest discovery.
+
 For a story checkpoint (before regional supply or news), use the canonical
 story module:
 
