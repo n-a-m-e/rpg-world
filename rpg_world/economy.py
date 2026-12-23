@@ -8,7 +8,7 @@ import argparse,collections,json,math,re,tempfile
 from pathlib import Path
 from dataclasses import asdict
 from types import SimpleNamespace as N
-from .runtime import Scheduler
+from .runtime import Scheduler, _later_layer_command
 from .environment import RegionalNavigation
 from .state import backup,connect,digest,dump,row,val,data,sha
 
@@ -492,16 +492,18 @@ class RegionalSupplyOperations:
         out=self.summary_story(c);sc=self.supply_cfg(c);cfg=self.cfg(c)
         out.update(supply_parent=sc['parent'],receiving=sc['receiving'],employer_cash=self.cash(c,cfg['employer']),employer_food=self.qty(c,cfg['employer'],2),raw_budget=self.raw_budget(c),listings=val(c,'select count(*) from supply_listings'),supplies=[dict(r) for r in c.execute('select x.*,s.status ship_status,s.started_day,s.arrived_day,t.status trade_status,t.amount_paid from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract order by x.contract')],need_days=[dict(r) for r in c.execute('select * from supply_need_days order by day')],aid=[dict(r) for r in c.execute('select * from supply_aid order by day,actor')]);return out
 
-def main():
+def main(argv=None):
     p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True)
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
     a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int)
-    s.add_parser('verify');a=p.parse_args();w=WorkScheduler(a.sources)
+    s.add_parser('verify');a=p.parse_args(argv)
     if a.cmd!='install' and Path(a.db).is_file():
         with connect(a.db) as c:
-            if row(c,"select 1 from sqlite_master where name='story_config'"):
-                p.error('Use story.py for this campaign; old work CLI is disabled.')
+            command=_later_layer_command(c)
+            if command and command!='python -m rpg_world.economy':
+                p.error(f'Use {command} for this campaign; work CLI is disabled.')
+    w=WorkScheduler(a.sources)
     if a.cmd=='install':
         backup(a.base,a.db)
         with connect(a.db) as c:w.install_work(c);print(dump(w.summary(c)))
@@ -512,7 +514,6 @@ def main():
     else:
         for i in range(a.count):
             with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
-if __name__=='__main__':main()
 
 
 def advance_material_aging(c,worker,world_time,spawn=(),practices=()):
@@ -745,3 +746,6 @@ def reconcile_supply_shipments(runtime,c):
             # Native late-delivery breach requires restitution resolution, not invented payment.
             c.execute("update supply_orders set status='quarantined' where contract=?",(r['contract'],))
             runtime.supply_event(c,'quarantined',r['contract'],{'native_trade':r['trade_status'],'native_cargo':r['ship_status'],'not_allocated':True})
+
+
+if __name__=='__main__':main()

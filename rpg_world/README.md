@@ -61,3 +61,18 @@ python -m rpg_world.runtime --sources SRC --db SCHED.db verify
 The scheduler also supports `step ID --actor ACTOR --dc DC`. Its CLI
 refuses to advance a later-layer checkpoint and identifies the correct
 canonical entrypoint. See [scheduler migration evidence](../docs/evidence/scheduler-migration.md).
+
+For the historical scheduled campaign continuing into paid production and
+procurement, use the canonical work module:
+
+```sh
+python -m rpg_world.economy --sources SRC --db WORK.db install --base SCHED.db
+python -m rpg_world.economy --sources SRC --db WORK.db run --count 10 --prefix work
+python -m rpg_world.economy --sources SRC --db WORK.db verify
+```
+
+The installation requires the exact historical scheduler parent and
+copies it without overwriting an existing destination. The work module
+also supports `step ID --actor ACTOR` and refuses to run, step or verify
+a later layer through the work CLI. See
+[work migration evidence](../docs/evidence/work-migration.md).
