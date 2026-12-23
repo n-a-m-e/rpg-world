@@ -267,6 +267,17 @@ class Scheduler(Loop):
         result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=data(c,'select payload from explore_minds where actor=?',(actor,))['needs'])
         self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
 
+def _later_layer_command(c):
+    """Return the canonical entrypoint for the most advanced installed layer."""
+    for table,command in (
+        ('news_config','python -m rpg_world --layer news'),
+        ('supply_config','python -m rpg_world --layer supply'),
+        ('story_config','python -m rpg_world.story'),
+        ('work_config','python -m rpg_world.economy'),
+    ):
+        if row(c,'select 1 from sqlite_master where name=?',(table,)):return command
+    return None
+
 def daily_meal_probe(scheduler, base, db, actor):
     """Five explicit day/meal trials on a disposable, installed scheduler checkpoint.
 
@@ -279,7 +290,7 @@ def daily_meal_probe(scheduler, base, db, actor):
     with connect(db) as c:
         if not row(c,"select 1 from sqlite_master where name='sched_config'"):
             raise ValueError('Daily meal probe requires an installed scheduler checkpoint')
-        if row(c,"select 1 from sqlite_master where name='work_config'"):
+        if _later_layer_command(c):
             raise ValueError('Daily meal probe requires a scheduler-only checkpoint')
         if not row(c,'select 1 from sched_roster where actor=?',(actor,)):
             raise ValueError('Actor is not in the scheduler roster')
@@ -313,17 +324,18 @@ def daily_meal_probe(scheduler, base, db, actor):
             checkpoint=dict(cycle=i,tick=scheduler.clock(c),day=scheduler.sim.current_day(c))
         print('CHECKPOINT',dump(checkpoint),flush=True)
 
-def main():
+def main(argv=None):
     p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True)
     st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--dc',type=int,default=12)
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
     probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
-    s.add_parser('verify');a=p.parse_args();S=Scheduler(a.sources)
+    s.add_parser('verify');a=p.parse_args(argv)
     if a.cmd not in ('install','daily-meal-probe') and Path(a.db).exists():
         with connect(a.db) as c:
-            if row(c,"select 1 from sqlite_master where name='work_config'"):
-                p.error('Use work.py for this campaign; old scheduler CLI is disabled.')
+            command=_later_layer_command(c)
+            if command:p.error(f'Use {command} for this campaign; scheduler CLI is disabled.')
+    S=Scheduler(a.sources)
     if a.cmd=='daily-meal-probe':
         daily_meal_probe(S,a.base,a.db,a.actor)
     elif a.cmd=='install':

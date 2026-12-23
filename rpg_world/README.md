@@ -48,3 +48,16 @@ python -m rpg_world.story --sources SRC --db STORY.db verify
 It also supports `step ID --actor ACTOR` and `view --actor ACTOR`. The
 story CLI rejects later-layer checkpoints; select the supply or news layer
 instead. See [story migration evidence](../docs/evidence/story-migration.md).
+
+For an exploration checkpoint continuing into the autonomous scheduler
+(or an already installed scheduler-only checkpoint), use:
+
+```sh
+python -m rpg_world.runtime --sources SRC --db SCHED.db install --base EXPLORE.db
+python -m rpg_world.runtime --sources SRC --db SCHED.db run --count 10 --prefix autonomous
+python -m rpg_world.runtime --sources SRC --db SCHED.db verify
+```
+
+The scheduler also supports `step ID --actor ACTOR --dc DC`. Its CLI
+refuses to advance a later-layer checkpoint and identifies the correct
+canonical entrypoint. See [scheduler migration evidence](../docs/evidence/scheduler-migration.md).
