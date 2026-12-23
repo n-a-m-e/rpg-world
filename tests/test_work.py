@@ -12,10 +12,46 @@ from unittest.mock import Mock, patch
 
 from rpg_world import economy
 from rpg_world.information import SupplyScheduler
-from rpg_world.state import connect, digest, dump
+from rpg_world.state import connect, digest, dump, gameplay_digest
 
 
 class WorkMigrationTest(unittest.TestCase):
+    def test_gameplay_digest_normalizes_only_historical_audit_fields(self):
+        # The first four native tables were normalized by the original work
+        # revision; the story revision added the two interaction tables.
+        audit_tables = ('enterprise_accounts', 'events', 'world_state',
+                        'process_execution_log', 'interactions', 'interaction_actions')
+        tables = (*audit_tables, 'other_gameplay')
+        stamp = '2026-12-23 01:02:03'
+        later = '2026-12-23 05:06:07'
+        with sqlite3.connect(':memory:') as c:
+            for table in tables:
+                c.execute(f'create table {table}(tick integer,payload text,audit text)')
+                c.execute(f'insert into {table} values(?,?,?)', (40, stamp, stamp))
+            c.commit()
+            original_raw = digest(c)
+            original_gameplay = gameplay_digest(c)
+            for table in tables:
+                with self.subTest(table=table):
+                    c.execute('begin immediate')
+                    c.execute(f'update {table} set audit=?', (later,))
+                    changed = digest(c)
+                    self.assertNotEqual(changed, original_raw)
+                    if table in audit_tables:
+                        self.assertEqual(gameplay_digest(c), original_gameplay)
+                    else:
+                        self.assertNotEqual(gameplay_digest(c), original_gameplay)
+                    self.assertEqual(digest(c), changed)
+                    c.rollback()
+                    # A time-looking gameplay payload, or a tick, must not
+                    # be discarded even in an audit-normalized native table.
+                    for column, value in (('payload', later), ('tick', 41)):
+                        c.execute('begin immediate')
+                        c.execute(f'update {table} set {column}=?', (value,))
+                        self.assertNotEqual(gameplay_digest(c), original_gameplay)
+                        c.rollback()
+                    self.assertEqual(digest(c), original_raw)
+
     def test_raw_budget_preserves_initial_grain_and_counts_only_allocated_supply(self):
         # Exercise the real work invariant and regional budget SQL, not
         # unrelated native board/craft/calendar validation (covered by replay).

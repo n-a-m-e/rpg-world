@@ -259,3 +259,124 @@ test drivers as appropriate into disposable directories. The canonical
 work CLI and adapter commands are described above. Same-host evidence;
 independent clean-runner and exact upstream dependency lock qualification
 remain outstanding.
+
+## Original work-contract revision — 2026-12-23
+
+The largest remaining migration blob was the 23,383-byte
+`migration/history/unified-work-contract-campaign/work.py`, Git blob
+`f783768e0438659c0de4dcaabc20b3f8a7835401`, SHA-256
+`db420732dffd642693a7c9ada6f21b59e956676b0d8ffde61102af33a485709d`.
+It matches the original work-contract campaign archive exactly.
+
+### Full comparison
+
+Reviewed the full original file against both later archived work
+revisions and the active canonical modules. All 23 scheduler methods
+are identical to the story-feedback work revision; all six schema
+tables, constants, imports and other definitions are identical, with
+the two following differences in the later story-feedback revision:
+
+- `gameplay_digest` also normalizes the native trailing audit
+  timestamps in `interactions` and `interaction_actions`; the
+  original normalized the four earlier native audit tables
+  (`enterprise_accounts`, `events`, `world_state`,
+  `process_execution_log`). The shared `state.gameplay_digest`
+  retains every original normalization and the two later ones.
+  This affects replay/provenance digest derivation only; native
+  persisted SQL and actual simulation state are not modified.
+- The later work CLI rejects a story-installed checkpoint; the
+  original work-only CLI lacked that safety barrier. The canonical
+  CLI intentionally retains the stronger recent story/supply/news
+  guard and corrected module initialization, rather than restoring
+  the unsafe earlier continuation path.
+
+The next recovered revision adds only the parameterized eight-unit
+raw input budget and tolerance described in the previous section.
+Thus the complete coverage table above covers all 23 methods, with
+16 directly AST-identical to canonical, six using equivalent shared
+delegates, and the one parameterized conservation check already
+verified on native work, story and supply checkpoints. All earlier
+native posting, expiry, craft, funding, plan and learning behavior,
+the exact-parent installation, and legitimate work-only CLI commands
+are preserved. No new work or story gameplay policy is introduced.
+
+### Native replay and digest comparison
+
+CPython 3.12.16, using actual recovered native sources, original
+matching peer scripts verified byte-for-byte against the repository:
+work-contract `scheduler.py`
+(`6050f8a450cb169ccfbd204f5c83123e20f123ce`), recovered `loop.py`
+(`aee2b9fee0e5be9ff6cb800362fe58f33c20771c`), `worker.py`
+(`da69a9cc808200db482b8f2b906f270aa4616e4f`) and original
+`test_work.py` (`4c5bbe0dad4ed67e952e9747597eaac100f4e99c`).
+Verified active runtime/test blobs before execution.
+
+The [scheduler migration evidence](scheduler-migration.md#all-remaining-scheduler-revisions--2026-12-23)
+previously included a complete native 84-action replay of this exact
+historical peer. Freshly replayed it again with the current corrected
+canonical module, using two independent disposable copies of the
+original saved scheduler checkpoint (logical digest
+`4c6c89be6219565dafa60475e12be77246404ee7ab62ebdaaa7f01e61e7a6e25`).
+Invoked the actual canonical `python -m rpg_world.economy` install,
+run and verify commands; the unchanged historical driver used only
+the documented temporary import/CLI adapters.
+
+- All **37/37** original checks passed with identical names/order
+  in both runs. All **84/84** new receipts and all **126/126**
+  persisted action rows (including prior scheduler action decisions
+  and receipts) matched exactly across the two replays and the
+  separately saved historical work checkpoint. The work reports
+  and summary fields match except elapsed time and raw audit-dependent
+  digest. Day 6, tick 305; four actual completed paid contracts,
+  eight input units consumed and eight output units produced,
+  16 coins in wages, zero escrow and raw remainder, six native
+  purchase chains and 13 completed meals. Both actors chose
+  work and their learned preferences influence subsequent decisions;
+  integrated native cash is conserved. All expiry, duplicate,
+  early/wrong-actor redemption, rollback, restart and actual abrupt
+  process termination regression checks passed.
+- Explicitly computed both the earlier four-table digest and the
+  current six-table digest on both new databases, the original
+  saved work checkpoint, and the original scheduler parent.
+  For each database the two digest functions agree exactly:
+  the parent gameplay digest is
+  `452737c6d2e69e56f140f9dfe4a51e8eff0c8af3f797036ddfa1c5b1bb7ab844`;
+  both new work replays and the saved work checkpoint are
+  `e6b1d6a19713e9c39602370f76e04c746f83368bb4deb8cd1a5b5023068ee837`.
+  The two interaction tables have no rows in the early work campaign,
+  so the added normalization changes no early provenance hash or
+  replay behavior. Raw logical digests of the historical and canonical
+  replays are respectively
+  `65f1744b29f7cc489768c9eb62fea05889e6c2be09583ca73ebef7d48bdbb8de`
+  and
+  `73e37bbd0f916fa9291914c72c26bb0702e00b3b72ce8f2a5795b72102679eca`.
+  Raw file equality is not claimed; native wall-clock audit timestamps
+  are retained in the database.
+- On a disposable copy of the actual saved story checkpoint, separately
+  changed one real `created_at` value in each of the two later
+  interaction tables inside a test transaction. Each edit changed
+  the raw digest and the original narrower digest, but not the current
+  gameplay digest. Each rollback restored all three exact prior
+  digests. The original story checkpoint remained raw logical digest
+  `5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47`.
+  All original input script and historical checkpoint file hashes
+  were unchanged.
+
+Added a dependency-free regression testing all six historical
+audit-normalized tables and an unrelated gameplay table: native
+terminal audit timestamps alone are normalized, non-audit payloads
+that look like timestamps and authoritative game ticks still affect
+the gameplay digest, unrelated table timestamps still affect it, and
+the digest operation itself never mutates SQL. **30/30** routine tests
+pass with site packages disabled. Prior raw-budget and later-layer
+CLI regression fixtures cover the other revision differences.
+No production runtime change was required.
+
+Archived the original blob unchanged under
+`finished-migration/history/unified-work-contract-campaign/work.py`.
+Use matching work-contract history work/scheduler and recovered
+loop/worker and test driver for historical reconstruction; the
+canonical commands and replay adapters are given above. All three
+work.py source revisions have now been individually reviewed and
+archived. Same-host native replay evidence, not independent clean-runner
+or exact upstream dependency lock qualification.
