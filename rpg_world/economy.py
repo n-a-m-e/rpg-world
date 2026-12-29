@@ -4,15 +4,11 @@ Native craft and accounts remain authoritative. Questless board lifecycle is res
 from SQL on every transition; its posting policy is an explicit local job policy.
 """
 from __future__ import annotations
-import argparse,collections,json,math,re,tempfile
-from pathlib import Path
+import json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
-from .runtime import Scheduler, _later_layer_command
-from .environment import RegionalNavigation
-from .state import backup,connect,digest,dump,row,val,data,sha
-
-from .state import gameplay_digest
+from .runtime import Scheduler
+from .state import digest,dump,row,val,data,sha,gameplay_digest
 
 SCHEMA="""
 create table if not exists work_config(id integer primary key check(id=1),parent text not null,employer integer references civilian_enterprises(id),escrow integer references civilian_enterprises(id),raw_good integer references market_goods(id),recipe integer references craft_recipes(id),location integer references locations(id),target integer not null);
@@ -22,19 +18,186 @@ create table if not exists work_jobs(contract text primary key references work_c
 create table if not exists work_events(id integer primary key,tick integer not null,kind text not null,contract text,payload text not null);
 create table if not exists work_cooldowns(key text primary key,until_day integer not null);
 """
+_ALL_LOCATIONS=object()
+
+
+def native_cash(c,enterprise):
+    return val(c,'select cash from civilian_enterprises where id=?',(enterprise,))
+
+
+def native_stock_quantity(c,enterprise,good,*,location=_ALL_LOCATIONS,zero_missing=True):
+    """Read native stock with the caller's scope and missing-stock convention."""
+    aggregate='coalesce(sum(quantity),0)' if zero_missing else 'sum(quantity)'
+    sql=f'select {aggregate} from commercial_stock where enterprise_id=? and good_id=?'
+    args=(enterprise,good)
+    if location is not _ALL_LOCATIONS:
+        sql+=' and location_id=?';args+=(location,)
+    return val(c,sql,args)
+
+
 def transfer_cash(c,day,source,target,amount,kind,metadata,*,regional=False,contract=None):
-    """Preserve the two historical ledger policies without duplicating balance updates."""
-    cash=val(c,'select cash from civilian_enterprises where id=?',(source,))
-    assert amount>0 and cash+(1e-8 if regional else 0)>=amount
+    """Preserve the two historical ledger policies without duplicating writes."""
+    cash=native_cash(c,source)
+    assert math.isfinite(amount) and amount>0 and cash+(1e-8 if regional else 0)>=amount
+    assert row(c,'select 1 from civilian_enterprises where id=?',(target,)), 'Missing target enterprise'
+    tail=',updated_day=?' if regional else ''
     for enterprise,delta in ((source,-amount),(target,amount)):
-        if regional:
-            c.execute('update civilian_enterprises set cash=cash+?,updated_day=? where id=?',(delta,day,enterprise))
-        else:
-            c.execute('update civilian_enterprises set cash=cash+? where id=?',(delta,enterprise))
+        args=(delta,day,enterprise) if regional else (delta,enterprise)
+        c.execute(f'update civilian_enterprises set cash=cash+?{tail} where id=?',args)
+    columns='day,from_enterprise_id,to_enterprise_id,amount,transfer_kind'
+    args=(day,source,target,amount,kind)
     if regional:
-        c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,trade_contract_id,metadata_json) values(?,?,?,?,?,?,?)',(day,source,target,amount,kind,contract,dump(metadata)))
-    else:
-        c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,metadata_json) values(?,?,?,?,?,?)',(day,source,target,amount,kind,dump(metadata)))
+        columns+=',trade_contract_id';args+=(contract,)
+    c.execute(f'insert into commercial_cash_transfers({columns},metadata_json) values('+','.join('?' for _ in range(len(args)+1))+')',
+              (*args,dump(metadata)))
+
+
+def procurement_balances(c, enterprises, *, policy="strict"):
+    """Read native food/coin balances without mutating authoritative state.
+
+    Historical fixtures retain raw or truncating reads; runtime rejects fractions.
+    """
+    if policy not in ("strict", "truncate", "raw"):
+        raise ValueError("Unknown balance policy")
+    result = {}
+    for i in enterprises:
+        cash=native_cash(c,i)
+        food=native_stock_quantity(c,i,2,zero_missing=policy=='strict')
+        if policy == "strict" and (cash != int(cash) or food != int(food)):
+            raise ValueError('Fractional balances require conversion')
+        result[str(i)] = dict(coin=cash, food=food) if policy == "raw" else dict(coin=int(cash), food=int(food))
+    return result
+
+
+def verify_procurement_ledger(after, ledger, asset_type, enterprises):
+    """Compare specialist accounting with authoritative native balances."""
+    assert after == {str(i): {k: ledger.balance(str(i), asset_type(k))
+                             for k in ('coin', 'food')} for i in enterprises}
+
+
+def load_historical_board(c, expected_day):
+    """Restore a trusted legacy Questless snapshot after hash/calendar validation."""
+    import pickle
+    rows=c.execute('select * from integration_questless').fetchall()
+    if len(rows)!=1:raise ValueError('Expected one historical board snapshot')
+    day,blob,checksum=rows[0]
+    if day!=expected_day:raise ValueError('Historical board calendar differs')
+    if sha(blob)!=checksum:raise ValueError('Historical board checksum differs')
+    return pickle.loads(blob),len(blob)
+
+
+def fulfil_historical_procurement(world, board, contract, actor, check_board):
+    """Fulfil an accepted specialist contract and validate its board.
+
+    Acceptance, snapshot restoration, price checks and native settlement remain
+    caller-owned because historical profiles place them at different boundaries.
+    """
+    board.fulfil(world, contract.id, actor)
+    check_board(world, board)
+
+
+_NO_TRADE_METADATA=object()
+
+
+def create_dispatch_trade(c,merchant,buyer,offer,quantity,*,metadata=_NO_TRADE_METADATA,due_day=_NO_TRADE_METADATA):
+    """Create and dispatch through native commerce, returning the actual shipment result."""
+    if not math.isfinite(quantity) or quantity<=0:
+        raise ValueError('Invalid trade quantity')
+    options={}
+    if due_day is not _NO_TRADE_METADATA:options['due_day']=due_day
+    if metadata is not _NO_TRADE_METADATA:options['metadata']=metadata
+    cid=merchant.create_trade_contract(c,buyer,offer,quantity,**options)
+    return cid,merchant.dispatch_trade_contract(c,cid)
+
+
+def dispatch_trade(c,merchant,buyer,offer,quantity,*,metadata=_NO_TRADE_METADATA,require_fulfilled=True,require_local=False):
+    """Return a native contract ID, preserving local and historical fulfilment gates."""
+    cid,shipment=create_dispatch_trade(c,merchant,buyer,offer,quantity,metadata=metadata)
+    if require_local:assert shipment is None
+    if require_fulfilled:assert val(c,'select status from merchant_trade_contracts where id=?',(cid,))=='fulfilled'
+    return cid
+
+
+def settle_native_trade(c, merchant, buyer, offer, quantity, metadata):
+    return dispatch_trade(c,merchant,buyer,offer,quantity,metadata=metadata)
+
+
+def offer_and_dispatch_trade(c,merchant,seller,buyer,stock,quantity,unit_price,*,offer_metadata=None,
+                             contract_metadata=_NO_TRADE_METADATA,observer=None,require_fulfilled=True,require_local=False):
+    """Create a priced native offer, optionally disclose it locally, and dispatch."""
+    if not math.isfinite(quantity) or quantity<=0 or not math.isfinite(unit_price) or unit_price<0:
+        raise ValueError('Invalid trade terms')
+    options={} if offer_metadata is None else {'metadata':offer_metadata}
+    offer=merchant.create_trade_offer(c,seller,stock,quantity,unit_price,**options)
+    if observer is not None:merchant.observe_trade_offer(c,buyer,observer,offer)
+    return dispatch_trade(c,merchant,buyer,offer,quantity,metadata=contract_metadata,
+                          require_fulfilled=require_fulfilled,require_local=require_local)
+
+
+def native_offer_trade(c, merchant, seller, buyer, stock, quantity, amount, *,
+                       offer_metadata=None, require_fulfilled=True):
+    """Historical total-price adapter, without inventing offer observation."""
+    if not math.isfinite(quantity) or quantity<=0 or not math.isfinite(amount) or amount<0:
+        raise ValueError('Invalid trade terms')
+    return offer_and_dispatch_trade(c,merchant,seller,buyer,stock,quantity,amount/quantity,
+                                    offer_metadata=offer_metadata,require_fulfilled=require_fulfilled)
+
+
+def project_ledger_purchase(ledger,Asset,buyer,seller,quantity,total,*,tick,reason):
+    """Record the two legs of a purchase in a specialist comparison ledger."""
+    ledger.transfer(buyer,seller,Asset.COIN,total,tick=tick,reason=reason)
+    ledger.transfer(seller,buyer,Asset.FOOD,quantity,tick=tick,reason=reason)
+
+
+def ledger_entries(ledger):
+    """Yield non-genesis entries with original journal sequence numbers."""
+    return ((seq,entry) for seq,entry in enumerate(ledger.journal) if str(entry.kind)!='genesis')
+
+
+def write_action_economy_journal(c,action,ledger):
+    for seq,entry in ledger_entries(ledger):
+        c.execute('insert into sched_economy_journal values(?,?,?)',(action,seq,dump(asdict(entry))))
+
+
+def pair_totals(c,seller,buyer,good):
+    """Read native combined cash and stock before/after a local settlement."""
+    return [val(c,'select sum(cash) from civilian_enterprises where id in (?,?)',(seller,buyer)),
+            val(c,'select sum(quantity) from commercial_stock where enterprise_id in (?,?) and good_id=?',(seller,buyer,good))]
+
+
+def conditional_joint_purchase(c,merchant,choices,buyers,offer,quantity,*,consent='cooperate'):
+    """Observe and dispatch only after all listed participants choose to cooperate.
+
+    This is a consent gate, not a claim of simultaneous fulfilment. The caller
+    controls the transaction and can reject non-fulfilled native contracts.
+    """
+    if not c.in_transaction:
+        raise ValueError('Joint procurement requires an active transaction')
+    if not buyers or set(choices)!=set(buyers):
+        raise ValueError('Every buyer needs an explicit choice')
+    if not all(choice==consent for choice in choices.values()):
+        return []
+    result=[]
+    for actor,enterprise in buyers.items():
+        merchant.observe_trade_offer(c,enterprise,actor,offer)
+        contract=dispatch_trade(c,merchant,enterprise,offer,quantity,require_fulfilled=False)
+        result.append(val(c,'select status from merchant_trade_contracts where id=?',(contract,)))
+    return result
+
+
+def local_actor_sellers(c,actor,location,accounts):
+    """Iterate roster sellers physically present with their account stock."""
+    return (a for a,v in sorted(accounts.items()) if a!=actor and v['food']>=2
+            and v['location']==location==val(c,'select current_location_id from actors where id=?',(a,)))
+
+
+def local_market_lot(c,location,good,market_filter):
+    """Return the first eligible native commercial lot in deterministic order."""
+    r=row(c,"select e.id,e.cash,s.quantity,s.id from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id "
+           "where s.location_id=? and e.location_id=? and s.good_id=? and s.quantity>=2 "
+           "and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "
+           +market_filter+" order by e.id,s.id limit 1",(location,location,good))
+    return None if r is None else dict(enterprise=r[0],native_cash=r[1],native_food=r[2],stock_id=r[3])
 
 
 class AccountOperations:
@@ -42,28 +205,28 @@ class AccountOperations:
         out={}
         for a,e,g in c.execute('select actor,enterprise,food_good from sched_accounts order by actor'):
             cash,loc=tuple(row(c,'select cash,location_id from civilian_enterprises where id=?',(e,)))
-            food=val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=? and location_id=?',(e,g,loc))
+            food=native_stock_quantity(c,e,g,location=loc)
             # Disallow fractional native balances rather than rounding or overwriting them.
             if cash!=int(cash) or food!=int(food):raise ValueError('Fractional accounting requires explicit unit conversion')
             out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
         return out
     def meal_view(self,c,actor,accounts):
         me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
-        sellers=[a for a,v in sorted(accounts.items()) if a!=actor and v['location']==loc==val(c,'select current_location_id from actors where id=?',(a,)) and v['food']>=2]
-        seller=({'actor':sellers[0],**accounts[sellers[0]]} if sellers else None)
+        seller_id=next(local_actor_sellers(c,actor,loc,accounts),None)
+        seller={'actor':seller_id,**accounts[seller_id]} if seller_id is not None else None
         if seller is None and not me['food']:
             # A locally observed native commercial stock lot, not newly minted food.
             # Whole-unit planning is separate from the untouched fractional residue.
-            native=row(c,"select e.id,e.cash,s.quantity,s.id from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id where s.location_id=? and e.location_id=? and s.good_id=? and s.quantity>=2 and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "+self.market_filter()+" order by e.id,s.id limit 1",(loc,loc,me['good']))
+            native=local_market_lot(c,loc,me['good'],self.market_filter())
             if native:
-                seller=dict(actor=None,enterprise=native[0],cash=int(native[1]),food=int(native[2]),native_cash=native[1],native_food=native[2],stock_id=native[3],good=me['good'],location=loc)
+                seller=dict(actor=None,**native,cash=int(native['native_cash']),food=int(native['native_food']),good=me['good'],location=loc)
         if me['location']!=loc or (not me['food'] and (seller is None or me['cash']<4)):return None
         p=self.planning_person(c,actor)
         tick=self.clock(c)
         vals={'cash':me['cash'],'food':me['food'],'raw':0,'position':'bakery','shop_stock':seller['food'] if seller else 0,'household_food':0,'worker':False}
-        knowledge={k:{'value':v,'tick':tick,'source':'current native SQL observation at colocated market','confidence':1} for k,v in vals.items()}
-        rec=['purchase','prepare']
-        v=self.View(str(actor),tick,p['condition'],knowledge,[self.goal(str(actor),'nourishment','hunger',90,100,priority=10)],p['preferences'],rec,3,p['routine'],{'due':tick+100,'fulfilled':True})
+        from .runtime import perceived_state
+        v=perceived_state(self.View,actor,tick,p,vals,[self.goal(str(actor),'nourishment','hunger',90,100,priority=10)],
+            source='current native SQL observation at colocated market',budget=3,recipes=['purchase','prepare'],commitment={'due':tick+100,'fulfilled':True})
         plan=self.planner.choose(v,horizon=3)
         selected=plan['selected']
         if selected is None or selected['steps'][-1]['recipe']!='prepare':
@@ -83,9 +246,8 @@ class WorkScheduler(Scheduler):
         self.Contract=Contract;self.Kind=ContractKind;self.Status=Status
         self.Evidence=Evidence;self.Provenance=Provenance;self.check_board=check_board;self.ESCROW=ESCROW
     def cfg(self,c):return dict(row(c,'select * from work_config'))
-    def cash(self,c,e):return val(c,'select cash from civilian_enterprises where id=?',(e,))
-    def qty(self,c,e,g):
-        return val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=?',(e,g))
+    def cash(self,c,e):return native_cash(c,e)
+    def qty(self,c,e,g):return native_stock_quantity(c,e,g)
     def stock(self,c,e,g,n):
         loc=val(c,'select location_id from civilian_enterprises where id=?',(e,))
         return self.agriculture._stock_upsert(c,e,loc,g,n,self.sim.current_day(c))
@@ -151,8 +313,7 @@ class WorkScheduler(Scheduler):
         L=world.ledger;A=self.Asset
         L.check_conservation()
         entries=[]
-        for j in L.journal:
-            if str(j.kind)=='genesis':continue
+        for _,j in ledger_entries(L):
             assert str(j.kind)=='transfer'
             if j.asset==A.COIN:self.transfer(c,mapping[j.src][0],mapping[j.dst][0],j.qty,kind,cid)
             elif j.asset==A.FOOD:
@@ -193,8 +354,9 @@ class WorkScheduler(Scheduler):
         person=self.planning_person(c,a)
         t=self.clock(c)
         vals={'cash':me['cash'],'food':me['food'],'raw':2,'position':'bakery','shop_stock':int(self.qty(c,cfg['employer'],2)),'household_food':0,'worker':True}
-        knowledge={k:{'value':v,'tick':t,'source':'observed local escrow-funded job; input allocated on acceptance','confidence':1} for k,v in vals.items()}
-        view=self.View(str(a),t,person['condition'],knowledge,[self.goal(str(a),'cash','paid shift',me['cash']+4,me['cash']+4,priority=10)],person['preferences'],['shift'],3,person['routine'],{'due':t+100,'fulfilled':False})
+        from .runtime import perceived_state
+        view=perceived_state(self.View,a,t,person,vals,[self.goal(str(a),'cash','paid shift',me['cash']+4,me['cash']+4,priority=10)],
+            source='observed local escrow-funded job; input allocated on acceptance',budget=3,recipes=['shift'],commitment={'due':t+100,'fulfilled':False})
         plan=self.planner.choose(view,horizon=3)['selected']
         if plan is None or plan['steps']!=[{'recipe':'shift','terms':{}}]:return None
         forecast,error=self.expand(view,self.initial(view),plan['steps'][0],3)
@@ -212,10 +374,9 @@ class WorkScheduler(Scheduler):
                 plan=self.work_plan(c,a)
                 if plan:
                     ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-                    mem=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
-                    if mem:
-                        with tempfile.TemporaryDirectory() as tmp:
-                            n=self.load_memory(mem,Path(tmp)/'memory.json')
+                    from .characters import read_actor_memory
+                    n=read_actor_memory(self,c,a)
+                    if n is not None:
                         links=n.get_links_for_event('work:paid_shift')
                         if links:
                             ch.setdefault('activity_preferences',{})['work']=100*links[0].predicted_value
@@ -267,253 +428,51 @@ class WorkScheduler(Scheduler):
     def summary(self,c):
         return {'digest':digest(c),'tick':self.clock(c),'day':self.sim.current_day(c),'accounts':self.accounts(c),'parent':self.cfg(c)['parent'],'raw_remaining':self.raw_available(c),'escrow':self.cash(c,self.cfg(c)['escrow']),'contracts':[asdict(x) for x in self.board(c).contracts.values()],'jobs':[dict(j) for j in c.execute('select * from work_jobs')]}
 
-SUPPLY_PARENT='5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47'
-SUPPLY_SCHEMA='''
-create table supply_config(id integer primary key check(id=1), parent text not null, installed_tick integer not null, receiving integer references civilian_enterprises(id), quantity integer not null check(quantity>=2), last_closed_day integer not null);
-create table supply_listings(offer integer primary key references merchant_trade_offers(id), seen_tick integer not null, arrival_day integer not null, path text not null);
-create table supply_orders(contract integer primary key references merchant_trade_contracts(id), shipment integer unique references commercial_shipments(id), offer integer references merchant_trade_offers(id), dispatched_tick integer not null, quantity integer not null, cost real not null, status text not null check(status in ('in_transit','allocated','quarantined','cancelled','lost')), allocated_tick integer, initial_stock real not null, path text not null);
-create table supply_events(id integer primary key,tick integer not null,kind text not null,contract integer references supply_orders(contract),payload text not null);
-create table supply_need_days(day integer primary key,records text not null,poverty integer not null,scarcity integer not null,tracker text not null);
-create table supply_tracker(id integer primary key check(id=1),payload text not null);
-create table supply_aid(action text primary key references sched_actions(id),actor integer references actors(id),contract text references work_contracts(id),day integer not null,source integer references civilian_enterprises(id),recipient integer references civilian_enterprises(id),quantity integer not null check(quantity=1),event integer,unique(actor,day),unique(actor,contract));
-'''
-class RegionalSupplyOperations:
-    def __init__(self,sources):
-        super().__init__(sources)
-        from engine import ecology,civilian,logistics
-        from questless.contracts.needs import NeedTracker,NeedState
-        self.ecology=ecology;self.civilian=civilian;self.logistics=logistics;self.NeedTracker=NeedTracker;self.NeedState=NeedState
-    def supply_installed(self,c):return row(c,"select 1 from sqlite_master where name='supply_config'") is not None
-    def supply_cfg(self,c):return dict(row(c,'select * from supply_config'))
-    def supply_event(self,c,kind,ci,payload):c.execute('insert into supply_events(tick,kind,contract,payload) values(?,?,?,?)',(self.clock(c),kind,ci,dump(payload)))
-    def install_supply(self,c):
-        if self.supply_installed(c):self.verify_full(c);return
-        super().verify_full(c);h=digest(c);assert h==SUPPLY_PARENT,'Unexpected parent'
-        c.executescript('begin immediate;'+SUPPLY_SCHEMA)
-        cfg=self.cfg(c);ent=self.civilian.create_enterprise(c,'Stillwater procurement receiving reserve','other',location_id=cfg['location'],cash=0,capital=0,metadata={'authority':'INTEGRATION_CALIBRATION','purpose':'ring-fenced purchase funds and received cargo; no new coin or stock'})
-        t=self.clock(c);c.execute('insert into supply_config values(1,?,?,?,?,?)',(h,t,ent,4,t//48-1))
-        c.execute('insert into supply_tracker values(1,?)',(dump({'states':[],'poverty_days':{}}),))
-        self.supply_event(c,'installation',None,{'parent':h,'receiving_enterprise':ent,'new_grain':0,'new_coin':0,'preserve_harvest_dates':True})
-        self.verify_full(c);c.commit()
-    def raw_budget(self,c):
-        if not self.supply_installed(c):return super().raw_budget(c)
-        return super().raw_budget(c)+val(c,"select coalesce(sum(quantity),0) from supply_orders where status='allocated'")
-    def market_filter(self):
-        # Reserved supply receiving account is never available to a local meal.
-        return super().market_filter()+" and e.id not in (select receiving from supply_config)"
-    def world_projection(self,c):
-        # No owner on the calibrated receiving account, so it cannot create a fictional rivalry.
-        return super().world_projection(c)
-    route = RegionalNavigation.route
-
-    def subscribe(self,c):
-        # Enterprise-level public listing service; no fictitious merchant character.
-        # Awareness becomes usable only after the native route delay; no hidden stock is read here.
-        cfg=self.cfg(c);sc=self.supply_cfg(c);day=self.sim.current_day(c);loc=cfg['location'];recv=sc['receiving'];q=sc['quantity']
-        if self.raw_available(c)>=2 or row(c,"select 1 from supply_orders where status in ('in_transit','quarantined')"):return
-        offers=c.execute("""select o.* from merchant_trade_offers o join civilian_enterprises e on e.id=o.seller_enterprise_id
-           where o.status='open' and o.good_id=2 and o.location_id!=? and o.quantity_available>=?
-           and e.status in ('active','strained') and (o.expires_day is null or o.expires_day>=?)
-           and json_extract(o.metadata_json,'$.source')='ordinary_public_market_cycle'
-           and not exists(select 1 from supply_listings s where s.offer=o.id) order by o.id""",(loc,q,day)).fetchall()
-        for off in offers:
-            # Bounded regional service: only ordinary public notices within four travel days.
-            back=self.route(c,off['location_id'],loc,day)
-            if not back or back['days']>4:continue
-            due=day+back['days']
-            if off['expires_day'] is not None and due>off['expires_day']:continue
-            self.merchant.observe_trade_offer(c,recv,None,off['id'],received_day=due)
-            c.execute('insert into supply_listings values(?,?,?,?)',(off['id'],self.clock(c),due,dump(back)))
-    def demand(self,c):
-        # Actual local need and inability to buy; poverty is NOT scarcity.
-        loc=self.cfg(c)['location'];out=[]
-        for a,v in self.accounts(c).items():
-            ch=data(c,'select payload from explore_minds where actor=?',(a,))
-            if v['cash']<4 and v['food']==0 and ch['needs']['hunger']>=15 and v['location']==loc==val(c,'select current_location_id from actors where id=?',(a,)) and val(c,'select status from actors where id=?',(a,))=='active':out.append({'actor':a,'hunger':ch['needs']['hunger'],'cash':v['cash'],'food':v['food']})
-        return out
-    def move_money(self,c,source,target,amount,kind,contract=None):
-        transfer_cash(c,self.sim.current_day(c),source,target,amount,kind,{'authority':'INTEGRATION_CALIBRATION','source':'regional_procurement_reserve'},regional=True,contract=contract)
-
-    def procure(self,c):
-        cfg=self.cfg(c);sc=self.supply_cfg(c);day=self.sim.current_day(c);em=cfg['employer'];recv=sc['receiving'];q=sc['quantity']
-        if self.raw_available(c)>=2 or self.qty(c,em,2)>=cfg['target'] or self.cash(c,em)<4 or row(c,"select 1 from supply_orders where status in ('in_transit','quarantined')"):return
-        needs=self.demand(c)
-        if not needs:return
-        self.subscribe(c)
-        candidates=[]
-        for o in c.execute("""select o.*,s.arrival_day from supply_listings s join merchant_trade_offers o on o.id=s.offer
-            where s.arrival_day<=? and o.status='open' and o.quantity_available>=?
-            and (o.expires_day is null or o.expires_day>=?) order by o.id""",(day,q,day)):
-            path=self.route(c,o['location_id'],cfg['location'],day);cost=q*o['unit_price']
-            if not path or self.cash(c,em)+1e-8<cost+4:continue
-            candidates.append((path['days'],cost,o['id'],dict(o),path))
-        for _,cost,_,o,path in sorted(candidates):
-            # Source validation at execution boundary, not an omniscient planning observation.
-            stock=row(c,'select quantity from commercial_stock where id=? and enterprise_id=?',(o['stock_id'],o['seller_enterprise_id']))
-            if stock is None or stock[0]+1e-8<q:continue
-            assert abs(self.cash(c,recv))<1e-8 and abs(self.qty(c,recv,2))<1e-8
-            c.execute('savepoint regional_dispatch')
-            try:
-                self.move_money(c,em,recv,cost,'supply_reserved')
-                ci=self.merchant.create_trade_contract(c,recv,o['id'],q,due_day=day+30,metadata={'authority':'INTEGRATION_CALIBRATION','purpose':'grain for local paid processing','source_offer':o['id'],'quoted_price':o['unit_price']})
-                sid=self.merchant.dispatch_trade_contract(c,ci)
-                assert sid and val(c,'select status from commercial_shipments where id=?',(sid,))=='in_transit'
-                assert abs(val(c,'select quantity from commercial_stock where id=?',(o['stock_id'],))-(stock[0]-q))<1e-8
-                c.execute('insert into supply_orders values(?,?,?,?,?,?,\'in_transit\',null,?,?)',(ci,sid,o['id'],self.clock(c),q,cost,stock[0],dump(path)))
-                self.supply_event(c,'dispatched',ci,{'offer':o['id'],'source':o['seller_enterprise_id'],'source_stock':o['stock_id'],'source_before':stock[0],'source_after':stock[0]-q,'quantity':q,'cost':cost,'path':path,'demand':needs,'price_source':'actual public offer; native cash on delivery'})
-                c.execute('release regional_dispatch');return
-            except BaseException:
-                c.execute('rollback to regional_dispatch');c.execute('release regional_dispatch');raise
-    def collect_supply(self,c):
-        return reconcile_supply_shipments(self,c)
-    def market_signal(self,c,a):
-        ch=data(c,'select payload from explore_minds where actor=?',(a,));v=self.accounts(c)[a]
-        need=ch['needs']['hunger']>=15 and v['food']==0 and v['location']==val(c,'select current_location_id from actors where id=?',(a,))
-        return {'need':bool(need),'cash':v['cash'],'food':v['food'],'hunger':ch['needs']['hunger'],'unaffordable':bool(need and v['cash']<4)}
-    def no_local_seller(self,c,a):
-        loc=val(c,'select current_location_id from actors where id=?',(a,));acc=self.accounts(c)
-        if any(x!=a and v['food']>=2 and v['location']==loc==val(c,'select current_location_id from actors where id=?',(x,)) for x,v in acc.items()):return False
-        return not row(c,"select 1 from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id where s.location_id=? and e.location_id=? and s.good_id=2 and s.quantity>=2 and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "+self.market_filter(),(loc,loc))
-    def delivery_offer(self,c,a):
-        v=self.market_signal(c,a);me=self.accounts(c)[a];loc=me['location']
-        if v['hunger']<100 or not v['need'] or v['unaffordable']:return None
-        # A stationary purchase request, not PopSim's blocked exerting purchase recipe.
-        # Actual seller dispatches within the same native settlement and is paid the calibrated meal price.
-        other=row(c,"select e.id,s.id,s.quantity,e.cash from commercial_stock s join civilian_enterprises e on e.id=s.enterprise_id where s.location_id=? and e.location_id=? and s.good_id=2 and s.quantity>=2 and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts) "+self.market_filter()+" order by e.id,s.id limit 1",(loc,loc))
-        if not other:return None
-        return {'seller':other[0],'stock':other[1],'quantity':2,'price':2,'total':4,'seller_quantity':other[2],'seller_cash':other[3],'location':loc}
-    def food_delivery(self,c,action,a,d):
-        offer=self.delivery_offer(c,a);assert offer and offer==d['delivery'];me=self.accounts(c)[a];e=offer['seller'];L=self.Ledger();A=self.Asset
-        source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(offer['seller_quantity']),A.COIN:math.floor(offer['seller_cash'])});L.open_account(target,{A.FOOD:me['food'],A.COIN:me['cash']});L.seal()
-        L.transfer(target,source,A.COIN,4,tick=self.clock(c),reason=action);L.transfer(source,target,A.FOOD,2,tick=self.clock(c),reason=action);L.check_conservation()
-        o=self.merchant.create_trade_offer(c,e,offer['stock'],2,2,metadata={'integration_action':action,'purpose':'stationary local seller delivery to character at physical floor'})
-        self.merchant.observe_trade_offer(c,me['enterprise'],a,o)
-        ci=self.merchant.create_trade_contract(c,me['enterprise'],o,2,metadata={'integration_action':action,'purpose':'stationary local delivery'})
-        assert self.merchant.dispatch_trade_contract(c,ci) is None and val(c,'select status from merchant_trade_contracts where id=?',(ci,))=='fulfilled'
-        assert self.accounts(c)[a]['food']==L.balance(target,A.FOOD)==2 and self.accounts(c)[a]['cash']==L.balance(target,A.COIN)
-        assert math.floor(self.qty(c,e,2))==L.balance(source,A.FOOD) and math.floor(self.cash(c,e))==L.balance(source,A.COIN)
-        for seq,j in enumerate(L.journal):
-            if str(j.kind)!='genesis':c.execute('insert into sched_economy_journal values(?,?,?)',(action,seq,dump(asdict(j))))
-        self.supply_event(c,'local_paid_delivery',None,{'action':action,'actor':a,'trade_contract':ci,'quantity':2,'paid':4,'seller':e,'meal_eaten':False})
-        self.advance(c,1);return {'status':'completed','native_contract':ci,'seller':e,'quantity':2,'paid':4,'duration':1,'before':me,'after':self.accounts(c)[a],'meal_eaten':False}
-    def aid_offer(self,c,a):
-        v=self.market_signal(c,a);cfg=self.cfg(c);day=self.sim.current_day(c)
-        if v['hunger']<100 or not v['need'] or not v['unaffordable'] or not self.eligible(c,a) or self.qty(c,cfg['employer'],2)<1:return None
-        board=self.board(c)
-        job=next((x for x in board.live() if x.status is self.Status.OPEN),None)
-        if not job or row(c,'select 1 from supply_aid where actor=? and (day=? or contract=?)',(a,day,job.id)):return None
-        return {'contract':job.id,'source':cfg['employer'],'quantity':1,'purpose':'existing emergency work ration at physical floor; no guaranteed acceptance or advance wage'}
-    def aid_action(self,c,action,a,d):
-        offer=self.aid_offer(c,a);assert offer and offer==d['aid'];cfg=self.cfg(c);me=self.accounts(c)[a];e=cfg['employer'];day=self.sim.current_day(c);L=self.Ledger();A=self.Asset
-        source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(self.qty(c,e,2))});L.open_account(target,{A.FOOD:me['food']});L.seal()
-        before=self.qty(c,e,2);L.transfer(source,target,A.FOOD,1,tick=self.clock(c),reason='existing emergency work ration');L.check_conservation()
-        self.stock(c,e,2,-1);self.stock(c,me['enterprise'],2,1)
-        assert math.floor(self.qty(c,e,2))==L.balance(source,A.FOOD) and self.accounts(c)[a]['food']==L.balance(target,A.FOOD)==1
-        for seq,j in enumerate(L.journal):
-            if str(j.kind)!='genesis':c.execute('insert into sched_economy_journal values(?,?,?)',(action,seq,dump(asdict(j))))
-        ev=self.sim.log_event(c,self.sim.SimEvent(day,'work:ration','Existing grain ration received','A local employer released one owned portion to a hungry prospective worker. No work or meal is assumed.',source_actor_id=a,location_id=cfg['location'],visibility='private'))
-        c.execute('insert into supply_aid values(?,?,?,?,?,?,1,?)',(action,a,offer['contract'],day,e,me['enterprise'],ev))
-        self.supply_event(c,'aid_ration',None,{'action':action,'actor':a,'work_contract':offer['contract'],'quantity':1,'employer_before':before,'employer_after':self.qty(c,e,2),'not_eaten':True})
-        self.advance(c,1);return {'status':'completed','event':ev,'quantity':1,'work_contract':offer['contract'],'food_received':1,'duration':1,'meal_eaten':False,'wages_paid':0}
-    def decide(self,c,a):
-        d=super().decide(c,a);sgn=self.market_signal(c,a);d['market_signal']=sgn
-        if sgn['need'] and not sgn['unaffordable'] and d['meal'] is None and self.no_local_seller(c,a) and not row(c,"select 1 from sched_actions where actor=? and tick_before/48=? and json_extract(result,'$.selected')='market:bid' and json_extract(result,'$.outcome.status')='unfilled'",(a,self.clock(c)//48)):
-            # A real local market-check action, never an invented historical failed bid.
-            ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['market:bid']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:bid','action_type':'prepare','satisfies':{'hunger':23}})
-            d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
-        delivery=self.delivery_offer(c,a)
-        if delivery:
-            ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['market:delivery']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:delivery','action_type':'prepare','satisfies':{'hunger':23}})
-            d['delivery']=delivery;d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
-        aid=self.aid_offer(c,a)
-        if aid:
-            ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['aid:collect']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'aid:collect','action_type':'prepare','satisfies':{'hunger':23}})
-            d['aid']=aid;d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
-        return d
-    def market_bid(self,c,action,a,d):
-        v=self.market_signal(c,a);assert v['need'] and not v['unaffordable'] and self.no_local_seller(c,a) and self.meal_view(c,a,self.accounts(c)) is None
-        ev=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'market:unfilled','Local food request unfilled','A funded local food request could not be met.',source_actor_id=a,location_id=d['location'],visibility='private'))
-        self.advance(c,1);return {'status':'unfilled','quantity':2,'event':ev,'duration':1}
-    def tracker(self,c):
-        t=self.NeedTracker();j=data(c,'select payload from supply_tracker where id=1');t.poverty_days=collections.Counter({self.Asset(k):v for k,v in j['poverty_days'].items()})
-        for r in j['states']:
-            d=dict(r);d['good']=self.Asset(d['good']);d['trace']=[tuple(x) for x in d['trace']];s=self.NeedState(**d);t.states[s.subject,s.good]=s
-        return t
-    def tracker_payload(self,t):return {'states':[asdict(s) for _,s in sorted(t.states.items())],'poverty_days':dict(t.poverty_days)}
-    def daily_needs(self,c):
-        sc=self.supply_cfg(c);closed=self.sim.current_day(c)-1;t=self.tracker(c);A=self.Asset
-        for day in range(sc['last_closed_day']+1,closed+1):
-            acts=[(json.loads(d),json.loads(r)) for d,r in c.execute('select decision,result from sched_actions where tick_before>=? and tick_before<? and result is not null order by tick_before',(day*48,(day+1)*48)) if 'market_signal' in json.loads(d)]
-            if not acts:
-                # No observations: cannot call it a calm market day.
-                c.execute('update supply_config set last_closed_day=? where id=1',(day,));continue
-            recs=[];npcs={};L=self.Ledger()
-            for a,v in self.accounts(c).items():
-                ar=[(d,r) for d,r in acts if r['actor']==a];meal=sum(r['outcome']['status']=='completed' and r['selected']=='meal' for d,r in ar)
-                poverty=any(d['market_signal']['unaffordable'] for d,r in ar);unfilled=sum(r['selected']=='market:bid' and r['outcome']['status']=='unfilled' for d,r in ar)
-                # A day with an actual meal is not classified as a full missed meal day.
-                unmet=bool((poverty or unfilled) and not meal);rec={'actor':a,'observations':len(ar),'meal_count':meal,'unmet':int(unmet),'unaffordable':int(poverty and unmet),'unfilled':int(bool(unfilled) and unmet),'actual_failed_bid_count':unfilled}
-                recs.append(rec);key=str(a);L.open_account(key,{A.COIN:v['cash'],A.FOOD:v['food']})
-                # Reserved output at a processing site is not free transport backlog.
-                if ar:npcs[key]=N(id=key,account=key,site_account=key,traits=N(patience=2),history=[N(unmet={A.FOOD:rec['unmet']},unfilled={A.FOOD:rec['unfilled']},unaffordable={A.FOOD:rec['unaffordable']})])
-            L.seal();w=N(npcs=npcs,npcs_in_order=lambda:list(npcs.values()),ledger=L,tick=day,config=N(contracts=N(transport_backlog_days=2)),stats=[N(market={A.FOOD:N(unfilled=sum(r['unfilled'] for r in recs))},produced_by_site={})])
-            # NeedTracker uses only real observations; no independent economic tick or invented history.
-            # A missing NPC day is not a calm day for previously observed needs.
-            old={k:v for k,v in t.states.items() if k[0] not in npcs and k[0]!='transport'}
-            for k in old:t.states.pop(k)
-            t.update(w);persistent=[asdict(x) for x in t.persistent(w)];t.states.update(old)
-            payload=self.tracker_payload(t)
-            c.execute('update supply_tracker set payload=? where id=1',(dump(payload),))
-            c.execute('insert into supply_need_days values(?,?,?,?,?)',(day,dump({'actors':recs,'persistent':persistent,'partial_day':day==sc['installed_tick']//48}),t.poverty_days.get(A.FOOD,0),sum(1 for s in t.states.values() if s.active and s.subject in npcs),dump(payload)))
-            c.execute('update supply_config set last_closed_day=? where id=1',(day,))
-    def advance(self,c,n,sleep_actor=None,skip_actor=None):
-        super().advance(c,n,sleep_actor,skip_actor)
-        if self.supply_installed(c):self.collect_supply(c)
-    def step(self,c,action,actor=None,dc=12):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc)
-        self.collect_supply(c);self.procure(c);out=super().step(c,action,actor,dc)
-        self.daily_needs(c);self.check(c);return out
-    def check(self,c):
-        super().check(c)
-        if not self.supply_installed(c):return
-        cfg=self.cfg(c);sc=self.supply_cfg(c);recv=sc['receiving']
-        pending=val(c,"select count(*) from supply_orders where status in ('in_transit','quarantined')")
-        assert pending<=1
-        for r in c.execute('select x.*,t.status trade_status,t.amount_paid,t.buyer_enterprise_id,t.quantity actual_quantity,s.status ship_status,s.quantity cargo_quantity,s.arrived_day from supply_orders x join merchant_trade_contracts t on t.id=x.contract join commercial_shipments s on s.id=x.shipment'):
-            assert r['quantity']==r['actual_quantity']==r['cargo_quantity'] and r['buyer_enterprise_id']==recv
-            if r['status']=='allocated':assert r['trade_status']=='fulfilled' and r['ship_status']=='delivered' and r['allocated_tick']//48>=r['arrived_day'] and abs(r['amount_paid']-r['cost'])<1e-8
-            elif r['status']=='in_transit':assert r['ship_status'] in ('in_transit','stalled') and r['trade_status']=='in_transit' and abs(self.cash(c,recv)-r['cost'])<1e-8 and abs(self.qty(c,recv,2))<1e-8
-        if not pending:assert abs(self.cash(c,recv))<1e-8 and abs(self.qty(c,recv,2))<1e-8
-        assert not c.execute('select 1 from supply_listings s join merchant_offer_awareness a on a.offer_id=s.offer and a.enterprise_id=? where a.received_day!=s.arrival_day',(recv,)).fetchall()
-    def summary_supply(self,c):
-        out=self.summary_story(c);sc=self.supply_cfg(c);cfg=self.cfg(c)
-        out.update(supply_parent=sc['parent'],receiving=sc['receiving'],employer_cash=self.cash(c,cfg['employer']),employer_food=self.qty(c,cfg['employer'],2),raw_budget=self.raw_budget(c),listings=val(c,'select count(*) from supply_listings'),supplies=[dict(r) for r in c.execute('select x.*,s.status ship_status,s.started_day,s.arrived_day,t.status trade_status,t.amount_paid from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract order by x.contract')],need_days=[dict(r) for r in c.execute('select * from supply_need_days order by day')],aid=[dict(r) for r in c.execute('select * from supply_aid order by day,actor')]);return out
 
 def main(argv=None):
-    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
-    i=s.add_parser('install');i.add_argument('--base',required=True)
-    r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int)
-    s.add_parser('verify');a=p.parse_args(argv)
-    if a.cmd!='install' and Path(a.db).is_file():
-        with connect(a.db) as c:
-            command=_later_layer_command(c)
-            if command and command!='python -m rpg_world.economy':
-                p.error(f'Use {command} for this campaign; work CLI is disabled.')
-    w=WorkScheduler(a.sources)
-    if a.cmd=='install':
-        backup(a.base,a.db)
-        with connect(a.db) as c:w.install_work(c);print(dump(w.summary(c)))
-    elif a.cmd=='verify':
-        with connect(a.db) as c:w.check(c);print(dump(w.summary(c)))
-    elif a.cmd=='step':
-        with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,a.id,a.actor)))
-    else:
-        for i in range(a.count):
-            with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
+    from .runtime import scheduler_cli
+    return scheduler_cli(argv,{'work':WorkScheduler},default_layer='work')
+
+
+def material_aging_checkpoint(c):
+    """Read and validate the native-asset mapping and specialist checkpoint in SQL."""
+    if not c.in_transaction:raise ValueError('Material aging requires an active transaction')
+    c.execute('create table if not exists material_aging_state(id integer primary key check(id=1),payload text not null,sha256 text not null,world_time integer not null)')
+    c.execute('create table if not exists material_aging_assets(asset integer primary key references strategic_assets(id),instance text not null,native_instance text)')
+    if 'native_instance' not in {r[1] for r in c.execute('pragma table_info(material_aging_assets)')}:
+        c.execute('alter table material_aging_assets add column native_instance text')
+    prior=row(c,'select payload,sha256,world_time from material_aging_state where id=1')
+    if prior:assert sha(prior[0])==prior[1]
+    mapping={}
+    for asset,instance,native in c.execute('select asset,instance,native_instance from material_aging_assets'):
+        value=json.loads(native) if native is not None else instance
+        assert type(value) in (str,int) and str(value)==instance
+        mapping[asset]=value
+    assert prior or not mapping
+    return (json.loads(prior[0]) if prior else {},prior[2] if prior else None,mapping)
+
+
+def persist_material_aging(c,result,world_time,new_mapping=()):
+    """Validate and commit a native Genesis projection within the caller's transaction."""
+    _,prior_time,mapping=material_aging_checkpoint(c)
+    if prior_time is not None and world_time<prior_time:raise ValueError('Material aging cannot reverse time')
+    for asset,instance in dict(new_mapping).items():
+        assert asset not in mapping
+        assert row(c,'select 1 from strategic_assets where id=?',(asset,))
+        assert type(instance) in (str,int)
+        mapping[asset]=instance
+        c.execute('insert into material_aging_assets(asset,instance,native_instance) values(?,?,?)',(asset,str(instance),dump(instance)))
+    keys={str(value) for value in mapping.values()}
+    assert len(keys)==len(mapping), 'Multiple native assets share a specialist instance'
+    assert set(result['quality'])==keys, 'Incomplete or unexpected quality projection'
+    assert result['state'], 'Missing saved specialist state'
+    for asset,instance in mapping.items():
+        quality=result['quality'][str(instance)]
+        assert isinstance(quality,(int,float)) and not isinstance(quality,bool) and math.isfinite(quality) and 0<=quality<=100
+        c.execute('update strategic_assets set quality=? where id=?',(quality,asset))
+    payload=dump(result['state'])
+    c.execute('insert into material_aging_state values(1,?,?,?) on conflict(id) do update set payload=excluded.payload,sha256=excluded.sha256,world_time=excluded.world_time',(payload,sha(payload),world_time))
+    return result['quality']
 
 
 def advance_material_aging(c,worker,world_time,spawn=(),practices=()):
@@ -522,62 +481,45 @@ def advance_material_aging(c,worker,world_time,spawn=(),practices=()):
     Caller supplies an existing transaction and authoritative world time.
     Spawn entries use the native strategic asset ID as their stable ID.
     """
-    if not c.in_transaction:raise ValueError('Material aging requires an active transaction')
-    c.execute('create table if not exists material_aging_state(id integer primary key check(id=1),payload text not null,sha256 text not null,world_time integer not null)')
-    c.execute('create table if not exists material_aging_assets(asset integer primary key references strategic_assets(id),instance text not null)')
-    prior=row(c,'select payload,sha256,world_time from material_aging_state where id=1')
-    if prior:
-        assert sha(prior[0])==prior[1]
-        if world_time<prior[2]:raise ValueError('Material aging cannot reverse time')
-    mapping=dict(c.execute('select asset,instance from material_aging_assets'))
+    state,prior_time,mapping=material_aging_checkpoint(c)
+    if prior_time is not None and world_time<prior_time:raise ValueError('Material aging cannot reverse time')
+    spawn=list(spawn);assert len({item['id'] for item in spawn})==len(spawn)
     for item in spawn:
         assert item['id'] not in mapping
         assert row(c,'select 1 from strategic_assets where id=?',(item['id'],))
-    result=worker('material_aging',dict(state=json.loads(prior[0]) if prior else {},time=world_time,spawn=list(spawn),practices=list(practices),instances=list(mapping.values())))
-    for asset,instance in result['spawned'].items():
-        c.execute('insert into material_aging_assets values(?,?)',(int(asset),str(instance)))
-        mapping[int(asset)]=str(instance)
-    for asset,instance in mapping.items():
-        c.execute('update strategic_assets set quality=? where id=?',(result['quality'][str(instance)],asset))
-    payload=dump(result['state'])
-    c.execute('insert into material_aging_state values(1,?,?,?) on conflict(id) do update set payload=excluded.payload,sha256=excluded.sha256,world_time=excluded.world_time',(payload,sha(payload),world_time))
-    return result['quality']
+    result=worker('material_aging',dict(state=state,time=world_time,spawn=spawn,practices=list(practices),instances=list(mapping.values())))
+    assert set(result['spawned'])=={str(item['id']) for item in spawn}
+    return persist_material_aging(c,result,world_time,{int(asset):instance for asset,instance in result['spawned'].items()})
 
 
-def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,buyer,offer,members,votes,target_stock=5):
+def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,buyer,offer,members,votes,target_stock=5,*,balance_policy="strict",after_trade=None):
     """Recover the council-gated native trade and independent conservation check.
 
     The caller owns action receipts and the surrounding transaction.
     """
     if not c.in_transaction:raise ValueError('Settlement requires an active transaction')
     if seller==buyer:raise ValueError('Distinct enterprises required')
+    if balance_policy not in ('strict','truncate'):raise ValueError('Council ledger requires whole-unit policy')
     ids=(seller,buyer)
-    def balances():
-        result={}
-        for i in ids:
-            cash=val(c,'select cash from civilian_enterprises where id=?',(i,))
-            food=val(c,'select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(i,))
-            if cash!=int(cash) or food!=int(food):raise ValueError('Fractional balances require conversion')
-            result[str(i)]={'coin':int(cash),'food':int(food)}
-        return result
+    def balances():return procurement_balances(c,ids,policy=balance_policy)
     before=balances()
     ledger=ledger_type()
     for i,b in before.items():ledger.open_account(i,{asset_type(k):v for k,v in b.items()})
     ledger.seal()
     vote=worker('council_vote',dict(members=members,votes=votes))
     price=val(c,'select unit_price from merchant_trade_offers where id=?',(offer,))
-    if price<=0 or price!=int(price):raise ValueError('Invalid whole-unit price')
+    if price<=0 or (balance_policy!='truncate' and price!=int(price)):raise ValueError('Invalid whole-unit price')
+    if int(price)<=0:raise ValueError('Invalid whole-unit price')
     price=int(price)
-    qty=min(max(0,target_stock-before[str(buyer)]['food']),before[str(seller)]['food'],before[str(buyer)]['coin']//price)
+    need=procurement_shortfall(before,seller,buyer,price,target_stock)
+    qty=min(need['gap'],before[str(seller)]['food'],need['affordable'])
     cid=None
     if vote=='adopted' and qty:
-        ledger.transfer(str(buyer),str(seller),asset_type.COIN,qty*price,tick=day,reason=key)
-        ledger.transfer(str(seller),str(buyer),asset_type.FOOD,qty,tick=day,reason=key)
-        cid=merchant.create_trade_contract(c,buyer,offer,qty,metadata={'council_receipt':key})
-        merchant.dispatch_trade_contract(c,cid)
-        assert val(c,'select status from merchant_trade_contracts where id=?',(cid,))=='fulfilled'
+        project_ledger_purchase(ledger,asset_type,str(buyer),str(seller),qty,qty*price,tick=day,reason=key)
+        cid=settle_native_trade(c,merchant,buyer,offer,qty,{'council_receipt':key})
+        if after_trade is not None:after_trade(cid)
     after=balances()
-    assert after=={str(i):{k:ledger.balance(str(i),asset_type(k)) for k in ('coin','food')} for i in ids}
+    verify_procurement_ledger(after,ledger,asset_type,ids)
     assert all(sum(b[k] for b in before.values())==sum(b[k] for b in after.values()) for k in ('coin','food'))
     return dict(day=day,vote=vote,quantity=qty if cid else 0,contract=cid,before=before,after=after,price=price)
 
@@ -597,56 +539,92 @@ def metallurgy_order(c,craft,site,recipe,day,spec):
 
 def metallurgy_progress(c,order):
     status=row(c,'select status,blocked_reason from craft_production_orders where id=?',(order,))
-    return dict(order=order,status=status[0],blocked_reason=status[1],consumed=val(c,'select coalesce(sum(quantity_consumed),0) from craft_input_reservations where order_id=?',(order,)),produced=val(c,'select coalesce(sum(quantity),0) from craft_output_lots where order_id=?',(order,)))
+    return dict(order=order,status=status[0],blocked_reason=status[1],**production_totals(c,order,zero_missing=True))
 
 
-def competing_buyer_scores(runtime,character,world,memory,offers):
+def buyer_offer_scores(score,character,world,memory,offers):
     """Recover loyalty versus financial pressure as native Aevum scoring."""
     from .characters import partner_expectation
     scores=[]
     for target,price in offers:
         projected={**character,'activity_preferences':{**character['activity_preferences'],'socialize':100*partner_expectation(memory,target)}}
         action={'name':str(target),'action_type':'socialize','satisfies':{'connection':40,'hunger':price*4}}
-        scores.append((runtime.score_action(projected,world,action),target,price))
-    return sorted(scores,reverse=True)
+        scores.append((score(projected,world,action),target,price))
+    return scores
 
 
 def competitive_procurement(c,opportunity,proposer,winner,contract_id,quantity,reward,good):
     """Present a native procurement proposal; acceptance remains a separate action."""
     if not c.in_transaction:raise ValueError('Procurement requires an active transaction')
     if winner is None:return None
-    if quantity<=0 or reward<0:raise ValueError('Invalid procurement terms')
-    pid=opportunity.create_proposal(c,proposer,'commission','trade',f'Competitive procurement {contract_id}',target_actor_id=winner,metadata={'external_contract':contract_id,'quantity':quantity,'reward':reward})
-    opportunity.add_term(c,pid,'supply_commitment',value={'quantity':quantity,'good':good,'external_contract':contract_id})
-    iid=opportunity.present_proposal(c,pid)
+    pid=post_external_procurement(c,opportunity,proposer,winner,contract_id,quantity,reward,label='Competitive procurement')
+    iid=present_procurement(c,opportunity,pid,contract_id,quantity,good)
     return dict(proposal=pid,interaction=iid,actor=winner)
+
+
+def reservation_operation(economy,operate,actor,process,tick,kind,target,quantity,end):
+    """Apply one native PopSim reservation with the caller's original interval."""
+    return operate(economy,str(actor),process,tick,{'kind':'reserve','version':1,
+        'terms':{'kind':kind,'target':target,'quantity':quantity,'start':tick,'end':end}})
 
 
 def reserve_procurement(economy,operate,actor,process,stock,quantity,tick,end):
     """Recover native PopSim time and stock reservations as one staged operation."""
     from copy import deepcopy
-    if quantity<=0 or end<=tick:raise ValueError('Invalid reservation')
+    if not math.isfinite(quantity) or quantity<=0 or end<=tick:raise ValueError('Invalid reservation')
     staged=deepcopy(economy)
     for kind,target,qty in [('time',str(actor),1),('stock',stock,quantity)]:
-        operate(staged,str(actor),process,tick,{'kind':'reserve','version':1,'terms':{'kind':kind,'target':target,'quantity':qty,'start':tick,'end':end}})
+        reservation_operation(staged,operate,actor,process,tick,kind,target,qty,end)
     return staged
 
 
-def reconcile_procurement(c,contract_status):
+def reject_reservation_conflicts(economy,operate,conflict_type,actor,process,tick,end,requests,*,snapshot=None):
+    """Verify each competing reservation is refused without modifying its projection."""
+    from copy import deepcopy
+    if snapshot is None:snapshot=lambda e:deepcopy(e.reservations)
+    before=snapshot(economy);failures=[]
+    for kind,target,quantity in requests:
+        try:
+            reservation_operation(economy,operate,actor,process,tick,kind,target,quantity,end)
+        except conflict_type as ex:
+            assert snapshot(economy)==before
+            failures.append(str(ex))
+        else:raise AssertionError('conflict admitted')
+    return failures
+
+
+def historical_reservation_probe(c,actor,seller,buyer,ct,day,before):
+    """Historical speculative local reservation and conflict checks, not an SQL trade."""
+    from copy import deepcopy
+    from popsim.resources import Economy
+    from popsim.primitives import operate,DomainConflict,available
+    a=str(actor)
+    loc=str(val(c,'select current_location_id from actors where id=?',(actor,)))
+    assert loc==str(val(c,'select location_id from civilian_enterprises where id=?',(buyer,)))
+    key=f'food:{seller}'
+    e=local_stock_projection(Economy,a,loc,key,before[str(seller)]['food'])
+    tick=day*48
+    e=reserve_procurement(e,operate,a,ct.id,key,ct.qty,tick,tick+1)
+    failures=reject_reservation_conflicts(e,operate,DomainConflict,a,'competing',tick,tick+1,
+        [('time',a,1),('stock',key,e.holdings[key]['quantity'])])
+    assert available(e,key)==before[str(seller)]['food']-ct.qty
+    return e,dict(actor=actor,tick=tick,reservations=deepcopy(e.reservations),rejected=failures)
+
+
+def reconcile_procurement(c,contract_status,*,retire_nonopen=False):
     """Retire stale native drafts without changing accepted or fulfilled agreements."""
     if not c.in_transaction:raise ValueError('Reconciliation requires an active transaction')
     changes=[]
     for pid,cid in c.execute("select id,json_extract(metadata_json,'$.external_contract') from opportunity_proposals where status='draft' and json_extract(metadata_json,'$.external_contract') is not null order by id").fetchall():
         external=contract_status(cid)
-        if external in ('accepted','fulfilled','expired','cancelled','failed'):
+        if (external!='open' if retire_nonopen else external in ('accepted','fulfilled','expired','cancelled','failed')):
             c.execute("update opportunity_proposals set status='expired' where id=? and status='draft'",(pid,))
             changes.append(dict(proposal=pid,contract=cid,status=external))
     return changes
 
 
 def restore_reservations(c,economy_type,tick):
-    """Restore the shared native reservation projection, including pending conflicts."""
-    from .state import sha
+    """Restore the optional PopSim reservation projection, not native stock."""
     if not row(c,"select 1 from sqlite_master where type='table' and name='procurement_reservations'"):return economy_type()
     saved=row(c,'select tick,payload,sha256 from procurement_reservations where id=1')
     if saved is None:return economy_type()
@@ -655,19 +633,21 @@ def restore_reservations(c,economy_type,tick):
 
 
 def persist_reservations(c,economy,tick):
-    """Persist native PopSim state atomically with the authoritative transaction."""
-    from .state import sha
+    """Persist optional PopSim projection state in the caller's world transaction."""
     if not c.in_transaction:raise ValueError('Reservation persistence requires an active transaction')
     c.execute('create table if not exists procurement_reservations(id integer primary key check(id=1),tick integer not null,payload text not null,sha256 text not null)')
-    prior=row(c,'select tick from procurement_reservations where id=1')
-    if prior and prior[0]>tick:raise ValueError('Reservation clock reversal')
+    prior=row(c,'select tick,payload,sha256 from procurement_reservations where id=1')
+    if prior:
+        if prior[0]>tick:raise ValueError('Reservation clock reversal')
+        if sha(prior[1])!=prior[2]:raise ValueError('Invalid reservation checkpoint')
     payload=dump(asdict(economy))
     c.execute('insert into procurement_reservations values(1,?,?,?) on conflict(id) do update set tick=excluded.tick,payload=excluded.payload,sha256=excluded.sha256',(tick,payload,sha(payload)))
 
 
-def expire_reservations(economy,tick):
+def expire_reservations(economy,tick,*,preserve_order=False):
     """Recover expiry at the authoritative tick, without advancing time."""
-    expired=sorted(k for k,v in economy.reservations.items() if v['end']<=tick)
+    expired=[k for k,v in economy.reservations.items() if v['end']<=tick]
+    if not preserve_order:expired.sort()
     for key in expired:del economy.reservations[key]
     return expired
 
@@ -722,30 +702,200 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day):
     return {'status':'in_progress','order':order,'contract':cid,'wages_paid':0}
 
 
-def reconcile_supply_shipments(runtime,c):
-    """Reconcile native regional shipments against actual payment and cargo state."""
-    cfg=runtime.cfg(c);sc=runtime.supply_cfg(c);recv=sc['receiving'];em=cfg['employer'];day=runtime.sim.current_day(c)
-    for r in c.execute("""select x.*,s.status ship_status,s.arrived_day,t.status trade_status,t.amount_paid
-      from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract
-      where x.status='in_transit' order by x.contract""").fetchall():
-        if r['ship_status']=='delivered' and r['trade_status']=='fulfilled':
-            assert r['arrived_day']<=day and abs(r['amount_paid']-r['cost'])<1e-8 and abs(runtime.cash(c,recv))<1e-8
-            assert abs(runtime.qty(c,recv,2)-r['quantity'])<1e-8
-            # Exactly the paid, physically delivered ordinary grain is reclassified as unsorted.
-            before=runtime.raw_available(c);runtime.stock(c,recv,2,-r['quantity']);runtime.stock(c,em,cfg['raw_good'],r['quantity'])
-            c.execute("update supply_orders set status='allocated',allocated_tick=? where contract=?",(runtime.clock(c),r['contract']))
-            runtime.supply_event(c,'allocated',r['contract'],{'quantity':r['quantity'],'native_arrived_day':r['arrived_day'],'native_paid':r['amount_paid'],'raw_before':before,'raw_after':runtime.raw_available(c),'conserved':True})
-        elif r['ship_status'] in ('cancelled','lost'):
-            # Native cancellation/loss must not become food. Refund any untouched reserve.
-            assert abs(runtime.qty(c,recv,2))<1e-8
-            if runtime.cash(c,recv)>0:runtime.move_money(c,recv,em,runtime.cash(c,recv),'supply_reserve_return',r['contract'])
-            c.execute("update merchant_trade_contracts set status='cancelled' where id=? and status in ('accepted','in_transit')",(r['contract'],))
-            c.execute('update supply_orders set status=? where contract=?',(r['ship_status'],r['contract']))
-            runtime.supply_event(c,r['ship_status'],r['contract'],{'not_allocated':True,'cargo_status':r['ship_status']})
-        elif r['trade_status']=='breached' or r['ship_status']=='delivered':
-            # Native late-delivery breach requires restitution resolution, not invented payment.
-            c.execute("update supply_orders set status='quarantined' where contract=?",(r['contract'],))
-            runtime.supply_event(c,'quarantined',r['contract'],{'native_trade':r['trade_status'],'native_cargo':r['ship_status'],'not_allocated':True})
+
+
+
+
+def historical_market_stat(Asset,price,unfilled=0):
+    return N(market={Asset.FOOD:N(unfilled=unfilled)},produced_by_site={},produced={},prices={Asset.FOOD:price})
+
+
+def historical_need_world(npcs,stats,ledger,tracker,balances,day,price,Asset,Profession):
+    """Common historical Questless need projection, never authoritative world state."""
+    cfg=N(transport_backlog_days=2,max_open=10,max_new_per_tick=2,npc_premium=1.,
+          town_max_share=1.,urgency_step=0.,max_urgency=1.,min_reward=1,deadline_days=7,
+          caravan_days=1,resolve_days=2,cooldown_days=2)
+    return N(tick=day,npcs={n.id:n for n in npcs},npcs_in_order=lambda:npcs,npcs_by_profession=lambda x:[],
+             stats=stats,config=N(contracts=cfg,professions={Profession.MERCHANT:N(equipment=None,crafts_per_day=0)},
+                                  needs=N(food_per_day=1)),ledger=ledger,needs=tracker,guilds={},
+             modifiers=N(shocks=[]),unit_price=lambda g:price,state_hash=lambda:sha(json.dumps(balances,sort_keys=True)))
+
+
+def historical_procurement_world(before, ids, price, d):
+    """Build the historical Questless projection; native balances remain authoritative."""
+    from questless.contracts.needs import NeedTracker
+    from questless.contracts.engine import ContractBoard
+    from questless.sim.ledger import Asset, Ledger
+    from questless.sim.entities import ESCROW, TOWN, OUTSIDE, Profession
+    ledger=Ledger()
+    for i in (ESCROW,TOWN,OUTSIDE):ledger.open_account(i,{})
+    for i,b in before.items():ledger.open_account(i,{Asset(k):v for k,v in b.items()})
+    ledger.seal()
+    npc=[N(id=i,account=i,site_account=i,history=[],traits=N(patience=2,stock_days=6),
+           profession=Profession.MERCHANT,guild_id=None,name=i) for i in ids]
+    tracker=NeedTracker();board=ContractBoard()
+    blank=historical_market_stat(Asset,price)
+    w=historical_need_world(npc,[blank]*(d+1),ledger,tracker,before,d,price,Asset,Profession)
+    return w, board, tracker, ledger, npc
+
+def historical_procurement_observation(w, board, tracker, npc, ids, price, tick, current, blocked):
+    """Generate one historical market observation without advancing native time."""
+    from questless.sim.ledger import Asset
+    from questless.contracts.engine import ContractTickReport
+    from questless.contracts.validation import check_board
+    w.tick=tick;gap=max(0,6-current[ids[1]]['food']);unfilled=min(gap,current[ids[1]]['coin']//price) if blocked else 0
+    for n in npc:n.history.append(N(unmet={Asset.FOOD:gap if n.id==ids[1] else 0},unfilled={Asset.FOOD:unfilled if n.id==ids[1] else 0},unaffordable={},produced={},idle=0))
+    stat=historical_market_stat(Asset,price,unfilled);w.stats=w.stats[:tick]+[stat];tracker.update(w);report=ContractTickReport();board.generate(w,report);check_board(w,board);return asdict(report)
+
+
+def __getattr__(name):
+    # Historical callers may still import these supply symbols from economy.
+    if name in ('RegionalSupplyOperations','SUPPLY_PARENT','SUPPLY_SCHEMA','reconcile_supply_shipments'):
+        from . import supply
+        return getattr(supply,name)
+    raise AttributeError(name)
+
+
+def persist_historical_board(c,day,snapshot,*,mode):
+    """Serialize the trusted legacy board tuple and checksum at the native day."""
+    import pickle
+    blob=pickle.dumps(snapshot,protocol=4)
+    if mode=='insert':
+        c.execute('insert into integration_questless values(?,?,?)',(day,blob,sha(blob)))
+    elif mode=='replace':
+        c.execute('update integration_questless set day=?,snapshot=?,sha256=?',(day,blob,sha(blob)))
+    else:raise ValueError('Unknown board snapshot mode')
+    return len(blob)
+
+
+def local_stock_projection(economy_type,actor,location,key,quantity,*,resource='food'):
+    """Construct the specialist reservation view from caller-supplied native stock."""
+    e=economy_type();actor=str(actor);location=str(location)
+    e.positions[actor]={'node':location}
+    e.holdings[key]={'id':key,'owner':actor,'quantity':quantity,'resource':resource,'location':location,'carrier':None}
+    return e
+
+
+def post_external_procurement(c,opportunity,proposer,target,contract_id,quantity,reward,*,label):
+    """Project a specialist contract into a native draft. No acceptance or trade."""
+    if quantity<=0 or reward<0:raise ValueError('Invalid procurement terms')
+    return opportunity.create_proposal(c,proposer,'commission','trade',f'{label} {contract_id}',
+        target_actor_id=target,metadata={'external_contract':contract_id,'quantity':quantity,'reward':reward})
+
+
+def present_procurement(c,opportunity,proposal,contract_id,quantity,good):
+    """Add the external supply obligation and present the existing native draft."""
+    if quantity<=0:raise ValueError('Invalid procurement quantity')
+    opportunity.add_term(c,proposal,'supply_commitment',value={'quantity':quantity,'good':good,'external_contract':contract_id})
+    return opportunity.present_proposal(c,proposal)
+
+
+def open_procurement_contracts(contracts,*,good='food'):
+    return [ct for ct in contracts if str(ct.status)=='open' and str(ct.good)==good]
+
+
+def advance_quest_projection(c,quest,simulation,days=1,*,single_step=False):
+    """Advance an independent historical projection in lockstep with native time.
+
+    The projection is not a source of native inventory or campaign time.
+    """
+    if days<=0 or (single_step and days!=1):raise ValueError('Invalid projection interval')
+    start=simulation.current_day(c);offset=start-quest.day
+    if single_step:quest.step()
+    else:quest.step(days)
+    simulation.advance_connection(c,days)
+    end=simulation.current_day(c)
+    assert end==start+days==quest.day+offset
+    return end
+
+
+def save_quest_projection(quest,factory,path):
+    """Save the legacy projection and verify the native specialist state hash."""
+    quest.save(path)
+    assert factory.load(path).summary()['state_hash']==quest.summary()['state_hash']
+    return path.read_bytes()
+
+
+def advance_procurement_projection(c,quest,simulation,contract_id,quantity,*,good='food'):
+    day=advance_quest_projection(c,quest,simulation,single_step=True)
+    if str(quest.contract(contract_id).status)=='accepted' and quest.player()['goods'].get(good,0)>=quantity:
+        quest.deliver(contract_id)
+    return day
+
+
+def project_procurement_terminal(c,proposal,status,day,*,draft_expiry_only=False):
+    """Legacy external terminal status synchronization for mapped proposals only.
+
+    No specialist delivery is treated as a native economic settlement.
+    """
+    if status=='expired' and draft_expiry_only:
+        c.execute("update opportunity_proposals set status='expired' where id=? and status='draft'",(proposal,))
+    elif status in ('expired','fulfilled'):
+        c.execute("update opportunity_proposals set status=?,fulfilled_day=case when ?='fulfilled' then ? else fulfilled_day end where id=? and status!=?",(status,status,day,proposal,status))
+    if status=='fulfilled':
+        c.execute("update opportunity_agreements set status='fulfilled',end_day=? where proposal_id=? and status='active'",(day,proposal))
+
+
+def procurement_shortfall(balances,seller,buyer,price,target):
+    """Derive need, affordability and missing supply from observed native balances."""
+    if price<=0 or target<0:raise ValueError('Invalid need projection')
+    b=balances[str(buyer)]
+    gap=max(0,target-b['food']);affordable=int(b['coin']//price)
+    return dict(gap=gap,affordable=affordable,unaffordable=max(0,gap-affordable),
+                unfilled=max(0,min(gap,affordable)-balances[str(seller)]['food']))
+
+
+
+
+def register_craft_order(c,craft,civilian,day,enterprise,good,key,name,inputs,quantity,*,output_quantity=None,capacity=300,efficiency=100,skilled_labor=100):
+    """Register a caller-described production recipe/site and submit native order."""
+    inputs=list(inputs)
+    if not math.isfinite(quantity) or quantity<=0 or any(not math.isfinite(units) or units<=0 for _,_,units in inputs):raise ValueError('Invalid production quantities')
+    if output_quantity is not None and (not math.isfinite(output_quantity) or output_quantity<=0):raise ValueError('Invalid recipe output')
+    options={} if output_quantity is None else {'output_quantity':output_quantity}
+    rid=craft.create_recipe(c,key,name,good,**options)
+    for material,group,units in inputs:
+        craft.add_recipe_input(c,rid,material,group_key=group,units_per_batch=units)
+    site=civilian.add_production_site(c,enterprise,good,capacity_per_30=capacity,efficiency=efficiency,skilled_labor=skilled_labor)
+    craft.bind_recipe_to_site(c,site,rid)
+    oid=craft.create_production_order(c,site,quantity,recipe_id=rid)
+    craft.process_order(c,oid,day)
+    return oid
+
+
+def production_totals(c,order,*,zero_missing=False):
+    """Read native receipt amounts; legacy reports distinguish NULL from zero."""
+    consumed=val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(order,))
+    produced=val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))
+    return dict(consumed=(consumed if consumed is not None or not zero_missing else 0),
+                produced=(produced if produced is not None or not zero_missing else 0))
+
+
+def register_aging_assets(c,opportunity,spawned,specifications):
+    """Map specialist instances to native strategic asset IDs without aliasing."""
+    assert set(spawned)=={str(spec['id']) for spec in specifications}
+    mapping={}
+    for spec in specifications:
+        instance=spawned[str(spec['id'])]
+        options=dict(spec['options'])
+        options['metadata']={**options.get('metadata',{}),'aging_instance':instance}
+        asset=opportunity.register_asset(c,spec['kind'],spec['name'],**options)
+        assert asset not in mapping
+        mapping[asset]=instance
+    assert len({str(x) for x in mapping.values()})==len(mapping)
+    return mapping
+
+
+def native_asset_quality_search(c,opportunity,actor,kind,mapping,*,minimum_quality):
+    """Query native searchable assets; check mapped quality against the threshold."""
+    sid=opportunity.create_search(c,actor,'asset',kind,min_quality=minimum_quality)
+    found=opportunity.discover_search(c,sid)
+    quality=dict(c.execute('select name,quality from strategic_assets where id in ('+
+                          ','.join('?' for _ in mapping)+')',tuple(mapping)))
+    assert len(quality)==len(mapping)
+    eligible=[r['name'] for r in found]
+    assert all(quality[name]>=minimum_quality for name in eligible if name in quality), 'Native search returned below-threshold fixture asset'
+    return quality,eligible
 
 
 if __name__=='__main__':main()

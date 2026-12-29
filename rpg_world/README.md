@@ -1,6 +1,6 @@
 # Canonical runtime candidate
 
-First source-preserving extraction from migration/recovered. State helpers and character projections are shared; the historical scheduler inheritance and checkpoint guards remain. `information.py` temporarily contains regional supply and news layers to preserve dependency order without extra modules. Run `python -m rpg_world --help` with required dependencies installed. Not yet fully qualified; reviewed originals are preserved under finished-migration. Historical checkpoint and exact upstream sources are required for gameplay.
+First source-preserving extraction from migration/recovered. State helpers and character projections are shared; the historical scheduler inheritance and checkpoint guards remain. `supply.py` contains regional supply; `information.py` contains the news layer and imports the supply scheduler. The original dependency and scheduler order are preserved. `world.py` contains explicit native population, building-import and political-process operations. These are callable adapters, not automatically scheduled external simulations. Run `python -m rpg_world --help` with required dependencies installed. Not yet fully qualified; reviewed originals are preserved under finished-migration. Historical checkpoint and exact upstream sources are required for gameplay.
 
 For the historical five-day meal verification, use an already installed
 scheduler-only checkpoint (not a later work/story/supply/news checkpoint):
@@ -138,3 +138,41 @@ python -m tests.native_news --sources SRC --base SUPPLY.db --db NEWS.db --result
 
 It uses the same disposable-checkpoint and report protections as the
 story and supply verifiers, separate from routine unittest discovery.
+
+## Runtime consolidation boundary (pass 83)
+
+All 32 consolidation candidates have been individually reviewed against the
+12 canonical Python files. See the
+[progress ledger](../docs/evidence/runtime-consolidation-progress.json)
+for the shared operation locations and the remaining diagnostic logic.
+Historical scenario drivers, benchmark policies and qualification checks
+remain in migration/consolidated. An extracted callable is not necessarily
+a scheduled autonomous action; the existing scheduler layering remains in
+place, and native integration and retirement require exact-source evidence.
+
+## Shared runtime audit (pass 84)
+
+The [wiring audit](../docs/evidence/runtime-wiring-audit-pass84.md) distinguishes
+scheduler-action reference paths from other runtime entrypoints, isolated
+worker modes, candidate diagnostics and helpers with no detected reference.
+All scheduler layers now share one CLI dispatcher while preserving their
+existing commands and verification guards. Benchmark-only forwarding
+wrappers without repository callers were removed; the corresponding
+`upstream.run_worker` modes and historical benchmark CLI remain available.
+
+## Shared economic operations (pass 85)
+
+See the [procurement and settlement audit](../docs/evidence/runtime-wiring-audit-pass85.md).
+Active and historical paths now share stock reads, native trade dispatch, local seller
+eligibility, comparison ledger receipts, staged reservations and competitive proposal
+helpers where their policies coincide. No specialist projection creates native stock or
+settles an independent authoritative transaction. Reservation checkpoint and competitive
+proposal interfaces are explicit, not newly scheduled autonomous actions.
+
+## Shared information operations (pass 86)
+
+See the [information and investigation audit](../docs/evidence/runtime-wiring-audit-pass86.md).
+Native evidence publication, actor-specific map verification, room sight and investigation
+scoring share underlying operations while preserving provenance and legacy tie policies.
+Scheduler retries reuse the saved decision instead of rescoring. Anonymous mission worker
+modes share assignment without introducing a new scheduler or authoritative state.

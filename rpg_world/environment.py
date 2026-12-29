@@ -4,14 +4,56 @@ are authoritative; SQLite owns all facts, perceptions, maps, decisions and recei
 """
 from __future__ import annotations
 import math
-import argparse, ast, json, random, sys
+import argparse, json, sys
 from pathlib import Path
 from types import SimpleNamespace as N
-from unittest.mock import patch
 
-from .characters import CharacterOperations
-from .upstream import source, run_worker
+from .characters import CharacterOperations, advance_actor_minds
+from .world import register_site_layout
+from .upstream import source, run_worker,load_cartography_api,seeded_cartography,object_codes_from_source
 from .state import dump, sha, digest, row, val, data, connect, backup, integrity
+
+def navigation_mask(layout, denied_rooms):
+    """Build the historical x/y walkability grid, excluding denied room indices."""
+    import numpy as np
+    mask = np.isin(np.array(layout['tiles']).T, [8,14,20,21,22,49,50,57,58,59]).astype(np.int16)
+    for index in denied_rooms:
+        g = layout['rooms'][index]
+        mask[g['x']:g['x']+g['w'], g['y']:g['y']+g['h']] = 0
+    return mask
+
+
+def actor_navigation_mask(layout, rows, actor):
+    """Apply only denied rooms belonging to the specified historical actor."""
+    return navigation_mask(layout, (row['room'] for row in rows
+        if row['actor'] == actor and not row['permitted']))
+
+
+def public_room_mask(layout):
+    return navigation_mask(layout, (i for i, room in enumerate(layout['rooms'])
+        if room['room_type'] not in ('common_room', 'entry_hall', 'stairwell')))
+
+
+
+def verified_public_room_mask(raw,expected):
+    """Reject a layout revision before constructing a walkable public-space mask."""
+    assert sha(raw)==expected
+    return public_room_mask(json.loads(raw))
+
+
+def validate_navigation_path(mask,start,path,*,destination=None,allow_diagonal=False):
+    """Reject discontinuous or blocked movement before committing it."""
+    old=tuple(start)
+    for point in path:
+        q=tuple(point)
+        assert len(q)==2 and all(0<=x<y for x,y in zip(q,mask.shape))
+        delta=[abs(i-j) for i,j in zip(q,old)]
+        assert mask[q] and (max(delta) if allow_diagonal else sum(delta))==1
+        old=q
+    if destination is not None:
+        assert old==tuple(destination)
+    return old
+
 
 SCHEMA="""
 create table if not exists explore_clock(id integer primary key check(id=1),tick integer not null);
@@ -42,6 +84,18 @@ class RegionalNavigation:
         assert current==target
         return {'days':clock-day,'legs':legs}
 
+def exploration_trace(c,run,source,recipient,site,request,tick,clock):
+    """Open a run receipt and return common stage/result writers."""
+    c.execute('insert into explore_runs values(?,?,?,?,?,?,null)',(run,source,recipient,site,dump(request),tick))
+    def stage(name,payload):
+        seq=val(c,'select count(*) from explore_stages where run=?',(run,))
+        c.execute('insert into explore_stages values(?,?,?,?)',(run,seq,name,dump(payload)))
+    def finish(status,**more):
+        result=dict(run=run,status=status,tick_before=tick,tick_after=clock(c),**more)
+        c.execute('update explore_runs set result=? where id=?',(dump(result),run));return result
+    return stage,finish
+
+
 class Loop:
     def __init__(self,sources):
         self.sources=Path(sources).resolve()
@@ -61,14 +115,8 @@ class Loop:
         from rumor_engine import Rumor
         import items
         self.api=N(**locals())
-        self.maps={'random':random,'items':items}
-        tree=ast.parse((repo('Adventure-*')/'entities.py').read_text())
-        for name in ['create_map','get_map_value']:
-            node=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name==name)
-            exec(compile(ast.Module(body=[node],type_ignores=[]),'upstream Adventure','exec'),self.maps)
-        settings=ast.parse((repo('autonomous_world-*')/'game/settings.py').read_text())
-        names={'TABLE','BED','CHEST','FIREPLACE','THRONE','BOOKSHELF','BARREL','ANVIL','FORGE_FIRE','FOUNTAIN','PILLAR','ALTAR'}
-        self.object_codes={n.value.value:n.targets[0].id for n in settings.body if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in names and isinstance(n.value,ast.Constant)}
+        self.maps=load_cartography_api(repo('Adventure-*'),filename='upstream Adventure',insert_path=False)
+        self.object_codes=object_codes_from_source((repo('autonomous_world-*')/'game/settings.py').read_text())
     def witness_account(self,original,**parameters):
         return self.worker('witness',dict(operation='transmit',original=original,parameters=parameters))
 
@@ -91,17 +139,13 @@ class Loop:
         day=val(c,'select current_day from world_state') if 'current_day' in [r[1] for r in c.execute('pragma table_info(world_state)')] else row(c,'select * from world_state')[2]
         layout=self.worker('layout',{'name':'Mornlight inn (reconstruction)','seed':42})
         raw=dump(layout)
-        site=c.execute("insert into locations(name,kind,parent_location_id,notes) values(?,?,?,?)",('Mornlight inn (reconstruction)','site',parent,raw)).lastrowid
+        site=register_site_layout(c,parent,'Mornlight inn (reconstruction)',raw)
         route={'inn-road':{'from':str(parent),'to':str(site),'metres':100,'open':True}}
         c.execute('insert into explore_sites values(?,?,?,?)',(site,sha(raw),dump(dict(owner=None,hours=[0,23])),dump(route)))
-        for i,g in enumerate(layout['rooms']):
-            assert all(i in layout['rooms'][j]['connected_to'] for j in g['connected_to'])
+        for i,g in validated_rooms(layout):
             c.execute('insert into explore_rooms values(?,?,?)',(site,i,dump(g)))
-        for y,tiles in enumerate(layout['tiles']):
-            for x,t in enumerate(tiles):
-                if t in self.object_codes:
-                    rooms=self.rooms_at(layout,(x,y))
-                    if len(rooms)==1: c.execute('insert into explore_objects values(?,?,?,?,?,?)',(site,f'{site}:0:{x}:{y}',rooms[0],x,y,self.object_codes[t]))
+        for rid,x,y,kind in layout_objects(layout['tiles'],list(enumerate(layout['rooms'])),self.object_codes,strict=False):
+            c.execute('insert into explore_objects values(?,?,?,?,?,?)',(site,f'{site}:0:{x}:{y}',rid,x,y,kind))
         c.execute('insert into explore_clock values(1,?)',(int(day)*48+18,))
         for actor in (source,recipient):
             # Explicit scenario fixture, not recovered character needs.
@@ -113,34 +157,21 @@ class Loop:
         old=self.clock(c);new=old+n
         if new//48!=old//48: raise ValueError('Day boundary requires full campaign scheduler; no silent clock divergence.')
         c.execute('update explore_clock set tick=?',(new,))
-        for a,p in c.execute('select actor,payload from explore_minds').fetchall():
-            ch=json.loads(p);self.api.apply_awake_need_drift(ch,n/2);c.execute('update explore_minds set payload=? where actor=?',(dump(ch),a))
+        advance_actor_minds(c,n,self.api.apply_awake_need_drift)
     def layout(self,c,site):
         raw=val(c,'select notes from locations where id=?',(site,)); h=val(c,'select layout_hash from explore_sites where site=?',(site,))
         if sha(raw)!=h: raise ValueError('World layout changed; reproject and invalidate stale maps before moving.')
         return json.loads(raw)
-    @staticmethod
-    def rooms_at(layout,xy):
-        x,y=xy;return [i for i,g in enumerate(layout['rooms']) if g['x']<=x<g['x']+g['w'] and g['y']<=y<g['y']+g['h']]
     def mask(self,c,site,actor,layout):
-        import numpy as np
         policy=data(c,'select policy from explore_sites where site=?',(site,))
-        prop={'id':str(site),'kind':'building','owner_eid':policy['owner'],'x':0,'y':0,'z':0,'metadata':{'archetype':'tavern','public':True,'access_controller_hours':policy['hours'],'footprint':{'left':0,'top':0,'right':layout['width']-1,'bottom':layout['height']-1}}}
+        prop=property_projection(str(site),policy['owner'],policy['hours'],layout)
         rows=self.worker('access',dict(layout=layout,prop=prop,actor=actor,hour=self.clock(c)%48//2))
-        mask=np.isin(np.array(layout['tiles']).T,[8,14,20,21,22,49,50,57,58,59]).astype(np.int16)
-        for rr in rows:
-            if not rr['permitted']:
-                g=layout['rooms'][rr['room']];mask[g['x']:g['x']+g['w'],g['y']:g['y']+g['h']]=0
-        return mask,rows
+        return navigation_mask(layout, (rr['room'] for rr in rows if not rr['permitted'])), rows
     def path(self,mask,start,goal):
         if not mask[start] or not mask[goal]:return None
         route=[tuple(map(int,p)) for p in self.api._astar(mask,start,goal)]
         if start!=goal and not route:return None
-        last=start
-        for p in route:
-            assert mask[p] and max(abs(p[0]-last[0]),abs(p[1]-last[1]))==1
-            last=p
-        assert last==goal
+        validate_navigation_path(mask,start,route,destination=goal,allow_diagonal=True)
         return [start]+route
     def find_room(self,mask,layout,target):
         # Physical navigation service searches reachable cells, not the reported coordinates.
@@ -156,13 +187,11 @@ class Loop:
         for x,y in path:
             c.execute('insert into explore_position values(?,?,?,?) on conflict(actor) do update set site=excluded.site,x=excluded.x,y=excluded.y',(actor,site,x,y))
     def perceive(self,c,run,actor,site,layout,path,kind):
-        rooms=sorted({r for xy in path for r in self.rooms_at(layout,xy)})
         objs=list(c.execute('select id,room,kind from explore_objects where site=? order by id',(site,)))
-        locs={o[0]:str(o[1]) for o in objs}
-        table={'sight':{str(r):[] for r in range(len(layout['rooms']))},'earshot':{}}
+        rooms=dict(enumerate(layout['rooms']))
+        sight=visible_path_objects(self.api.split,rooms,{o[0]:o[1] for o in objs},path,room_key=str,per_room=True)
         seen={}
-        for ri in rooms:
-            visible=self.api.split(list(locs),str(ri),locs,table)[0]
+        for ri,visible in sight.items():
             g=layout['rooms'][ri]
             observation=dict(coords=[g['x'],g['y']],objects=[{'id':o[0],'kind':o[2]} for o in objs if o[0] in visible])
             record_path_knowledge(c,run,actor,site,ri,kind,self.clock(c),observation)
@@ -170,12 +199,7 @@ class Loop:
         return seen
     def map(self,run,actor,room,xy,skill,kind):
         key=sha(f'{run}:{actor}:{room}:{kind}')[:8]
-        old=random.getstate();random.seed(int(key,16))
-        try:
-            obj=N(world_size=100,item_type_objs={'parchment':N(base_value=1),'ink':N(base_value=1)},economy=N(set_base_value=lambda *a:None));obj.get_map_value=lambda lvl:self.maps['get_map_value'](obj,lvl)
-            with patch('uuid.uuid4',return_value=N(hex=key)):
-                m=self.maps['create_map'](obj,N(name=str(room),gx=xy[0],gy=xy[1]),creator=actor,cartography_lvl=skill)
-        finally:random.setstate(old)
+        m=seeded_cartography(self.maps,actor,str(room),xy[0],xy[1],skill,key)
         return m.id,[m.gx,m.gy]
     def create_claim(self,c,key,statement,**metadata):
         from .information import EvidenceOperations
@@ -199,13 +223,7 @@ class Loop:
             if old[0]!=dump(req):raise ValueError('Run identity reused with different parameters')
             return json.loads(old[1])
         tick=self.clock(c);day=tick//48
-        c.execute('insert into explore_runs values(?,?,?,?,?,?,null)',(run,source,recipient,site,dump(req),tick))
-        def stage(name,payload):
-            seq=val(c,'select count(*) from explore_stages where run=?',(run,))
-            c.execute('insert into explore_stages values(?,?,?,?)',(run,seq,name,dump(payload)))
-        def finish(status,**more):
-            result=dict(run=run,status=status,tick_before=tick,tick_after=self.clock(c),**more)
-            c.execute('update explore_runs set result=? where id=?',(dump(result),run));return result
+        stage,finish=exploration_trace(c,run,source,recipient,site,req,tick,self.clock)
         parent=val(c,'select parent_location_id from locations where id=?',(site,))
         assert source!=recipient and all(val(c,'select current_location_id from actors where id=?',(a,))==parent for a in (source,recipient))
         layout=self.layout(c,site);stage('Autonomous World: persisted environment',dict(site=site,hash=val(c,'select layout_hash from explore_sites where site=?',(site,))))
@@ -242,26 +260,25 @@ class Loop:
         objective=json.loads(obj[3]);claim=obj[1];coords=objective['coords'];target=objective['room'];rid=objective['report']
         assert objective['site']==site
         confidence=data(c,'select payload from explore_reports where id=?',(rid,))['confidence']
-        if val(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(recipient,claim))!='accepts':
+        from .information import accepts_claim,objective_decision
+        if not accepts_claim(c,recipient,claim):
             return finish('belief_no_longer_accepts',objective=oid)
         prev=self.memory(c,recipient,source)
         parent=val(c,'select parent_location_id from locations where id=?',(site,))
         if val(c,'select current_location_id from actors where id=?',(recipient,))!=parent:
             return finish('investigator_not_at_origin',objective=oid)
-        day=self.clock(c)//48
         layout=self.layout(c,site)
-        mind=data(c,'select payload from explore_minds where actor=?',(recipient,))
-        if rest:mind['needs']['fatigue']=100
-        actions=[dict(name=oid,action_type='train',satisfies={'training_drive':40}),dict(name='rest',action_type='sleep',satisfies={'fatigue':40}),dict(name='meal',action_type='prepare',satisfies={'hunger':23}),dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40})]
-        scores={a['name']:self.score_action(mind,{'day':day,'hour':self.clock(c)%48/2},a) for a in actions}
-        selected=max(scores,key=scores.get)
-        # The shared scheduler persists its wider candidate decision before retrying.
-        # Standalone historical executions still use the original decision.
-        scheduled=getattr(self,'_scheduled_decision',None)
-        if scheduled is not None:
-            if scheduled['actor']!=recipient or scheduled['selected']!=oid:
-                raise ValueError('Mismatched scheduler decision')
-            scores=scheduled['scores'];selected=scheduled['selected']
+        # The scheduler already persisted and scored its wider decision.
+        # Standalone exploration alone needs its own four-action competition.
+        decision=getattr(self,'_scheduled_decision',None)
+        if decision is None:
+            mind=data(c,'select payload from explore_minds where actor=?',(recipient,))
+            if rest:mind['needs']['fatigue']=100
+            decision=objective_decision(self,c,recipient,mind,[dict(map=oid,actor=recipient,claim=claim,status='pending')],
+                                        name=lambda o:o['map'],objective_first=True)
+        elif decision['actor']!=recipient or decision['selected']!=oid:
+            raise ValueError('Mismatched scheduler decision')
+        scores,selected=decision['scores'],decision['selected']
         stage('Aevum: activity selection',dict(selected=selected,scores=scores))
         if selected!=oid:return finish('deferred',objective=oid,selected=selected)
         # PopSim only receives known settlement edges, not the hidden tile grid.
@@ -311,13 +328,7 @@ class Loop:
         original=row(c,'select r.source,r.recipient,r.site from explore_runs r join explore_objectives o on o.run=r.id where o.id=?',(oid,))
         if not original:raise ValueError('Unknown objective')
         source,recipient,site=original;tick=self.clock(c)
-        c.execute('insert into explore_runs values(?,?,?,?,?,?,null)',(run,source,recipient,site,dump(req),tick))
-        def stage(name,payload):
-            seq=val(c,'select count(*) from explore_stages where run=?',(run,))
-            c.execute('insert into explore_stages values(?,?,?,?)',(run,seq,name,dump(payload)))
-        def finish(status,**more):
-            result=dict(run=run,status=status,tick_before=tick,tick_after=self.clock(c),**more)
-            c.execute('update explore_runs set result=? where id=?',(dump(result),run));return result
+        stage,finish=exploration_trace(c,run,source,recipient,site,req,tick,self.clock)
         stage('Resume persisted objective',{'objective':oid})
         return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
 
@@ -344,7 +355,7 @@ def main():
     else:
         with connect(a.db) as c:
             integrity(c);print(dump({'digest':digest(c),'runs':[json.loads(r[0]) for r in c.execute('select result from explore_runs order by tick,id')]}))
-if __name__=='__main__':main()
+
 
 
 def start_expedition(c,ecology,actors,target,metadata):
@@ -357,40 +368,45 @@ def start_expedition(c,ecology,actors,target,metadata):
     return {actor:ecology.start_travel(c,'actor',actor,target,metadata=metadata) for actor in actors}
 
 
-def expedition_progress(c,plans):
+def expedition_progress(c,plans,*,target=None):
     """Read actual travel progress; never manufacture arrival."""
-    rows=[dict(row(c,'select * from travel_plans where id=?',(pid,))) for pid in plans.values()]
-    return {'plans':rows,'arrived':all(r['status']=='arrived' for r in rows)}
+    rows=[]
+    for actor,pid in plans.items():
+        record=row(c,'select * from travel_plans where id=?',(pid,))
+        assert record is not None
+        record=dict(record);assert record['subject_id']==actor
+        if record['status']=='arrived':
+            assert record['current_location_id']==current_actor_location(c,actor)
+            if target is not None:assert record['current_location_id']==target
+        rows.append(record)
+    return {'plans':rows,'arrived':bool(rows) and all(r['status']=='arrived' for r in rows)}
 
 
-def expedition_role_checks(api,actors,roles,dc,seed):
+def expedition_role_checks(api,actors,roles,dc,seed,*,full_context=False):
     """Recovered complementary expedition roles using native Loom checks."""
-    from .characters import capacity_check
+    from .characters import capacity_check,roll_in_state,loom_state
     if not actors:raise ValueError('Empty expedition')
     checks={}
+    state=loom_state(actors) if full_context else None
     for role,bonuses in roles.items():
         actor=max(actors,key=lambda a:bonuses[a])
-        result=capacity_check(api,actor,bonuses[actor],dc,seed)
+        result=(roll_in_state(state,actor,bonuses[actor],dc,seed,api.evaluate_action,api.make_context)
+                if full_context else capacity_check(api,actor,bonuses[actor],dc,seed))
         checks[role]={'actor':actor,'roll':result['roll'],'degree':result['degree']}
     return dict(checks=checks,success=all(x['degree']=='success' for x in checks.values()))
 
 
-def visible_path_objects(split,rooms,objects,path):
+def visible_path_objects(split,rooms,objects,path,*,room_key=lambda r:r,per_room=False):
     """Recover One Sim sight-limited object discovery from actual traversed cells.
 
     rooms maps room IDs to geometry; objects maps object IDs to room IDs.
     Caller supplies the validated layout and actual movement trace.
     """
-    visited=set()
-    for x,y in path:
-        for rid,g in rooms.items():
-            if g['x']<=x<g['x']+g['w'] and g['y']<=y<g['y']+g['h']:
-                visited.add(rid)
-    seen=set()
-    table={'sight':{rid:[] for rid in rooms},'earshot':{}}
-    for room in sorted(visited):
-        seen.update(split(list(objects),room,objects,table)[0])
-    return dict(rooms=sorted(visited),objects=sorted(seen))
+    visited=sorted({r for xy in path for r in rooms_containing(rooms.items(),*xy)})
+    locs={o:room_key(r) for o,r in objects.items()}
+    table={'sight':{room_key(r):[] for r in rooms},'earshot':{}}
+    sight={r:set(split(list(locs),room_key(r),locs,table)[0]) for r in visited}
+    return sight if per_room else dict(rooms=visited,objects=sorted({o for objects in sight.values() for o in objects}))
 
 
 def record_path_knowledge(c,run,actor,site,room,kind,tick,observation):
@@ -412,3 +428,129 @@ def known_objects(c,actor,site):
         for obj in json.loads(raw)['objects']:
             known[obj['id']]={**obj,'room':room,'tick':tick}
     return list(known.values())
+
+
+def register_environmental_condition(c, ecology, location, kind, label, start_day, *,
+                                     end_day, production_factor, metadata=None):
+    """Apply an explicit native condition over an absolute campaign-day interval."""
+    import math
+    if end_day < start_day or not math.isfinite(production_factor) or production_factor < 0:
+        raise ValueError('Invalid environmental condition')
+    options = {} if metadata is None else {'metadata':metadata}
+    return ecology.add_environmental_condition(c,location,kind,label,start_day,end_day=end_day,
+                                               production_factor=production_factor,**options)
+
+
+
+def current_actor_location(c,actor):
+    """Read a native actor location; missing actors have no known location."""
+    result=row(c,'select current_location_id from actors where id=?',(actor,))
+    return result[0] if result else None
+
+
+def actors_colocated(c,first,second):
+    loc=current_actor_location(c,first)
+    return loc is not None and loc==current_actor_location(c,second)
+
+
+def start_report_guided_travel(c,ecology,actor,lead,belief_stance,*,metadata):
+    """Travel only on accepted testimony; arrival is not proof of the report."""
+    location=current_actor_location(c,actor)
+    if belief_stance=='accepts' and location is not None and lead!=location:
+        return ecology.start_travel(c,'actor',actor,lead,metadata=metadata)
+    return None
+
+
+
+def validated_rooms(layout):
+    """Require in-range reciprocal room graph edges before projection."""
+    rooms=layout['rooms']
+    for i,geometry in enumerate(rooms):
+        assert all(0<=j<len(rooms) for j in geometry['connected_to'])
+        assert all(i in rooms[j]['connected_to'] for j in geometry['connected_to'])
+        yield i,geometry
+
+
+def rooms_containing(rows,x,y):
+    return [rid for rid,g in rows if g['x']<=x<g['x']+g['w'] and g['y']<=y<g['y']+g['h']]
+
+
+def layout_objects(tiles,room_geometry,codes,*,strict=True):
+    """Derive location-bound objects from the layout, not actor knowledge."""
+    room_geometry=list(room_geometry)
+    for y,tiles_row in enumerate(tiles):
+        for x,tile in enumerate(tiles_row):
+            if tile not in codes:continue
+            ids=rooms_containing(room_geometry,x,y)
+            if strict:assert len(ids)==1,(x,y,ids)
+            if len(ids)==1:yield ids[0],x,y,codes[tile]
+
+
+def property_projection(site,owner,hours,layout):
+    """Build the native access kernel's property projection, not an ownership claim."""
+    return {'id':site,'kind':'building','owner_eid':owner,'x':0,'y':0,'z':0,
+            'metadata':{'archetype':'tavern','public':True,'access_controller_hours':hours,
+                        'footprint':{'left':0,'top':0,'right':layout['width']-1,'bottom':layout['height']-1}}}
+
+
+def room_navigation_preview(base,cost,room,start,astar,*,permitted):
+    """Find a reachable room target without moving native actors."""
+    x,y,w,h=[room[k] for k in ('x','y','w','h')]
+    candidates=[(a,b) for a in range(x,x+w) for b in range(y,y+h) if base[a,b]]
+    goal=min(candidates,key=lambda q:abs(q[0]-(x+w/2))+abs(q[1]-(y+h/2))) if candidates else None
+    path=[list(map(int,q)) for q in astar(cost,start,goal)] if goal is not None and cost[start] and cost[goal] else []
+    reachable=bool(path) or (goal==start and bool(cost[start]))
+    assert all(cost[tuple(q)]>0 for q in path)
+    if path:validate_navigation_path(cost,start,path,destination=goal,allow_diagonal=True)
+    assert not reachable or permitted
+    return dict(goal=goal,reachable=reachable,steps=len(path),path=path)
+
+
+
+def move_actor_verified(c,move,actor,destination,*,origin=None):
+    """Use the native movement operation and confirm objective location."""
+    if origin is not None:assert current_actor_location(c,actor)==origin
+    move(c,'actor',actor,destination)
+    assert current_actor_location(c,actor)==destination
+
+
+def advance_until_actor_location(c,simulation,actor,target,*,max_days):
+    """Advance native time in day intervals, testing actual actor location."""
+    if max_days<1:raise ValueError('Positive time bound required')
+    for _ in range(max_days):
+        simulation.advance_connection(c,1)
+        if current_actor_location(c,actor)==target:return simulation.current_day(c)
+    return None
+
+
+def advance_travel_until_terminal(c,simulation,plan,*,max_days):
+    """Wait a bounded interval for the native itinerary to leave active/stalled."""
+    if max_days<1:raise ValueError('Positive time bound required')
+    for _ in range(max_days):
+        simulation.advance_connection(c,1)
+        status=val(c,'select status from travel_plans where id=?',(plan,))
+        if status not in ('active','stalled'):break
+    return status
+
+def actor_present_at(c,actor,location):
+    """Test a local observation without retrieving a subject's remote location."""
+    if location is None:return False
+    return bool(row(c,'select 1 from actors where id=? and current_location_id=?',(actor,location)))
+
+
+
+
+def colocated_pairs(c,pairs):
+    """Filter subject pairs by actual location; absent locations never imply contact."""
+    return [pair for pair in pairs if actors_colocated(c,pair[0],pair[1])]
+
+
+def note_local_actor(c,note_perception,memory,observer,subject,*,label,attitude,evidence,tick,day):
+    """Record only a genuinely co-located subject, not a remote update."""
+    location=current_actor_location(c,observer)
+    if not actor_present_at(c,subject,location):return None
+    name=val(c,'select name from locations where id=?',(location,))
+    return note_perception(memory,str(subject),label,str(location),name,attitude,evidence,tick,day)
+
+
+if __name__=='__main__':main()
