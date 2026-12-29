@@ -17,4 +17,6 @@ python -m unittest discover -s tests -v
 
 Routine tests require no external campaign databases or upstream checkouts. Native integration qualification requires reviewed upstream revisions and trusted checkpoints and is not established by routine CI.
 
-See [development policy](AGENTS.md), [runtime documentation](rpg_world/README.md), and [integration plan](docs/integration.md).
+See [development policy](AGENTS.md) and the [runtime and integration guide](docs/runtime-and-integration.md).
+
+Verification scenario drivers are test-only orchestration and are not imported by the autonomous runtime. Opt-in native replay requires supplied reviewed sources and trusted checkpoint fixtures; some profiles require an explicit isolated worker. Routine CI does not certify those native integrations.
