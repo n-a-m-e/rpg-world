@@ -68,6 +68,15 @@ Path('built.txt').write_text('built')
         payload=json.loads(subprocess.check_output([sys.executable,tools.__file__,'validate-report',str(p),'--expected',str(expected)],text=True))
         self.assertEqual(payload,dict(report_valid=True,expected_count=1,qualified=False))
 
+    def test_prepare_sources_requires_explicit_reviewed_manifest(self):
+        self.good_sources()
+        dst=self.root/'unreviewed'
+        proc=subprocess.run([sys.executable,tools.__file__,'prepare-sources',
+                            str(self.archives),str(dst)],capture_output=True,text=True)
+        self.assertNotEqual(proc.returncode,0)
+        self.assertIn('--manifest',proc.stderr)
+        self.assertFalse(dst.exists())
+
     def test_verified_archives_real_build_invocation_and_provenance(self):
         self.good_sources()
         before={p.name:p.read_bytes() for p in self.archives.iterdir()}

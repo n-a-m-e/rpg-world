@@ -1,4 +1,4 @@
-"""Character projections extracted from migration/recovered/story.py."""
+"""Character projections, decisions and learning."""
 import tempfile
 from contextlib import contextmanager, ExitStack
 from pathlib import Path

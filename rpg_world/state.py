@@ -1,4 +1,4 @@
-"""Shared SQLite and serialization helpers extracted from migration/recovered/loop.py."""
+"""Shared SQLite and serialization helpers."""
 import hashlib, json, sqlite3, re
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""Opt-in source preparation and independent historical qualification diagnostics.
+"""Opt-in source preparation and independent qualification diagnostics.
 
 No upstream source or native fixture is distributed in this repository.
 A passing report validator does not establish independent reproducibility.
@@ -24,7 +24,6 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from rpg_world.upstream import plan_source,archive_members,prepare_reviewed_sources
 
-HISTORICAL_MANIFEST=ROOT/'docs'/'evidence'/'source-pages'/'recovered-source-manifest.json'
 RUMOR_PASS='PASS: transmission, listener isolation, provenance, explicit clock, confidence decay'
 
 
@@ -51,7 +50,7 @@ def qualify(report,expected):
     return len(seen)
 
 
-def prepare_sources(archives,destination,manifest_path=HISTORICAL_MANIFEST):
+def prepare_sources(archives,destination,manifest_path):
     return prepare_reviewed_sources(archives,destination,manifest_path)
 
 
@@ -101,7 +100,7 @@ def main():
     sub=p.add_subparsers(dest='command',required=True)
     prep=sub.add_parser('prepare-sources')
     prep.add_argument('archives',type=Path);prep.add_argument('destination',type=Path)
-    prep.add_argument('--manifest',type=Path,default=HISTORICAL_MANIFEST)
+    prep.add_argument('--manifest',type=Path,required=True,help='Reviewed input filename, byte length and SHA-256 manifest')
     validate=sub.add_parser('validate-report')
     validate.add_argument('report',type=Path)
     group=validate.add_mutually_exclusive_group(required=True)

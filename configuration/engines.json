@@ -1,16 +1,11 @@
 {
   "schema_version": 1,
-  "historical_revision_provenance": {
-    "source": "unified-social-information-campaign.zip/source-manifest.json",
-    "note": "Recovered from archive filenames; repository identity and content still need verification."
-  },
   "engines": [
     {
       "id": "caerness",
       "role": "authoritative world",
       "repository": "https://github.com/ferreiracade-dotcom/Caerness",
       "revision": "b1185903d6a23cbe1ba49bb5755d1a42a762582a",
-      "historical_revision_verified": false,
       "license_status": "unconfirmed; LICENSE, LICENSE.md and COPYING absent at inspected revision",
       "execution_enabled": false,
       "python": "3.13 upstream reference",
@@ -32,9 +27,7 @@
       "id": "one-sim",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified",
-      "historical_revision": "e5b113421a60813220bf30814facc4d803cf8f05",
-      "historical_revision_verified": false
+      "license_status": "unverified"
     },
     {
       "id": "maxim",
@@ -48,16 +41,13 @@
       "revision": "a4e474d1702d11801d70501a3118fa2d972934be",
       "license_status": "candidate licence inspected: MIT License  Copyright (c) 2025 JCorellaFSL  Permission is hereby granted, free of charge, to any pe",
       "repository": "https://github.com/JCorellaFSL/age-of-scribes-sse",
-      "historical_revision_verified": false,
       "license_path": "LICENSE"
     },
     {
       "id": "emergent-rpg-engine",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified",
-      "historical_revision": "57827de030d6af3ea9a87a1e0bd3559576c8c96d",
-      "historical_revision_verified": false
+      "license_status": "unverified"
     },
     {
       "id": "autonomous-world",
@@ -65,30 +55,24 @@
       "revision": "ac786586a5189bd8129abf1f117f67100153160c",
       "license_status": "candidate licence inspected: MIT License  Copyright (c) 2026 George D. Dickinson  Permission is hereby granted, free of charge, t",
       "repository": "https://github.com/gddickinson/autonomous_world",
-      "historical_revision_verified": false,
       "license_path": "LICENSE",
       "probe": {
         "dependency_lock": "configuration/locks/autonomous-world-probe.txt",
         "lockfile_sha256": "a9abc36e69d34395893b0912177351974cfdcaf4ac6f77395a3ae90f79e9f656",
-        "dependency_lock_status": "historical version pins only; wheel hashes pending",
-        "evidence": "docs/evidence/autonomous-world.md"
+        "dependency_lock_status": "Version pins only; wheel hashes pending"
       }
     },
     {
       "id": "questless",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified",
-      "historical_revision": "7f03cf4c0c7194216f8b77baf6759a75934efec3",
-      "historical_revision_verified": false
+      "license_status": "unverified"
     },
     {
       "id": "bakerrrr",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified",
-      "historical_revision": "4ed6ee04f70e92d30a9fcc789b95e5644f32239d",
-      "historical_revision_verified": false
+      "license_status": "unverified"
     },
     {
       "id": "ethosutra",
@@ -118,17 +102,14 @@
       "id": "brileta",
       "execution_enabled": false,
       "revision": null,
-      "license_status": "unverified",
-      "historical_revision": "bf92f40dba87039f4441c48b31024a50c1350752",
-      "historical_revision_verified": false
+      "license_status": "unverified"
     },
     {
       "id": "adventure",
       "execution_enabled": false,
       "revision": "3c774875db0a6880bbd3cc4567e7f65dad86417c",
       "license_status": "unverified",
-      "repository": "https://github.com/BriannaLadson/Adventure",
-      "historical_revision_verified": false
+      "repository": "https://github.com/BriannaLadson/Adventure"
     },
     {
       "id": "loom",
@@ -141,8 +122,7 @@
       "execution_enabled": false,
       "revision": "53004047a148b6dc7ff3e3596cc4c4729d06df14",
       "license_status": "unverified",
-      "repository": "https://github.com/SMNRFD/aeon-engine",
-      "historical_revision_verified": false
+      "repository": "https://github.com/SMNRFD/aeon-engine"
     },
     {
       "id": "playing-god",
