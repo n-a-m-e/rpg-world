@@ -1,0 +1,974 @@
+"""Routine runtime verification."""
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as N
+from rpg_world.characters import advance_actor_minds, local_contact_responses, record_actor_outcome, read_actor_memory
+from rpg_world.environment import exploration_trace
+from rpg_world.runtime import scheduler_cli
+from rpg_world.state import connect, digest, val
+import ast
+import sqlite3
+from rpg_world import economy,information,supply,story
+from rpg_world.characters import expedition_action_values, apply_native_decision, resolved_social_outcomes
+from rpg_world.environment import validate_navigation_path
+from rpg_world.runtime import selected_plan_step
+from rpg_world.world import transfer_population, register_instability_pressure, import_external_buildings
+import random, uuid
+from tempfile import TemporaryDirectory
+from rpg_world.characters import native_decision_options,apply_tracked_decision,tracked_social_outcomes,apply_daily_need_cycle
+from rpg_world.environment import actors_colocated,start_report_guided_travel
+from rpg_world.information import objective_actions,publish_rumor_claim
+from rpg_world.state import (sha,historical_popsim_snapshot,historical_aevum_snapshot,
+    historical_aeon_snapshot,persist_historical_aeon,database_digest)
+from rpg_world.story import apply_mediation_relationship_effects
+from rpg_world.supply import historical_daily_need_projection
+from rpg_world.upstream import seeded_cartography,historical_aeon_worker
+from dataclasses import dataclass
+from rpg_world import upstream
+from rpg_world.characters import capacity_check,loom_state,roll_in_state
+from rpg_world.economy import load_historical_board,persist_historical_board,local_stock_projection
+from rpg_world.environment import validated_rooms, layout_objects, property_projection, expedition_role_checks, expedition_progress, room_navigation_preview, move_actor_verified
+from rpg_world.state import persist_historical_popsim, persist_historical_aevum
+from rpg_world.world import register_site_layout
+from rpg_world.economy import (advance_quest_projection, procurement_shortfall,
+    project_procurement_terminal, reconcile_procurement)
+from rpg_world.characters import local_informant_scores,resolve_family_activity
+from rpg_world.information import publish_location_lead,observed_injury_inference
+from rpg_world.runtime import perceived_state
+from rpg_world.state import advance_historical_subday
+from rpg_world.information import (infer_known_facts,completed_anonymous_mission,verify_pending_mission,
+    note_anonymous_observation,publish_identity_allegation,unverified_policy_vote)
+from rpg_world.story import historical_social_projection,social_interaction_candidates
+from rpg_world.economy import register_craft_order
+from rpg_world.upstream import identity_transmission_series
+from unittest.mock import Mock, patch
+from rpg_world import runtime
+from rpg_world.economy import WorkScheduler
+from rpg_world.information import pending_map_objectives
+from rpg_world.state import dump
+from rpg_world.runtime import daily_meal_probe
+
+# Runtime audit pass84
+class SharedCLITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db=Path(self.tmp.name)/'world.db'
+        with connect(self.db) as c:
+            c.executescript('create table receipts(id text primary key,actor integer,dc integer);')
+
+    def factory(self,layer,fail=None):
+        outer=self
+        class Stub:
+            def __init__(self,sources):
+                outer.assertEqual(sources,'not-native')
+            def step(self,c,action,actor=None,dc=12):
+                outer.assertTrue(c.in_transaction)
+                c.execute('insert into receipts values(?,?,?)',(action,actor,dc))
+                if action==fail:raise RuntimeError('injected failure')
+                return dict(id=action,actor=actor,dc=dc,layer=layer)
+            def verify_full(self,c):outer.assertFalse(c.in_transaction)
+            check=verify_full
+            def summary_(self,c):return {'layer':layer,'receipts':val(c,'select count(*) from receipts')}
+            summary=summary_story=summary_supply=summary_news=summary_
+            def scene(self,c,actor):return {'actor':actor,'layer':layer}
+            def install_(self,c):
+                c.execute(f'create table {layer}_config(id integer)')
+            install_work=install_story=install_supply=install_news=install_
+        return Stub
+
+    def invoke(self,layer,args,*,factories=None,db=None):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            scheduler_cli(['--sources','not-native','--db',str(db or self.db),*args],
+                          factories or {layer:self.factory(layer)},default_layer=layer)
+        return [json.loads(v) for v in out.getvalue().splitlines()]
+
+    def test_run_resume_and_failed_action_rollback(self):
+        with self.assertRaisesRegex(RuntimeError,'injected failure'):
+            self.invoke('work',['run','--count','3','--prefix','day'],
+                        factories={'work':self.factory('work','day:1')})
+        with connect(self.db) as c:
+            self.assertEqual([r[0] for r in c.execute('select id from receipts')],['day:0'])
+        self.assertEqual(self.invoke('work',['step','day:1','--actor','645']),
+                         [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
+        self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
+
+    def test_layer_dispatch_view_and_guard_before_construction(self):
+        factories={x:self.factory(x) for x in ('supply','news')}
+        self.assertEqual(self.invoke('news',['--layer','supply','view','--actor','142'],factories=factories),
+                         [{'actor':142,'layer':'supply'}])
+        with connect(self.db) as c:c.execute('create table news_config(id integer)')
+        for layer in ('scheduler','work','story','supply'):
+            with self.subTest(layer=layer),contextlib.redirect_stderr(io.StringIO()) as err:
+                def forbidden(sources):self.fail('constructed obsolete layer')
+                with self.assertRaises(SystemExit):
+                    self.invoke(layer,['step','bad'],factories={layer:forbidden})
+                self.assertIn('news',err.getvalue())
+        self.assertEqual(self.invoke('news',['view','--actor','645']),
+                         [{'actor':645,'layer':'news'}])
+
+    def test_install_copies_parent_and_scheduler_dc(self):
+        with connect(self.db) as c:before=digest(c)
+        target=self.db.with_name('child.db')
+        self.assertEqual(self.invoke('story',['install','--base',str(self.db)],db=target),
+                         [{'layer':'story','receipts':0}])
+        with connect(self.db) as c:self.assertEqual(digest(c),before)
+        with self.assertRaises(FileExistsError):
+            self.invoke('story',['install','--base',str(self.db)],db=target)
+        self.assertEqual(self.invoke('scheduler',['step','check','--actor','7','--dc','19']),
+                         [{'id':'check','actor':7,'dc':19,'layer':'scheduler'}])
+
+
+class SharedOperationTests(unittest.TestCase):
+    def test_contact_handlers_nest_and_cancel_only_owned_contact(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+            create table actors(id integer,current_location_id integer,status text);
+            insert into actors values(1,3,'active'),(2,3,'active'),(3,4,'active'),(4,null,'active');
+            create table story_contacts(interaction integer,actor integer,target integer);
+            insert into story_contacts values(10,1,2),(11,1,4);
+            create table news_contacts(interaction integer,actor integer,target integer);
+            insert into news_contacts values(20,1,2),(21,1,3);
+            create table interactions(id integer,status text,resolved_day integer,resolution_summary text);
+            insert into interactions values(10,'pending',null,null),(11,'pending',null,null),(20,'pending',null,null),(21,'pending',null,null);
+            """)
+            def relationship(c,x,y):return (x,y)
+            interactions=N(relationship_view=relationship,InteractionResult=lambda *args:args)
+            def respond(c,i,day):return interactions.relationship_view(c,1,2)
+            interactions._social_response=respond
+            relationships=N(relationship_view=relationship)
+            with local_contact_responses(interactions,relationships,'news_contacts','news unavailable'):
+                with local_contact_responses(interactions,relationships,'story_contacts','story unavailable'):
+                    self.assertEqual(interactions._social_response(c,{'id':10},7),(2,1))
+                    self.assertEqual(interactions._social_response(c,{'id':20},7),(2,1))
+                    self.assertEqual(interactions._social_response(c,{'id':99},7),(1,2))
+                    self.assertEqual(interactions._social_response(c,{'id':11},7),(11,'cancelled','undelivered','story unavailable'))
+                    self.assertEqual(interactions._social_response(c,{'id':21},7),(21,'cancelled','undelivered','news unavailable'))
+            self.assertIs(interactions._social_response,respond)
+            self.assertIs(interactions.relationship_view,relationship)
+            self.assertEqual([tuple(r) for r in c.execute("select id,resolution_summary from interactions where status='cancelled' order by id")],
+                             [(11,'story unavailable'),(21,'news unavailable')])
+            with self.assertRaisesRegex(RuntimeError,'fault'):
+                with local_contact_responses(interactions,relationships,'news_contacts','x'):
+                    raise RuntimeError('fault')
+            self.assertIs(interactions._social_response,respond)
+
+    def test_shared_mind_progression_and_trace_receipts(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+            create table explore_minds(actor integer,payload text);
+            insert into explore_minds values(1,'{"hours":0}'),(2,'{"hours":0}'),(3,'{"hours":0}');
+            create table explore_runs(id text,source integer,recipient integer,site integer,request text,tick integer,result text);
+            create table explore_stages(run text,seq integer,stage text,payload text);
+            """)
+            def awake(ch,h):ch['hours']+=h
+            def sleep(ch,h):ch['hours']-=h
+            advance_actor_minds(c,4,awake,sleep=sleep,sleep_actor=2,skip_actor=3)
+            self.assertEqual([json.loads(r[0])['hours'] for r in c.execute('select payload from explore_minds order by actor')],[2,-2,0])
+            stage,finish=exploration_trace(c,'r',1,2,3,{'retry':'o'},48,lambda c:52)
+            stage('first',{'value':1});stage('second',{'value':2})
+            result=finish('confirmed',objective='o')
+            self.assertEqual(result,{'run':'r','status':'confirmed','tick_before':48,'tick_after':52,'objective':'o'})
+            self.assertEqual(json.loads(val(c,'select result from explore_runs')),result)
+            self.assertEqual([tuple(r) for r in c.execute('select seq,stage from explore_stages')],[(0,'first'),(1,'second')])
+
+    def test_shared_record_outcome_uses_owned_memory_and_clock(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+            create table explore_memory(actor integer,memory blob,sha256 text);
+            insert into explore_memory values(1,x'31','a'),(2,x'32','b');
+            """)
+            def load(prior,path):
+                self.assertEqual(tuple(prior),(b'2','b'));return 'loaded'
+            def observe(memory,path,clock,**kwargs):
+                self.assertEqual((memory,clock),('loaded',0))
+                self.assertEqual(kwargs,dict(event_type='action',signature='s',outcome='rejected',positive=False,delay=48,first_link=False))
+                path.write_bytes(b'observed');return N(predicted_value=.2)
+            def store(c,a,blob):
+                self.assertEqual((a,blob),(2,b'observed'));return 'hash'
+            runtime=N(load_memory=load,observe_outcome=observe,store_memory=store,clock=lambda c:99)
+            link,h=record_actor_outcome(runtime,c,2,event_type='action',signature='s',outcome='rejected',positive=False,delay=48,clock=0,first_link=False)
+            self.assertEqual((link.predicted_value,h),(.2,'hash'))
+
+    def test_read_actor_memory_does_not_create_memory_for_absent_actor(self):
+        with connect(':memory:') as c:
+            c.executescript("create table explore_memory(actor integer,memory blob,sha256 text); insert into explore_memory values(1,x'31','a');")
+            seen=[]
+            def load(prior,path):
+                seen.append(tuple(prior));return 'memory'
+            runtime=N(load_memory=load)
+            before=digest(c)
+            self.assertIsNone(read_actor_memory(runtime,c,2))
+            self.assertEqual(read_actor_memory(runtime,c,1),'memory')
+            self.assertEqual(seen,[(b'1','a')])
+            self.assertEqual(digest(c),before)
+
+    def test_shared_native_worker_adapters_preserve_request_shape(self):
+        from rpg_world.upstream import majority_tally, mediation_challenge
+        def tally(world,institution,session):
+            self.assertEqual(list(world.agents),['1','2','3'])
+            self.assertTrue(all(a.alive for a in world.agents.values()))
+            self.assertEqual(institution.members,['1','2','3'])
+            self.assertEqual(institution.rules,{'decision_rule':'majority'})
+            return session.votes
+        votes={'1':'yes','2':'no','3':'yes'}
+        self.assertEqual(majority_tally(tally,list(votes),votes),votes)
+        def create(key,enc,partner,name):
+            self.assertEqual((key,partner,name),('rivalry','140','Reeve'))
+            return {'step_results':[]}
+        def resolve(game,state,attempt):
+            self.assertEqual(game.current_character().get_skill('persuasion'),8)
+            self.assertEqual((game._consume_invoke_bonus(),attempt),(0,'attempt'))
+            state['step_results'].append('success')
+        social=N(create_encounter_state=create,resolve_challenge_step=resolve,get_challenge_resolution=lambda state:('full_success','settled'))
+        result=mediation_challenge(social,'rivalry',{'type':'challenge','steps':[1,2]},140,'Reeve','Investigator',lambda skill:8,7)
+        self.assertEqual(result,{'encounter':'rivalry','steps':['success','success'],'resolution':('full_success','settled')})
+        with self.assertRaisesRegex(ValueError,'Not a challenge'):
+            mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
+
+# Runtime boundary
+ROOT = Path(__file__).resolve().parents[1]
+MODULES = {'__init__', '__main__', 'characters', 'economy', 'environment',
+           'information', 'runtime', 'state', 'story', 'supply', 'upstream', 'world'}
+
+
+class RuntimeBoundaryTest(unittest.TestCase):
+    def test_clean_runtime_boundary(self):
+        self.assertFalse((ROOT/'migration').exists())
+        self.assertFalse((ROOT/'finished-migration').exists())
+        self.assertFalse((ROOT/'docs/evidence').exists())
+        self.assertFalse((ROOT/'configuration/implementation-checksums.json').exists())
+        modules = list((ROOT/'rpg_world').glob('*.py'))
+        self.assertEqual({p.stem for p in modules}, MODULES)
+        for p in modules:
+            for node in ast.walk(ast.parse(p.read_text())):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or '']
+                else:
+                    continue
+                for name in names:
+                    self.assertNotIn(name.split('.')[0], ('migration', 'finished_migration', 'tests'))
+
+# Runtime candidate extraction
+class CandidateExtraction(unittest.TestCase):
+    def test_supply_layer_compatibility(self):
+        self.assertIs(information.SupplyScheduler,supply.SupplyScheduler)
+        self.assertIs(economy.RegionalSupplyOperations,supply.RegionalSupplyOperations)
+        self.assertIs(economy.reconcile_supply_shipments,supply.reconcile_supply_shipments)
+        self.assertEqual(supply.SupplyScheduler.__bases__,(supply.RegionalSupplyOperations,story.StoryScheduler))
+        self.assertEqual(supply.bounded_demand_offset(10,7),5)
+        with self.assertRaises(ValueError):supply.bounded_demand_offset(10,-1)
+
+    def test_population_allocation_and_rollback(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table background_population_sources(id,population_estimate);'
+                            'insert into background_population_sources values(1,100),(2,50);')
+            c.execute('begin')
+            def move(c,a,b,n,**kw):
+                self.assertEqual(kw,dict(reason='test',metadata={'external_id':'M'}))
+                c.execute('update background_population_sources set population_estimate=population_estimate-? where id=?',(n,a))
+                c.execute('update background_population_sources set population_estimate=population_estimate+? where id=?',(n,b))
+                return 42
+            with self.assertRaises(ValueError):
+                transfer_population(c,N(transfer_population=move),1,2,101,reason='test',external_id='M')
+            r=transfer_population(c,N(transfer_population=move),1,2,10,reason='test',external_id='M')
+            self.assertEqual((r['before'],r['after'],r['movement']),([100,50],[90,60],42))
+            c.rollback()
+            with self.assertRaises(AssertionError),c:
+                c.execute('begin')
+                transfer_population(c,N(transfer_population=lambda *a,**k:0),1,2,10,reason='test',external_id='M')
+            self.assertEqual(c.execute('select population_estimate from background_population_sources order by id').fetchall(),[(100,),(50,)])
+
+    def test_native_world_imports_no_independent_calendar(self):
+        with sqlite3.connect(':memory:') as c:
+            c.execute('create table calls(kind)')
+            def process(c,polity,kind,**kw):
+                self.assertEqual((polity,kind,kw['rate_per_30_days']),(8,'stability',-5))
+                c.execute("insert into calls values('politics')")
+            def building(c,name,kind,**kw):
+                self.assertEqual((name,kind,kw['location_id'],kw['metadata']['external_world_seed']),
+                                 ('house','other',7,42))
+                return c.execute("insert into calls values('building')").lastrowid
+            c.execute('begin')
+            self.assertEqual(register_instability_pressure(c,N(add_political_process=process),8,.25),-5)
+            self.assertEqual(import_external_buildings(c,N(create_building=building),7,42,[{'name':'house'}]),[2])
+            c.rollback()
+            self.assertEqual(c.execute('select count(*) from calls').fetchone()[0],0)
+
+    def test_historical_and_corrected_party_values(self):
+        for reliability in (0,.5,1):
+            old=expedition_action_values(.4,.8,reliability,100,10,model='historical')
+            new=expedition_action_values(.4,.8,reliability,100,10,model='corrected')
+            self.assertAlmostEqual(old['team_ev'],(.4+.4*reliability)*50-10)
+            self.assertAlmostEqual(new['team_ev'],reliability*30+(1-reliability)*40)
+            self.assertEqual([a['name'] for a in new['actions']],['solo','team','family'])
+
+    def test_native_decisions_and_outcome_filter(self):
+        import json
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript("create table interactions(id,status,recipient_actor_id,proposer_actor_id);"
+                            "insert into interactions values(1,'accepted',5,9),(2,'rejected',6,9),(3,'pending',7,9),(4,'accepted',3,2);")
+            self.assertEqual(resolved_social_outcomes(c,9,{1}),[{'id':2,'status':'rejected','recipient_actor_id':6}])
+            def submit(c,rid,payload):
+                self.assertEqual(json.loads(payload)['proposal'],dict(candidate_key='native',rationale='observed'))
+            gateway=N(import_response=submit,apply_model_request=lambda c,rid:rid)
+            self.assertEqual(apply_native_decision(c,gateway,8,'native','observed'),8)
+
+    def test_projection_and_path_reject_invalid_steps(self):
+        import numpy as np
+        mask=np.ones((3,3));mask[1,1]=0
+        self.assertEqual(validate_navigation_path(mask,(0,0),[(0,1),(0,2)],destination=(0,2)),(0,2))
+        for path in [[(1,1)], [(-1,0)], [(0,2)]]:
+            with self.subTest(path=path),self.assertRaises(AssertionError):
+                validate_navigation_path(mask,(0,0),path)
+        planner=N(choose=lambda view:{'selected':{'steps':[{'recipe':'prepare'}]}})
+        self.assertEqual(selected_plan_step(planner,{},lambda v:0,lambda v,s,a,b:({'food':2},None),
+                                           expected_recipe='prepare',budget=3),{'food':2})
+        with self.assertRaises(AssertionError):
+            selected_plan_step(planner,{},lambda v:0,lambda *a:({},None),expected_recipe='trade',budget=3)
+
+# Runtime extraction pass80
+class RuntimeExtraction80(unittest.TestCase):
+    def test_snapshot_hash_calendar_and_rollback(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table integration_popsim(day,snapshot,sha256);'
+                            'create table integration_aevum(actor,day,tick,snapshot,sha256);'
+                            'create table integration_aeon(tick,snapshot,sha256);'
+                            'create table integration_aeon_rng(state,sha256);')
+            raw='{"x": 1}';h=sha(raw)
+            c.execute('insert into integration_popsim values(2,?,?)',(raw,h))
+            c.execute('insert into integration_aevum values(7,2,96,?,?)',(raw,h))
+            c.execute('insert into integration_aeon values(96,?,?)',(raw,h))
+            c.execute('insert into integration_aeon_rng values(?,?)',(raw,h));c.commit()
+            self.assertEqual(historical_popsim_snapshot(c,2,N).x,1)
+            self.assertEqual(historical_aevum_snapshot(c,2,expected_tick=96)[3],{'x':1})
+            with self.assertRaises(AssertionError):historical_popsim_snapshot(c,3,N)
+            with self.assertRaises(AssertionError):historical_aevum_snapshot(c,2,expected_tick=97)
+            c.execute('begin')
+            persist_historical_aeon(c,97,dict(snapshot={'x':2},rng={'x':3}))
+            self.assertEqual(historical_aeon_snapshot(c,expected_tick=97),(97,{'x':2},{'x':3}))
+            c.rollback()
+            self.assertEqual(historical_aeon_snapshot(c),(96,{'x':1},{'x':1}))
+            c.execute("update integration_aeon_rng set state='{}'")
+            with self.assertRaises(AssertionError):historical_aeon_snapshot(c)
+
+    def test_need_projection_and_cycle_are_explicit(self):
+        n=N(id='a',history=[]);stats=[];observed=[]
+        tracker=N(update=lambda w:observed.append(w.tick))
+        board=N(generate=lambda w,r:observed.append(w.state_hash()))
+        balances={'a':{'food':2,'coin':1}}
+        report=historical_daily_need_projection(board,tracker,None,[n],stats,balances,4,N(FOOD='food'),
+            N(MERCHANT='merchant'),lambda:N(result=[]),lambda w,b:observed.append(w.npcs_in_order()))
+        self.assertEqual(n.history[0].unmet,{'food':4})
+        self.assertEqual(n.history[0].unaffordable,{'food':4})
+        self.assertEqual(stats[0].prices,{'food':2})
+        self.assertEqual(observed[0],4)
+        self.assertEqual(balances,{'a':{'food':2,'coin':1}})
+        self.assertEqual(report.result,[])
+        ch={'hours':[]}
+        apply_daily_need_cycle(ch,lambda ch,h:ch['hours'].append(h),lambda ch,h:ch['hours'].append(h),
+                              awake_hours=16,sleep_hours=8)
+        self.assertEqual(ch['hours'],[16,8])
+
+    def test_new_interactions_and_belief_gates(self):
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript("create table model_requests(id,input_json);create table interactions(id,proposer_actor_id,recipient_actor_id,status);"
+                "insert into interactions values(1,2,3,'accepted');"
+                "create table actors(id,current_location_id);insert into actors values(2,5),(3,5),(4,7),(5,null);"
+                "create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(2,8,'accepts'),(2,9,'rejects');")
+            def create(c,*args):
+                c.execute('insert into model_requests values(1,?)',(json.dumps({'candidate_options':['A']}),));return {'request_id':1}
+            def apply(c,rid):
+                c.execute("insert into interactions values(2,2,4,'accepted'),(3,3,2,'accepted'),(4,2,3,'pending')")
+                return 'ok'
+            gateway=N(create_decision_request=create,import_response=lambda *a:None,apply_model_request=apply)
+            rid,opts=native_decision_options(c,gateway,2);self.assertEqual(opts,['A'])
+            tracked={};seen=set()
+            self.assertEqual(apply_tracked_decision(c,gateway,2,rid,'A','test',tracked),'ok')
+            self.assertEqual(tracked,{2:(2,4),4:(2,3)})
+            self.assertEqual([(x['id'],a,b) for x,a,b in tracked_social_outcomes(c,seen,tracked)],[(2,2,4)])
+            self.assertEqual(list(tracked_social_outcomes(c,seen,tracked)),[])
+            self.assertTrue(actors_colocated(c,2,3));self.assertFalse(actors_colocated(c,2,4))
+            self.assertFalse(actors_colocated(c,5,99))
+            travel=[]
+            ecology=N(start_travel=lambda *a,**kw:travel.append((a[2],a[3])))
+            start_report_guided_travel(c,ecology,2,7,'rejects',metadata={})
+            start_report_guided_travel(c,ecology,2,7,'accepts',metadata={})
+            self.assertEqual(travel,[(2,7)])
+            options=[dict(map=i,actor=2,status='pending',claim=i) for i in (8,9)]
+            self.assertEqual([x['name'] for x in objective_actions(c,2,options,name=lambda o:str(o['map']))],['family','meal','rest','8'])
+
+    def test_testimony_and_mediation_do_not_invent_observation(self):
+        with sqlite3.connect(':memory:') as c:
+            records=[]
+            belief=N(ensure_claim=lambda c,k,s:10,add_claim_evidence=lambda c,i,**kw:records.append(kw) or 11,
+                     observe_claim=lambda c,a,i,e:(a,i,e))
+            rumor=N(content='unverified',confidence_level=.6)
+            self.assertEqual(publish_rumor_claim(c,belief,rumor,'key',2,evidence_kind='testimony',source_actor=1),(10,11,(2,10,11)))
+            self.assertEqual(records,[dict(evidence_kind='testimony',summary='unverified',reliability=.6,source_actor_id=1)])
+            effects=[]
+            rel=N(record_relationship_effect=lambda c,a,b,day,**kw:effects.append((a,b,kw['trust_delta'])))
+            self.assertFalse(apply_mediation_relationship_effects(c,rel,(1,2),5,7,('failure','no')))
+            self.assertEqual(effects,[])
+            self.assertTrue(apply_mediation_relationship_effects(c,rel,(1,2),5,7,('full_success','yes')))
+            self.assertEqual(effects,[(1,2,5),(2,1,5)])
+
+    def test_seeded_map_and_worker(self):
+        api={'get_map_value':lambda obj,skill:skill,'create_map':lambda obj,room,creator,cartography_lvl:
+             N(id=uuid.uuid4().hex,gx=random.random(),gy=room.gy)}
+        before=random.getstate()
+        a=seeded_cartography(api,1,'room',3,4,100,'abcdef00')
+        b=seeded_cartography(api,1,'room',3,4,100,'abcdef00')
+        self.assertEqual(vars(a),vars(b));self.assertEqual(random.getstate(),before)
+        with TemporaryDirectory() as d:
+            p=Path(d)/'worker.py'
+            p.write_text("import sys,json\nx=json.load(sys.stdin);print(json.dumps(x))")
+            self.assertEqual(historical_aeon_worker(p,{'mission':1},{'rng':2},48),
+                             dict(snapshot={'mission':1},rng={'rng':2},tick=48))
+            db=Path(d)/'x.db'
+            with sqlite3.connect(db) as c:c.execute('create table fixture(x)')
+            self.assertNotEqual(database_digest(db),database_digest(db,trailing_newline=True))
+
+# Runtime extraction pass81
+class RuntimeExtraction81(unittest.TestCase):
+    def test_loom_full_context_and_single_actor_modes(self):
+        states=[]
+        def evaluate(state,rule,ctx):
+            states.append((state,rule,ctx))
+            return {'roll':10,'degree':'success'}
+        api=N(evaluate_action=evaluate,make_context=lambda state,actor,seed:(actor,seed))
+        roles={'nav':{1:8,2:0},'guard':{1:0,2:8}}
+        historical=expedition_role_checks(api,[1,2],roles,15,5,full_context=True)
+        self.assertTrue(historical['success'])
+        self.assertEqual([set(x[0]['entities']) for x in states],[{'1','2'},{'1','2'}])
+        states.clear()
+        self.assertEqual(expedition_role_checks(api,[1,2],roles,15,5),historical)
+        self.assertEqual([set(x[0]['entities']) for x in states],[{'1'},{'2'}])
+        state=loom_state([1,2],epoch=100,world_seed=42)
+        roll_in_state(state,2,4,12,7,evaluate,api.make_context)
+        self.assertIs(states[-1][0],state)
+
+    def test_snapshot_persistence_roundtrip_and_rejection(self):
+        @dataclass
+        class Economy:
+            positions:dict
+            holdings:dict
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table integration_questless(day,snapshot,sha256);'
+                            'create table integration_popsim(day,snapshot,sha256);'
+                            'create table integration_aevum(actor,day,tick,snapshot,sha256);')
+            snapshot=({'status':'accepted'},[],{},[],[])
+            self.assertGreater(persist_historical_board(c,3,snapshot,mode='insert'),0)
+            self.assertEqual(load_historical_board(c,3)[0],snapshot)
+            e=local_stock_projection(lambda:Economy({},{}),1,7,'food:3',5)
+            persist_historical_popsim(c,3,e,mode='insert')
+            self.assertEqual(historical_popsim_snapshot(c,3,Economy),e)
+            c.execute('insert into integration_aevum values(1,3,144,"{}","bad")')
+            persist_historical_aevum(c,145,{'needs':{'hunger':4}})
+            self.assertEqual(historical_aevum_snapshot(c,3,expected_tick=145)[3],{'needs':{'hunger':4}})
+            with self.assertRaises(AssertionError):historical_aevum_snapshot(c,3,expected_tick=146)
+            c.execute("update integration_questless set sha256='bad'")
+            with self.assertRaises(ValueError):load_historical_board(c,3)
+
+    def test_layout_graph_object_policy_and_diagonal_routes(self):
+        import numpy as np
+        layout={'rooms':[{'x':0,'y':0,'w':1,'h':1,'connected_to':[1]},
+                         {'x':1,'y':1,'w':1,'h':1,'connected_to':[0]}]}
+        self.assertEqual(len(list(validated_rooms(layout))),2)
+        self.assertEqual(list(layout_objects([[8,0],[0,8]],enumerate(layout['rooms']),{8:'BED'})),
+                         [(0,0,0,'BED'),(1,1,1,'BED')])
+        with self.assertRaises(AssertionError):list(layout_objects([[0,8]],enumerate(layout['rooms']),{8:'BED'}))
+        layout['rooms'][0]['connected_to']=[-1]
+        with self.assertRaises(AssertionError):list(validated_rooms(layout))
+        mask=np.ones((3,3))
+        self.assertEqual(validate_navigation_path(mask,(0,0),[(1,1),(2,2)],destination=(2,2),allow_diagonal=True),(2,2))
+        with self.assertRaises(AssertionError):validate_navigation_path(mask,(0,0),[(1,1)])
+        with self.assertRaises(AssertionError):
+            room_navigation_preview(mask,mask,dict(x=2,y=2,w=1,h=1),(0,0),lambda *a:[(2,2)],permitted=True)
+
+    def test_access_context_lifetime_and_identity_shape(self):
+        @dataclass
+        class Assessment: permitted:bool
+        layout=dict(width=3,height=1,rooms=[dict(x=i,y=0,w=1,h=1,room_type='common_room') for i in range(3)])
+        prop=property_projection('site',None,[0,23],layout)
+        created=[]
+        def ecs():
+            obj=object();created.append(obj);return obj
+        def evaluate(sim,actor,p,**kw):return Assessment(True)
+        a=upstream.property_access_matrix(layout,prop,[5],[9],evaluate,ecs,include_actor=False)
+        self.assertEqual(len(created),1)
+        self.assertEqual(a,[dict(room=i,permitted=True) for i in range(3)])
+        b=upstream.property_access_matrix(layout,prop,[5],[9],evaluate,ecs,include_hour=True,fresh_per_room=True)
+        self.assertEqual(len(created),4)
+        self.assertEqual(b,[dict(room=i,permitted=True,actor=5,hour=9) for i in range(3)])
+
+    def test_native_location_and_arrival_consistency(self):
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript("create table locations(id integer primary key,name,kind,parent_location_id,notes);"
+                            "insert into locations values(1,'parent','region',null,'{}');"
+                            "create table actors(id,current_location_id);insert into actors values(1,1);"
+                            "create table travel_plans(id,subject_id,status,current_location_id);")
+            site=register_site_layout(c,1,'site','{"rooms":[]}')
+            c.execute("insert into travel_plans values(3,1,'arrived',?)",(site,))
+            with self.assertRaises(AssertionError):expedition_progress(c,{1:3},target=site)
+            move_actor_verified(c,lambda c,k,a,l:c.execute('update actors set current_location_id=? where id=?',(l,a)),1,site,origin=1)
+            self.assertTrue(expedition_progress(c,{1:3},target=site)['arrived'])
+            with self.assertRaises(AssertionError):expedition_progress(c,{1:3},target=1)
+            with self.assertRaises(AssertionError):expedition_progress(c,{2:3},target=site)
+
+# Runtime extraction pass82
+class Pass82(unittest.TestCase):
+    def test_quest_projection_clock_mismatch_rolls_back(self):
+        with sqlite3.connect(':memory:') as c:
+            c.execute('create table calendar(day)');c.execute('insert into calendar values(20)');c.commit()
+            sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],
+                  advance_connection=lambda c,n:c.execute('update calendar set day=day+?',(n,)))
+            class Quest:
+                day=7
+                def step(self,n):self.day+=n
+            with c:
+                self.assertEqual(advance_quest_projection(c,Quest(),sim,3),23)
+            class Wrong(Quest):
+                def step(self,n):self.day+=n+1
+            with self.assertRaises(AssertionError),c:
+                advance_quest_projection(c,Wrong(),sim,2)
+            self.assertEqual(sim.current_day(c),23)
+
+    def test_terminal_projections_and_stale_drafts_are_not_settlements(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""
+              create table opportunity_proposals(id,status,fulfilled_day,metadata_json);
+              create table opportunity_agreements(proposal_id,status,end_day);
+              insert into opportunity_proposals values(1,'accepted',null,'{"external_contract":"a"}'),
+                (2,'draft',null,'{"external_contract":"b"}'),(3,'draft',null,'{"external_contract":"c"}');
+              insert into opportunity_agreements values(1,'active',null);
+            """)
+            c.execute('begin immediate')
+            project_procurement_terminal(c,1,'fulfilled',12)
+            project_procurement_terminal(c,1,'expired',13,draft_expiry_only=True)
+            changed=reconcile_procurement(c,lambda cid:'expired' if cid=='b' else 'open')
+            self.assertEqual([x['proposal'] for x in changed],[2])
+            self.assertEqual(reconcile_procurement(c,lambda cid:'expired' if cid=='b' else 'open'),[])
+            self.assertEqual(c.execute('select status,fulfilled_day from opportunity_proposals where id=1').fetchone(),('fulfilled',12))
+            self.assertEqual(c.execute('select status,end_day from opportunity_agreements').fetchone(),('fulfilled',12))
+            self.assertEqual(procurement_shortfall({'1':{'food':1,'coin':0},'2':{'food':0,'coin':4}},1,2,2,5),
+                             dict(gap=5,affordable=2,unaffordable=3,unfilled=1))
+
+    def test_remote_sources_and_injuries_are_not_observed(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table actors(id,current_location_id);insert into actors values(1,10),(2,10),(3,11)')
+            n=N(get_links_for_event=lambda k:[N(predicted_value=.7)] if k=='lead:2' else self.fail('remote or self memory used'))
+            scores,_=local_informant_scores(c,lambda ch,w,a:{'score':ch['activity_preferences']['socialize']},
+                lambda:{'day':1,'hour':10},1,[1,2,3],n,connection=57)
+            self.assertEqual(scores,{2:70})
+            with self.assertRaises(ValueError):
+                publish_location_lead(c,None,None,3,1,10,'here',claim_key='lead')
+            with self.assertRaises(ValueError):
+                observed_injury_inference(c,1,3,None,None,None,None,tick=1,presence_statement='observed')
+
+    def test_family_duration_and_planning_projection(self):
+        mind={'needs':{'family_responsibility':80}}
+        def resolve(w,c,a):
+            c['needs']['family_responsibility']-=40;w['hour']+=1
+            return {'duration_hours':1}
+        r,n=resolve_family_activity(resolve,lambda *a:None,mind,2,100,require_same_day=True)
+        self.assertEqual((n,mind['needs']['family_responsibility']),(2,40))
+        with self.assertRaises(ValueError):
+            resolve_family_activity(lambda *a:{'duration_hours':0},lambda *a:self.fail('zero activity'),mind,2,100)
+        person={'condition':{},'preferences':{},'competencies':{'recipes':['prepare']},'routine':{}}
+        v=perceived_state(lambda *args:args,1,100,person,{'food':1},[],source='direct observation',budget=3,commitment={})
+        self.assertEqual(v[3]['food'],dict(value=1,tick=100,source='direct observation',confidence=1))
+        self.assertEqual(v[6],['prepare'])
+
+# Runtime extraction pass83
+class Pass83(unittest.TestCase):
+    def test_transitive_inference_prohibits_identity_assertion(self):
+        facts={name:name for name in ('testimony','verify','review','identity','sanction')}
+        rules={'a':({'testimony'},'verify'),'b':({'verify'},'review'),'c':({'identity'},'sanction')}
+        def api(result):
+            return N(build_demo_world=lambda:N(player_id='p'),Fact=N,FactInferenceRule=N,
+                MysteryGraph=N(infer_events=lambda *a:[N(fact_id=x) for x in result]))
+        self.assertEqual([e.fact_id for e in infer_known_facts(api(['verify','review']),facts,rules,{'testimony'},5)],
+                         ['verify','review'])
+        with self.assertRaises(AssertionError):
+            infer_known_facts(api(['sanction']),facts,rules,{'testimony'},5)
+        with self.assertRaises(ValueError):
+            infer_known_facts(api([]),facts,{'bad':({'secret'},'verify')},{'testimony'},5)
+
+    def test_legacy_subday_clock_bounds(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table integration_clock(day,tick);insert into integration_clock values(3,190);create table integration_aevum(tick);insert into integration_aevum values(190)')
+            c.execute('begin immediate')
+            before=digest(c)
+            for elapsed in (0,-1,2):
+                with self.assertRaises(AssertionError):advance_historical_subday(c,3,190,elapsed)
+                self.assertEqual(digest(c),before)
+            self.assertEqual(advance_historical_subday(c,3,190,1),191)
+            self.assertEqual(c.execute('select tick from integration_aevum').fetchone(),(191,))
+
+    def test_mission_binding_and_in_place_worker_mutation(self):
+        with sqlite3.connect(':memory:') as c:
+            c.execute('create table integration_aeon(tick,snapshot,sha256)')
+            def update(description):
+                snap=json.dumps({'missions':{'1':{'is_active':False,'rewards':{'intel_gathered':True},'target_entity_id':None,'description':description}}})
+                c.execute('delete from integration_aeon');c.execute('insert into integration_aeon values(?,?,?)',(10,snap,sha(snap)))
+            update('Investigate anonymous report 148')
+            with self.assertRaises(AssertionError):completed_anonymous_mission(c,10,1,48,False)
+            update('Investigate anonymous report 48')
+            self.assertEqual(completed_anonymous_mission(c,10,1,48,False)['description'],'Investigate anonymous report 48')
+        prior={'missions':{'1':{'is_active':True}}};rng=[1]
+        def bad_worker(request):
+            request['snapshot']['missions']['1']['is_active']=False
+            request['rng'].append(2)
+            return dict(request,results=[])
+        with self.assertRaises(AssertionError):verify_pending_mission(bad_worker,prior,10,rng=rng)
+        self.assertTrue(prior['missions']['1']['is_active']);self.assertEqual(rng,[1])
+
+    def test_unnamed_observation_and_testimony_do_not_grant_identity(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table actors(id,current_location_id);insert into actors values(1,2),(3,2),(4,null);create table locations(id,name);insert into locations values(2,"home")')
+            memory={'3':{'where':'old'}}
+            account={'suspect_eid':None,'identity_confidence':0,'description':{'shape':'unknown'}}
+            key,_=note_anonymous_observation(c,lambda m,k,*a:m.update({k:list(a)}),memory,1,3,2,100,2,account)
+            self.assertIn(key,memory)
+            self.assertEqual(memory['3'],{'where':'old'})
+            with self.assertRaises(AssertionError):publish_identity_allegation(c,None,1,1,account,3)
+            with self.assertRaises(AssertionError):unverified_policy_vote(c,lambda *a:'adopted',[1,3,4],['no','no','yes'],False)
+
+    def test_social_projection_excludes_unknown_location_and_keeps_direction(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('create table actors(id,current_location_id);insert into actors values(3,9),(2,9),(1,null),(4,null);create table relationships(actor_a_id,actor_b_id,stance);insert into relationships values(3,2,30),(1,4,-20),(4,1,-20)')
+            class Recognizer:
+                def __init__(self,w):self.people=w.town.residents
+                def _excavate_rivalries(self):return [N(subjects=(a,b)) for a in self.people for b in self.people if a.dislikes(b) and b.dislikes(a)]
+                def _excavate_asymmetric_friendships(self):return [N(subjects=(a,b)) for a in self.people for b in a.friends if a not in b.friends]
+            projection=historical_social_projection(c,Recognizer)
+            self.assertEqual(projection['rivalries'],[(1,4)])
+            self.assertEqual(projection['local_rivalries'],[])
+            self.assertEqual(projection['asymmetric_friendships'],[(3,2)])
+            self.assertEqual({x['actor'] for x in social_interaction_candidates(c,projection,100)},{2,3})
+
+    def test_identity_transmission_source_is_immutable_and_bad_recipe_rejected(self):
+        original={'description':{'quality':1}}
+        def mutate(report,**kw):
+            report['description']['quality']=kw['propagation_depth']
+            return report
+        records=identity_transmission_series(mutate,original,1,.9,[1,2])
+        self.assertEqual([r['description']['quality'] for r in records],[1,2])
+        self.assertEqual(original,{'description':{'quality':1}})
+        with self.assertRaises(ValueError):
+            register_craft_order(None,None,None,1,2,3,'k','n',[(3,'material',0)],2)
+
+# Scheduler
+class SchedulerMigrationTest(unittest.TestCase):
+    def test_meal_market_filter_excludes_work_sites_and_escrow(self):
+        # Real seller selection SQL; the planner is a double only for this
+        # inventory boundary, not a substitute for native meal/craft replay.
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""
+                create table actors(id integer,current_location_id integer);
+                create table civilian_enterprises(id integer,cash real,
+                    location_id integer,status text);
+                create table commercial_stock(id integer,enterprise_id integer,
+                    location_id integer,good_id integer,quantity real);
+                create table work_sites(enterprise integer);
+                create table work_config(escrow integer);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+                insert into actors values(645,51);
+                insert into civilian_enterprises values
+                    (1,0,51,'active'),(2,0,51,'active'),
+                    (3,2,51,'active'),(106,4,51,'active');
+                insert into commercial_stock values
+                    (10,1,51,2,2),(20,2,51,2,2),(30,3,51,2,2);
+                insert into work_sites values(1);
+                insert into work_config values(2);
+            """)
+            c.executescript(runtime.SCHEMA)
+            c.execute('insert into sched_accounts values(645,106,2)')
+            accounts = {645: dict(enterprise=106,good=2,food=0,cash=4,location=51)}
+            base = runtime.Scheduler.__new__(runtime.Scheduler)
+            work = WorkScheduler.__new__(WorkScheduler)
+            for scheduler in (base, work):
+                scheduler.planning_person = Mock(return_value={
+                    'condition': {}, 'preferences': {}, 'routine': {}})
+                scheduler.View = Mock()
+                scheduler.goal = Mock()
+                scheduler.planner = Mock()
+                scheduler.planner.choose.return_value = {
+                    'selected': {'steps': [{'recipe': 'purchase'}, {'recipe': 'prepare'}]}}
+            before = digest(c)
+            self.assertEqual(base.meal_view(c,645,accounts)[0]['enterprise'],1)
+            self.assertEqual(work.meal_view(c,645,accounts)[0]['enterprise'],3)
+            self.assertEqual(digest(c),before)
+            c.execute('delete from commercial_stock where enterprise_id=1')
+            before = digest(c)
+            self.assertEqual(base.meal_view(c,645,accounts)[0]['enterprise'],2)
+            self.assertEqual(work.meal_view(c,645,accounts)[0]['enterprise'],3)
+            self.assertEqual(digest(c),before)
+            c.execute('delete from commercial_stock where enterprise_id=3')
+            before = digest(c)
+            self.assertIsNone(work.meal_view(c,645,accounts))
+            self.assertEqual(digest(c),before)
+
+    def test_specialist_dispatch_persists_receipt_and_replans_at_midnight(self):
+        # Test scheduler routing, not the native specialist handlers.
+        for selected, method, status in (
+            ('work:start:C-0001', 'job_action', 'in_progress'),
+            ('work:deliver:C-0001', 'job_action', 'completed'),
+            ('social:invite:142', 'social_action', 'invited'),
+            ('market:bid', 'market_bid', 'unfilled'),
+            ('market:delivery', 'food_delivery', 'completed'),
+            ('aid:collect', 'aid_action', 'completed'),
+            ('news:exchange:142', 'news_action', 'invited'),
+        ):
+            with self.subTest(selected=selected), sqlite3.connect(':memory:') as c:
+                c.row_factory = sqlite3.Row
+                c.executescript(runtime.SCHEMA + """
+                    create table explore_clock(tick integer);
+                    insert into explore_clock values(40);
+                    create table explore_minds(actor integer,payload text);
+                    insert into explore_minds values(645,'{"needs":{}}');
+                    insert into sched_roster values(142,40),(645,40);
+                    insert into sched_config values(1,645,'fixture');
+                """)
+                scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
+                scheduler.sim = Mock()
+                scheduler.sim.current_day.side_effect = lambda db: scheduler.clock(db)//48
+                scheduler.decide = lambda db, actor: {'selected': selected}
+                scheduler.check = Mock()
+                def advance(db, n):
+                    db.execute('update explore_clock set tick=tick+?', (n,))
+                    db.execute('update sched_roster set observed_tick=observed_tick+?', (n,))
+                scheduler.advance = advance
+
+                def handle(db, action, actor, decision):
+                    scheduler.advance(db, 1)
+                    return {'status': status, 'duration': 1}
+                handler = Mock(side_effect=handle)
+                setattr(scheduler, method, handler)
+                receipt = scheduler.step(c, 'specialist:0')
+                self.assertEqual(receipt['outcome']['status'], status)
+                self.assertEqual(receipt['tick_after'], 41)
+                self.assertEqual(val(c, 'select next_actor from sched_config'), 142)
+                handler.assert_called_once_with(c, 'specialist:0', 645, {'selected': selected, 'dc': 12})
+                before = digest(c)
+                self.assertEqual(scheduler.step(c, 'specialist:0'), receipt)
+                self.assertEqual(digest(c), before)
+                handler.assert_called_once()
+                c.execute('update explore_clock set tick=47')
+                c.execute('update sched_roster set observed_tick=47')
+                next_receipt = scheduler.step(c, 'specialist:midnight', 645)
+                self.assertEqual(next_receipt['outcome']['status'], 'replan_next_day')
+                self.assertEqual(next_receipt['tick_after'], 48)
+                handler.assert_called_once()
+
+    def test_duplicate_receipt_rejects_conflicting_request_without_mutation(self):
+        scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory = sqlite3.Row
+            c.executescript(runtime.SCHEMA)
+            receipt = {'id': 'done', 'actor': 645, 'tick_before': 40, 'tick_after': 41}
+            c.execute('insert into sched_actions values(?,?,?,?,?)',
+                      ('done', 645, 40, dump({'dc': 12}), dump(receipt)))
+            before = digest(c)
+            self.assertEqual(scheduler.step(c, 'done'), receipt)
+            self.assertEqual(scheduler.step(c, 'done', 645, 12), receipt)
+            with self.assertRaisesRegex(ValueError, 'conflicting duplicate actor'):
+                scheduler.step(c, 'done', 142)
+            with self.assertRaisesRegex(ValueError, 'conflicting duplicate DC'):
+                scheduler.step(c, 'done', 645, 13)
+            self.assertEqual(digest(c), before)
+
+    def test_pending_objectives_require_own_accepted_belief(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""
+                create table explore_objectives(id text,actor integer,payload text,
+                    claim integer,status text);
+                create table actor_beliefs(actor_id integer,claim_id integer,stance text,
+                    primary key(actor_id,claim_id));
+                insert into explore_objectives values
+                    ('verify:1',645,'{}',1,'pending'),
+                    ('verify:2',645,'{}',2,'pending'),
+                    ('verify:3',645,'{}',3,'pending'),
+                    ('verify:4',645,'{}',4,'confirmed'),
+                    ('verify:5',142,'{}',5,'pending'),
+                    ('verify:6',645,'{}',6,'pending');
+                insert into actor_beliefs values
+                    (645,1,'accepts'),(645,2,'rejects'),(142,3,'accepts'),
+                    (645,4,'accepts'),(142,5,'accepts'),(645,6,'accepts');
+            """)
+            before = digest(c)
+            self.assertEqual(pending_map_objectives(c, 645), [
+                ('verify:1', '{}', 1), ('verify:6', '{}', 6)])
+            self.assertEqual(pending_map_objectives(c, 142), [('verify:5', '{}', 5)])
+            self.assertEqual(digest(c), before)
+
+    def test_fractional_roster_balances_are_rejected_not_rounded(self):
+        scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""
+                create table sched_accounts(actor integer,enterprise integer,food_good integer);
+                create table civilian_enterprises(id integer,cash real,location_id integer);
+                create table commercial_stock(enterprise_id integer,location_id integer,
+                    good_id integer,quantity real);
+                insert into sched_accounts values(645,106,2);
+                insert into civilian_enterprises values(106,12,51);
+                insert into commercial_stock values(106,51,2,3);
+            """)
+            self.assertEqual(scheduler.accounts(c), {
+                645: {'enterprise': 106, 'good': 2, 'food': 3, 'cash': 12, 'location': 51}})
+            for table, update, restore in (
+                ('civilian_enterprises', 'cash=11.5', 'cash=12'),
+                ('commercial_stock', 'quantity=2.5', 'quantity=3'),
+            ):
+                c.execute(f'update {table} set {update}')
+                before = digest(c)
+                with self.assertRaisesRegex(ValueError, 'Fractional accounting'):
+                    scheduler.accounts(c)
+                self.assertEqual(digest(c), before)
+                c.execute(f'update {table} set {restore}')
+
+    def test_scheduler_cli_refuses_later_layers_before_loading_engines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'campaign.db'
+            prefix = ['--sources', directory, '--db', str(path)]
+            for table, entrypoint in (
+                ('work_config', 'rpg_world.economy'),
+                ('story_config', 'rpg_world.story'),
+                ('supply_config', 'rpg_world --layer supply'),
+                ('news_config', 'rpg_world --layer news'),
+            ):
+                with sqlite3.connect(path) as c:
+                    c.execute(f'create table {table}(id integer)')
+                    before = digest(c)
+                for command in (['run', '--prefix', 'probe'], ['step', 'probe'], ['verify']):
+                    with self.subTest(table=table, command=command[0]), \
+                         patch.object(runtime, 'Scheduler') as scheduler, \
+                         contextlib.redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit) as stopped:
+                            runtime.main(prefix + command)
+                        self.assertEqual(stopped.exception.code, 2)
+                        self.assertIn(entrypoint, err.getvalue())
+                        scheduler.assert_not_called()
+                        with connect(path) as c:
+                            self.assertEqual(digest(c), before)
+
+    def test_daily_probe_refuses_later_layer_on_disposable_copy(self):
+        scheduler = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / 'parent.db'
+            db = Path(directory) / 'probe.db'
+            with sqlite3.connect(base) as c:
+                c.executescript("""
+                    create table sched_config(id integer);
+                    create table news_config(id integer);
+                """)
+                before = digest(c)
+            with self.assertRaisesRegex(ValueError, 'requires a scheduler-only checkpoint'):
+                runtime.daily_meal_probe(scheduler, base, db, 645)
+            self.assertEqual(scheduler.mock_calls, [])
+            for path in (base, db):
+                with connect(path) as c:
+                    self.assertEqual(digest(c), before)
+
+# Scheduler probe
+class ProbeScheduler:
+    """A minimal SQLite scheduler double for orchestration tests, not engine qualification."""
+    def __init__(self, fail_at=None):
+        self.sim = self
+        self.fail_at = fail_at
+
+    def clock(self, c):
+        return val(c, 'select tick from clock')
+
+    def current_day(self, c):
+        return self.clock(c) // 48
+
+    def check(self, c):
+        assert val(c, 'pragma integrity_check') == 'ok'
+
+    def action_exists(self, c, action):
+        return c.execute('select 1 from actions where id=?', (action,)).fetchone() is not None
+
+    def advance(self, c, n, sleep_actor=None):
+        assert c.in_transaction
+        c.execute('update clock set tick=tick+?', (n,))
+        c.execute('insert into advances values (?,?)', (n, sleep_actor))
+
+    def decide(self, c, actor):
+        allowed = self.fail_at != self.current_day(c)
+        return {'selected': 'sleep', 'scores': {'sleep': 100, **({'meal': 10} if allowed else {})},
+                'meal': {'steps': ['prepare']} if allowed else None}
+
+    def step(self, c, action, actor):
+        assert c.in_transaction
+        d = self.decide(c, actor)
+        c.execute('insert into actions values (?,?,?)', (action, actor, json.dumps(d)))
+        self.advance(c, 1)
+        return {'selected': d['selected'], 'outcome': {
+            'status': 'completed', 'food_consumed': 1, 'coin_conserved': True}}
+
+
+class SchedulerProbeTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name) / 'base.db'
+        self.db = Path(directory.name) / 'probe.db'
+        with sqlite3.connect(self.base) as c:
+            c.executescript("""
+                create table sched_config(id integer);
+                create table sched_roster(actor integer);
+                insert into sched_roster values(645);
+                create table clock(tick integer);
+                insert into clock values(26);
+                create table advances(n integer, sleep_actor integer);
+                create table actions(id text primary key, actor integer, decision text);
+            """)
+            self.before = digest(c)
+
+    def test_five_cycles_use_only_copy_and_report_committed_clocks(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            daily_meal_probe(ProbeScheduler(), self.base, self.db, 645)
+        checkpoints = [json.loads(line.removeprefix('CHECKPOINT ')) for line in output.getvalue().splitlines()]
+        self.assertEqual(checkpoints, [
+            {'cycle': day, 'day': day, 'tick': 26 + day * 49}
+            for day in range(1, 6)
+        ])
+        with connect(self.db) as c:
+            self.assertEqual([tuple(r) for r in c.execute('select n,sleep_actor from advances')],
+                             [(32, None), (16, 645), (1, None)] * 5)
+            receipts = c.execute('select id,actor,decision from actions order by id').fetchall()
+            self.assertEqual(len(receipts), 5)
+            for i, (action, actor, decision) in enumerate(receipts):
+                self.assertEqual((action, actor), (f'daily-meal-probe:{i}', 645))
+                self.assertEqual(json.loads(decision)['selected'], 'meal')
+                self.assertEqual(json.loads(decision)['autonomous_selected'], 'sleep')
+        with connect(self.base) as c:
+            self.assertEqual(digest(c), self.before)
+        with self.assertRaises(FileExistsError):
+            daily_meal_probe(ProbeScheduler(), self.base, self.db, 645)
+
+    def test_unavailable_meal_stops_without_fake_receipt_or_checkpoint(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(ValueError, 'No feasible meal'):
+                daily_meal_probe(ProbeScheduler(fail_at=2), self.base, self.db, 645)
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
+        with connect(self.db) as c:
+            self.assertEqual(val(c, 'select count(*) from actions'), 1)
+            self.assertEqual(val(c, 'select tick from clock'), 123)
+        with connect(self.base) as c:
+            self.assertEqual(digest(c), self.before)
+
+if __name__ == "__main__":
+    unittest.main()

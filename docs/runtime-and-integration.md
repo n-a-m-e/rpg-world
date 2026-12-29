@@ -1,0 +1,125 @@
+# Canonical runtime
+
+The runtime uses Caerness as the owner of objective world state, identities,
+time and transactions. Specialist projections use shared state and explicit
+ownership. No specialist projection settles an independent authoritative
+transaction. External engines require reviewed sources and dependency locks;
+native integration qualification remains pending.
+
+## Entry points
+
+Run `python -m rpg_world --help` for the shared CLI. The supported scheduler
+layers are runtime (autonomous), economy (work), story, supply and news
+(default). Each layer refuses to bypass a later installed layer. Exploration
+has its own entry point: `python -m rpg_world.environment --help`.
+
+Install, run and verify from a compatible parent database with matching upstream
+sources, using disposable copies:
+
+```sh
+python -m rpg_world.runtime --sources SRC --db SCHED.db install --base EXPLORE.db
+python -m rpg_world.runtime --sources SRC --db SCHED.db run --count 10 --prefix autonomous
+python -m rpg_world.runtime --sources SRC --db SCHED.db verify
+
+python -m rpg_world.economy --sources SRC --db WORK.db install --base SCHED.db
+python -m rpg_world.economy --sources SRC --db WORK.db run --count 10 --prefix work
+python -m rpg_world.economy --sources SRC --db WORK.db verify
+
+python -m rpg_world.story --sources SRC --db STORY.db install --base WORK.db
+python -m rpg_world.story --sources SRC --db STORY.db run --count 10 --prefix story
+python -m rpg_world.story --sources SRC --db STORY.db verify
+
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db install --base STORY.db
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db run --count 10 --prefix renewal
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db verify
+
+python -m rpg_world --layer news --sources SRC --db NEWS.db install --base SUPPLY.db
+python -m rpg_world --layer news --sources SRC --db NEWS.db run --count 10 --prefix diffusion
+python -m rpg_world --layer news --sources SRC --db NEWS.db verify
+python -m rpg_world --layer news --sources SRC --db NEWS.db view --actor 142
+```
+
+The layers support explicit action steps (`step ID --actor ACTOR`); runtime
+also accepts `--dc DC`. Story and supply support actor-specific views. The
+scheduler uses durable receipts, and retries reuse saved decisions rather than
+rescoring.
+
+## Explicit verification
+
+To check one day and a feasible meal on a scheduler-only parent:
+
+```sh
+python -m rpg_world.runtime --sources SRC --db PROBE.db daily-meal-probe --base BASE.db --actor 645
+```
+
+The probe refuses to overwrite a destination and stops on the first failure.
+It is not an autonomous campaign policy.
+
+Native verifiers use matching source revisions and trusted checkpoint pairs,
+with the stated continuations:
+
+| Verifier | Parent | Continuation |
+|---|---|---|
+| `tests.native work` | Scheduler | 84 work actions |
+| `tests.native story` | Work | 100 story actions |
+| `tests.native supply` | Story | 260 renewal actions |
+| `tests.native news` | Supply | 140 diffusion actions |
+
+Run from the root, e.g.:
+
+```sh
+python -m tests.native work --sources SRC --base SCHED.db --db WORK.db --results work-results.json
+```
+
+These verifiers use disposable checkpoint copies and are separate from routine
+unittest discovery. Test scenario drivers are in `tests/scenarios/`.
+Explicit adapters and benchmark worker modes need not be scheduled autonomous
+actions. Native qualification also requires independent replay and source
+validation.
+
+## Integration sequence
+
+Verify upstream URLs, licences, immutable revisions and Python dependencies. Start with Caerness upstream tests, then shared SQLite state and adapters.
+
+The engine registry records configured upstream candidates and execution eligibility. A candidate revision alone does not establish native integration qualification. Keep execution disabled until the required source and dependency checks pass.
+
+1. Economic needs and quests: Caerness, Questless, Aevum, PopSim, Aeon.
+2. Character learning: One Sim, Maxim, Ethosutra.
+3. Information propagation: Age of Scribes, One Sim, Aevum.
+4. Discovery: Genesis, Adventure.
+5. Exploration: Autonomous World, BAKERRRR, Brileta, Emergent RPG Engine, Loom, Aeon.
+6. Regional consequences: Voidnodes, Questless, Ethosutra.
+
+Talktown and Playing God remain optional. Every loop requires success/failure paths, persistent consequences, subsequent autonomous decisions, reload, idempotency and shared-state integrity. Use actual upstream functionality, not replacement mock engines. Run short and long seeded simulations and compare independent replay outputs. Final delivery: offline Python bundle with locked dependencies, headless structured input/output and portable SQLite checkpoints; test inside ChatGPT separately. All milestones currently unverified.
+
+## Specialist qualification
+
+Autonomous World: MIT root licence at ac786586a5189bd8129abf1f117f67100153160c. Upstream README identifies Python-only web generator and tests/test_web.py, with a separate JavaScript parity test outside our runtime scope. Prefer native physical generation and avoid starting web servers or GUI. Inspect requirements-web.txt and lock only needed dependencies.
+
+Age of Scribes: MIT root licence at a4e474d1702d11801d70501a3118fa2d972934be. Upstream requirements.txt mixes optional services and standard-library names (sqlite3, threading, os, etc.) with real packages; do not install wholesale. Inspect rumour subsystem imports and lock minimal actual dependencies. Preserve upstream tests where applicable.
+
+Both revisions are candidates. No execution or integration qualification yet.
+
+## Caerness upstream candidate
+
+[Inspected revision](https://github.com/ferreiracade-dotcom/Caerness/tree/b1185903d6a23cbe1ba49bb5755d1a42a762582a). Upstream AGENTS.md specifies Python 3.13 and NumPy, schema 108, isolated regression suite and phone ZIP. No root LICENSE, LICENSE.md or COPYING found; review permissions before redistributing. No upstream source vendored.
+
+Use upstream tools/run_suite.py with an absolute output directory. Its main function reports failures but does not return a failing exit status: qualification must independently validate progress.jsonl, require nonzero expected coverage and reject FAIL/TIMEOUT/missing tests. Never rely on process exit alone. Use disposable copies; upstream tests rewrite model request files. Existing tools/package_phone.py provides a portable ZIP and SQLite backup but ZIP timestamps and dependency closure need independent reproducibility verification. Do not distribute upstream canon without permission.
+
+
+## Scenario commands
+
+Verification scenarios are grouped by domain under `tests/scenarios/` rather
+than used as gameplay entry points. The grouped drivers take a scenario selector
+before its original options. For example:
+
+```sh
+python -m tests.scenarios.procurement --help
+python -m tests.scenarios.procurement quest_lifecycle --help
+python -m tests.scenarios.verification qualification_tools --help
+python -m tests.native work --help
+```
+
+The independently grouped economic feedback, meal execution and discovery
+drivers accept their existing options directly. See the scenario help for
+required trusted inputs and optional native worker paths.
