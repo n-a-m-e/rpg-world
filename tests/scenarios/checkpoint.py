@@ -4,15 +4,13 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
-import sys as _sys
-from pathlib import Path as _Path
+from tests.scenarios import dispatch, scenario_command, preserve_database_path
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import persist_checkpoint_payload, backup, sha, verify_projection_registry, has_integration_receipt, record_integration_receipt
-import sqlite3, json, hashlib, glob, subprocess
-from types import SimpleNamespace as N
+import sqlite3, json, glob, subprocess
 from rpg_world.characters import (historical_drama_recognition,validate_legacy_memories,resave_memory_at_clock,apply_daily_need_cycle)
 from rpg_world.story import historical_social_projection as social_projection,social_interaction_candidates
-from rpg_world.environment import colocated_pairs,note_local_actor,current_actor_location,actors_colocated
+from rpg_world.environment import colocated_pairs,note_local_actor,actors_colocated
 from rpg_world.runtime import perceived_state
 from rpg_world.information import prepare_pending_investigation,verify_pending_mission
 from rpg_world.upstream import load_story_recognizer
@@ -90,8 +88,7 @@ def verify_social_projection(c,recognizer,profile):
     else:
         table='integration_social_projection'; project=social_projection
     assert json.loads(c.execute(f'select payload from {table}').fetchone()[0])==json.loads(json.dumps(project(c,recognizer)))
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
 
 
 def load_social_recognizer(path):
@@ -151,15 +148,11 @@ def run_clock_database(r,dest):
  sys.path[:0]=[str(r/'retest/src'/x) for x in ['Caerness-master','Maxim-main/src']]
  from engine import db,simulation,health
  from maxim.decisions.nac import NAc
- old=os.environ.get('CAERNESS_DB_PATH');os.environ['CAERNESS_DB_PATH']=str(dest)
- try:
+ with preserve_database_path(dest):
   with closing(db.connect()) as c,c:
    c.execute('begin immediate');result=unified_clock(c,simulation,health,NAc)
-   assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+   assert_database_integrity(c)
   return result
- finally:
-  if old is None:os.environ.pop('CAERNESS_DB_PATH',None)
-  else:os.environ['CAERNESS_DB_PATH']=old
 
 def run_unified(r,p,fixture):
  import os
@@ -170,8 +163,7 @@ def run_unified(r,p,fixture):
  from popsim.planning import BoundedPlanner,PerceivedState
  from popsim.people import new_person,goal
  out=[]
- old=os.environ.get('CAERNESS_DB_PATH')
- try:
+ with preserve_database_path():
   for mode in ('continuous','restart'):
    dest=p/(mode+'.db');backup(fixture,dest);os.environ['CAERNESS_DB_PATH']=str(dest)
    def cycle(c):
@@ -183,12 +175,9 @@ def run_unified(r,p,fixture):
     with closing(db.connect()) as c:b=cycle(c)
    assert a==b
    with closing(db.connect()) as c:
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
    out.append(b)
   assert out[0]==out[1]
- finally:
-  if old is None:os.environ.pop('CAERNESS_DB_PATH',None)
-  else:os.environ['CAERNESS_DB_PATH']=old
  (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
 
 def aeon_pending(c, worker, crash=False):
@@ -204,7 +193,7 @@ def aeon_pending(c, worker, crash=False):
  cp['aeon_pending']=dict(claim=gate['claim'],tick=tick,actor=142,status='pending',sha256=h)
  persist_checkpoint_payload(c,s,sort_keys=True)
  record_integration_receipt(c,key,day,'aeon_assignment');verify_projection_registry(c,s)
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
  return snapshot
 
 def aeon_rng_init(c,worker):
@@ -221,7 +210,7 @@ def aeon_rng_probe(c,worker):
  early=worker(dict(deepcopy(x),tick=deadline-1));assert not early['results'] and early['rng']==x['rng']
  a=worker(dict(deepcopy(x),tick=deadline));b=worker(dict(deepcopy(x),tick=deadline));assert a==b and len(a['results'])==1
  repeat=worker(dict(snapshot=deepcopy(a['snapshot']),rng=deepcopy(a['rng']),tick=deadline));assert not repeat['results'] and repeat['rng']==a['rng']
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
  return dict(day=day,tick=tick,deadline=deadline,early_rejected=True,deterministic_future_probe=True,duplicate_resolution_prevented=True,probe_result=a['results'],probe_mission=a['snapshot']['missions']['1'],actual_mission_active=x['snapshot']['missions']['1']['is_active'])
 
 def aeon_sync(c, worker):
@@ -236,8 +225,7 @@ def aeon_sync(c, worker):
   assert str(exc)=='Aeon clock mismatch'
  else:
   raise AssertionError('guard failed')
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
- assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
  return dict(day=day,tick=tick,mission_active=x['snapshot']['missions']['1']['is_active'],rng_unchanged=True,invalid_tick_rejected=True)
 
 def mission_progress(c, simulation, Asset, ContractTickReport, check_board, Profession, Economy, available, apply_awake_need_drift, apply_sleep_need_recovery, NAc):
@@ -264,7 +252,7 @@ def mission_progress(c, simulation, Asset, ContractTickReport, check_board, Prof
  with tempfile.TemporaryDirectory() as tmp:
   blob,h=c.execute('select memory,sha256 from integration_actor_memory where actor_id=645').fetchone();assert sha(blob)==h;mf=Path(tmp)/'m.json';n=restore_memory(NAc,(blob,h),mf);learning=n.get_links_for_event('procurement:C-0001')[0].predicted_value
  result=dict(day=day,balances=before,contracts=len(board.contracts),next_id=board.next_id,live=len(board.live()),expired_reservations=expired,available=available(e,'food:113'),initial_needs=initial,final_needs=ch['needs'],memory=learning,report=asdict(report))
- s=json.loads(raw);s['day']=day;s['day306_projection']=s['current_projection'];s['current_projection']={'day':day,'economic_projection':before,'plan_status':'invalidated','memory_status':'historical; decay disabled','location_status':'requires refresh','actors':{str(i):c.execute('select current_location_id from actors where id=?',(i,)).fetchone()[0] for i in (142,645,106,209)}};s['continuation_day307']=result;persist_checkpoint_payload(c,s,day=day,default=str);assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();verify_projection_registry(c,s)
+ s=json.loads(raw);s['day']=day;s['day306_projection']=s['current_projection'];s['current_projection']={'day':day,'economic_projection':before,'plan_status':'invalidated','memory_status':'historical; decay disabled','location_status':'requires refresh','actors':{str(i):c.execute('select current_location_id from actors where id=?',(i,)).fetchone()[0] for i in (142,645,106,209)}};s['continuation_day307']=result;persist_checkpoint_payload(c,s,day=day,default=str);assert_database_integrity(c);verify_projection_registry(c,s)
  return result
 
 def run_mission_progress(r,p,fixture):
@@ -305,8 +293,7 @@ def clock_guard(c):
   finally:
    c.rollback()
  assert before==sha('\n'.join(c.iterdump()))
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
- assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
  return dict(day=day,tick=tick,rejected=tests,unchanged_after_rejections=True,sql_hash=before)
 
 HISTORICAL_GROUPS={
@@ -333,15 +320,13 @@ def build_registry(c):
                                 'status':'authoritative facts only; specialist plans require revalidation'}
  verify_projection_registry(c,payload)
  persist_checkpoint_payload(c,payload,sort_keys=True)
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
- assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
 
 
 def inspect_registry(c):
  day,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
  v=json.loads(raw);verify_projection_registry(c,v)
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
- assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
  return dict(day=day,historical_records=c.execute('select count(*) from integration_projection_registry').fetchone()[0],
              chains=c.execute('select chain,count(*) from integration_projection_registry group by chain').fetchall(),
              current=v['current_projection'],integrity='ok',foreign_keys=0)
@@ -359,8 +344,7 @@ def perception_gate(c):
  assert json.dumps(m,sort_keys=True)==old
  verify_projection_registry(c,s)
  persist_checkpoint_payload(c,s,sort_keys=True)
- assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
- assert not c.execute('pragma foreign_key_check').fetchall()
+ assert_database_integrity(c)
  return dict(gate=v['perception_gate'],retained_memory=m)
 
 
@@ -453,7 +437,7 @@ def cross_refresh_main():
   f=p/'world.db';backup(a.fixture,f)
   with closing(sqlite3.connect(f)) as c, c:
    c.execute('begin immediate');result=social_refresh(c,ns)
-   assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+   assert_database_integrity(c)
   with closing(sqlite3.connect(f)) as c:assert recognize(c,ns)==result['rivalries']
   (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2));return
  sys.path[:0]=[glob.glob(str(r/'injury_mystery/src/one-sim*/sim'))[0]]
@@ -467,7 +451,7 @@ def cross_refresh_main():
  with sqlite3.connect(f) as c:
   s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['investigation']==mem
   verify_projection_registry(c,s)
-  assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+  assert_database_integrity(c)
  result['economic_restore']=json.loads(subprocess.check_output([sys.executable,str(restore),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 
 # Daily progression
@@ -548,8 +532,7 @@ def daily_progression_main():
      if not early:s['current_projection']['actors']={str(i):c.execute('select current_location_id from actors where id=?',(i,)).fetchone()[0] for i in (142,645,106,209)}
      s['continuation_test' if early else f'continuation_day{day}']=result
      persist_checkpoint_payload(c,s,day=day,default=str)
-     assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-     assert not c.execute('pragma foreign_key_check').fetchall()
+     assert_database_integrity(c)
      if clocked:verify_projection_registry(c,s)
      c.commit()
      print(json.dumps(result,default=str,indent=2));(p/'results.json').write_text(json.dumps(result,default=str,indent=2))
@@ -606,8 +589,7 @@ def restore_checkpoint_main():
        assert ledger.balance(str(i),Asset.COIN)==balances[str(i)]['coin']
        assert ledger.balance(str(i),Asset.FOOD)==balances[str(i)]['food']
       assert digest(c)==before
-      assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-      assert not c.execute('pragma foreign_key_check').fetchall()
+      assert_database_integrity(c)
       result=dict(day=day,closed_tick=ct.closed_tick,contract='C-0001',status='fulfilled',
           next_id=board.next_id,live_contracts=False,balances=balances,
           snapshot_bytes=size,sql_digest=before,qualified=False)
@@ -648,7 +630,7 @@ def restore_checkpoint_main():
        if actor==645:
         if args.profile == 'feedback-results': meal=n.get_links_for_event('meal:645')[0].predicted_value
         for event,expected in profile['memory'].items():assert abs(n.get_links_for_event(event)[0].predicted_value-expected)<1e-8
-     assert 645 in memories;assert before==sha('\n'.join(c.iterdump()).encode());assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+     assert 645 in memories;assert before==sha('\n'.join(c.iterdump()).encode());assert_database_integrity(c)
      if args.profile == 'all-restore-results':
       result=dict(day=day,balances=balances,available=available(e,'food:113'),memory_owners=list(memories),next_contract=board.next_id,sql_hash=before,restored=['Caerness','Questless','PopSim','Maxim'],aevum='imported only; no persisted motivations',new_contract=False)
      else:

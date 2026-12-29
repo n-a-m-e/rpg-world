@@ -2,15 +2,17 @@
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
-from rpg_world.characters import (learning_clock, score_named_actions,preparation_scores,
+from rpg_world.characters import (score_named_actions,preparation_scores,
     colocated_kin,resolve_family_activity,learn_historical_activity,observe_result)
 from rpg_world.runtime import perceived_state
 from rpg_world.economy import dispatch_trade,native_offer_trade
+from tests.scenarios import preserve_database_path
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import historical_aevum_snapshot,historical_aeon_snapshot,persist_historical_aeon,persist_historical_aevum
 from rpg_world.characters import restore_memory
 from rpg_world.characters import persist_memory
 from rpg_world.state import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, backup, sha, verify_projection_registry, verify_checkpoint
-import argparse, os, sys, sqlite3, json, pickle, hashlib, tempfile
+import argparse, os, sys, sqlite3, json, pickle, tempfile
 from pathlib import Path
 from dataclasses import asdict
 
@@ -104,8 +106,7 @@ def run_family(a,f,output):
         c.row_factory=sqlite3.Row
         c.execute('begin immediate')
         result=family_duty(c,score_self_directed_action,resolve_self_directed_action,record_recent_action,worker,crash=a.crash) if a.profile=='family' else family_feedback(c,note_perception,NAc,Valence)
-        assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-        assert not c.execute('pragma foreign_key_check').fetchall()
+        assert_database_integrity(c)
     if result is None:
         print('duplicate no-op')
         return
@@ -159,8 +160,7 @@ def planned_purchase(c,branch,simulation,merchant,health,NAc,Valence,score,
     m=p/(branch+'.json');n.save(str(m),overwrite=True)
     s['planner']=dict(day=d,actor=142,before=before,after=after,balances=final,contract=cid)
     persist_checkpoint_payload(c,s,memory=m.read_bytes(),checkpoint_id=1)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return dict(branch=branch,day=d,scores=scores,before=before,after=after,initial=initial,final=final,contract=cid,expectation=v)
 
 
@@ -169,8 +169,7 @@ def reload_planned_purchase(c,result,simulation,NAc,p):
     assert d==result['day'] and s['planner']['balances']==result['final']
     n=restore_memory(NAc,(blob,sha(blob)),p/'reload.json')
     assert abs(n.get_links_for_event('purchase:294')[0].predicted_value-(result['expectation'] or .57))<1e-9
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     result['reload']=True
 
 
@@ -191,8 +190,7 @@ def unified_meal(c,simulation,health,agriculture,NAc,Valence,BoundedPlanner,Perc
                 cash=[cash(seller),cash(buyer)],plan=plan,after=after,condition=person['condition'],learning=learn)
     s['meal']=result;s.pop('current_projection',None)
     persist_checkpoint_payload(c,s,memory=f.read_bytes(),checkpoint_id=1)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -201,8 +199,7 @@ def reload_unified_meal(c,result,simulation,NAc,p):
     assert s['meal']==result
     n=restore_memory(NAc,(blob,sha(blob)),p/'memory.json')
     assert n.get_links_for_event('meal:142')[0].predicted_value==result['learning']
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
 
 
 def initialize_motivation(c):
@@ -225,8 +222,7 @@ def project_motivation(c,score,awake_drift,sleep_recovery):
     initial=scores(0);before=dict(ch['needs'])
     awake_drift(ch,4);awake=dict(ch['needs']);sleep_recovery(ch,8);after=dict(ch['needs'])
     assert after['fatigue']==0 and after['hunger']==96
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return dict(actor=actor,day=day,tick=tick,initial=before,awake=awake,after=after,initial_scores=initial,
                 projected_scores=scores(12),projection_only=True)
 
@@ -265,8 +261,7 @@ def run_unified_food(a):
         from engine import agriculture
         from popsim.planning import expand,initial
     p.mkdir(parents=True,exist_ok=False)
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         if a.profile=='plan':
             out=[]
             for branch in ('available','unavailable'):
@@ -285,9 +280,6 @@ def run_unified_food(a):
                 c.execute('begin immediate')
                 out=unified_meal(c,simulation,health,agriculture,NAc,Valence,BoundedPlanner,PerceivedState,expand,initial,new_person,goal,p)
             with closing(db.connect()) as c:reload_unified_meal(c,out,simulation,NAc,p)
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
 
 
@@ -415,7 +407,7 @@ def main():
    else:
     if feedback: result=dict(expectation_before=expectation,scores=scores,**result)
     s['current_projection']={'day':d,'status':'meal committed; other projections require refresh','supplier_food':stock()};s['feed']=result
-  persist_checkpoint_payload(c,s);record_integration_receipt(c,receipt,d,'purchase' if a.profile=='purchase' else 'prepare');assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();c.commit();print(json.dumps(result));output.write_text(json.dumps(result,indent=2))
+  persist_checkpoint_payload(c,s);record_integration_receipt(c,receipt,d,'purchase' if a.profile=='purchase' else 'prepare');assert_database_integrity(c);c.commit();print(json.dumps(result));output.write_text(json.dumps(result,indent=2))
 
 if __name__ == "__main__":
  main()

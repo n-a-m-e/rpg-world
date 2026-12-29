@@ -17,6 +17,7 @@ import time
 from types import SimpleNamespace as N
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from tests.scenarios import preserve_database_path
 from rpg_world.state import backup
 from rpg_world.economy import native_offer_trade,pair_totals
 from rpg_world.characters import apply_native_decision
@@ -385,8 +386,7 @@ def everfeld_market(c,api,branch,samples):
 
 def run_integration_experiments(a,p):
     from engine import db
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         if a.profile=='integration-round2':
             from engine import merchant,civilian,ecology,agriculture,background_population as pop,model_gateway as mg,civilian_life
             api=N(merchant=merchant,civilian=civilian,ecology=ecology,agriculture=agriculture,pop=pop,mg=mg,civilian_life=civilian_life)
@@ -438,9 +438,6 @@ def run_integration_experiments(a,p):
                 with closing(db.connect()) as c:integrity(c)
                 out.append(result)
             (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
 
 
 def main():
@@ -473,8 +470,8 @@ def main():
     elif a.profile=='memory':
         market=market_prices(api);results=dict(market=market,branches={});cases=[('control',1,True),('bad_memory',.4,False),('good_memory',.4,True)]
     else:results={};cases=[('no_agent',False),('adaptive',True)]
-    previous=os.environ.get('CAERNESS_DB_PATH');baseline=None
-    try:
+    baseline=None
+    with preserve_database_path():
         for case in cases:
             name=case[0];basename='branch-'+name if a.profile=='causal' else name
             t=time.monotonic();dest=p/(basename+'.db');backup(a.database,dest)
@@ -493,9 +490,6 @@ def main():
             (p/'results.json').write_text(json.dumps(results,indent=2))
         if a.profile=='needs':
             assert results['branches']['accept']['delivered']>0 and results['branches']['decline']['delivered']==0
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
 
 
 if __name__=='__main__':

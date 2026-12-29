@@ -4,10 +4,10 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
-import argparse, ast, dataclasses, json, os, sqlite3, subprocess, zipfile
-from types import SimpleNamespace
+from tests.scenarios import dispatch, scenario_command, preserve_database_path
+import argparse, dataclasses, json, os, sqlite3, subprocess, zipfile
 from contextlib import closing
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup, sha
 from rpg_world.environment import (navigation_mask,actor_navigation_mask,validated_rooms,rooms_containing,layout_objects,property_projection,room_navigation_preview,validate_navigation_path)
 from rpg_world.upstream import object_codes_from_source,property_access_matrix
@@ -120,8 +120,7 @@ def stored(c,profile):
 
 def verify(c,profile,project):
     assert project(c)==stored(c,profile)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
 
 def execute(c,profile,project):
     if profile=='access': return execute_access(c,project)
@@ -269,16 +268,12 @@ def run_chain(a,p):
         run=lambda c:navigation_chain(c,access_report,_astar,simulation)
         filename,report='navigation.db','results.json'
     a.output.mkdir(parents=True,exist_ok=False);f=a.output/filename;backup(a.database,f)
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         os.environ['CAERNESS_DB_PATH']=str(f.resolve())
         with closing(db.connect()) as c,c:
             c.execute('pragma foreign_keys=on');c.execute('begin immediate')
             result=run(c)
         with closing(db.connect()) as c:database_checks(c)
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     (a.output/report).write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
 
@@ -328,7 +323,7 @@ def roundtrip(f,args,ecology,_astar,apply_awake_need_drift):
      c.execute('update integration_clock set tick=?',(nt,));apply_awake_need_drift(ch,.5);persist_historical_aevum(c,nt,ch)
      _,snap,rng=historical_aeon_snapshot(c)
      x=historical_aeon_worker(args.aeon_worker,snap,rng,nt);assert not x['results'];persist_historical_aeon(c,nt,x)
-     result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';verify_projection_registry(c,s);persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();c.commit();print(json.dumps(result,indent=2))
+     result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';verify_projection_registry(c,s);persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert_database_integrity(c);c.commit();print(json.dumps(result,indent=2))
     subprocess.run([sys.executable,str(args.restore_worker),str(f)],check=True)
 
 def persistent(f,args,db,ecology,_astar):
@@ -348,7 +343,7 @@ def persistent(f,args,db,ecology,_astar):
       c.execute('begin immediate');old=c.execute('select site_id,x,y from integration_position where actor_id=?',(actor,)).fetchone();assert c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]==old[0]==site;validate_navigation_path(mask,old[1:],[q])
       c.execute('update integration_position set x=?,y=? where actor_id=?',(*q,actor));s['current_projection']['locations'][0]=site;s['current_projection']['interior_position']=list(q);s['current_projection']['plan_status']='invalidated: location changed';s['location']=site;persist_checkpoint_payload(c,s);c.commit();steps.append(list(q))
     with closing(db.connect()) as c, c:
-     assert list(c.execute('select x,y from integration_position').fetchone())==steps[-1];assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['current_projection']['interior_position']==steps[-1]
+     assert list(c.execute('select x,y from integration_position').fetchone())==steps[-1];assert_database_integrity(c);assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['current_projection']['interior_position']==steps[-1]
     result=dict(day=d,actor=actor,parent=parent,site=site,steps=steps,integrity='ok',foreign_keys=0);(args.output/'results.json').write_text(json.dumps(result,indent=2));print(result)
 
 def explore(c, layout, mapping, simulation, astar, evaluate_action, make_context):
@@ -387,8 +382,7 @@ def exploration_profile(args, db, simulation, astar, evaluate_action, make_conte
             c.execute('begin immediate')
             result,s,h = explore(c,layout,mapping,simulation,astar,evaluate_action,make_context)
         with closing(db.connect()) as c:
-            assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-            assert not c.execute('pragma foreign_key_check').fetchall()
+            assert_database_integrity(c)
             assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])==s
             assert c.execute('select notes from locations where id=?',(result['site'],)).fetchone()[0]==json.dumps(layout,sort_keys=True)
             assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==h
@@ -423,27 +417,17 @@ def exit_site(c,ecology,astar,*,crash=False):
     s['current_projection'].update(interior_position=None,plan_status='invalidated: location changed')
     result=dict(day=d,actor=actor,site=site,parent=parent,path=[list(q) for q in path])
     s['exit']=result;persist_checkpoint_payload(c,s)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
 def exit_profile(args,db,ecology,astar):
     p=args.output.resolve()
     def act(f,crash=False):
-        previous=os.environ.get('CAERNESS_DB_PATH');os.environ['CAERNESS_DB_PATH']=str(f)
-        try:
+        with preserve_database_path(f):
             with closing(db.connect()) as c,c:
                 c.execute('begin immediate')
                 return exit_site(c,ecology,astar,crash=crash)
-        finally:
-            if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-            else:os.environ['CAERNESS_DB_PATH']=previous
-    def snap(f):
-        with closing(sqlite3.connect(f.resolve().as_uri()+'?mode=ro',uri=True)) as c:
-            assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-            assert not c.execute('pragma foreign_key_check').fetchall()
-            return digest(c)
     if args.exit_child:
         act(args.exit_child.resolve(strict=True),args.crash);return
     p.mkdir(parents=True,exist_ok=False)
@@ -491,8 +475,8 @@ def physical_expedition(c, actors, simulation, ecology, evaluate_action, make_co
 
 def physical_expedition_profile(args,db,simulation,ecology,evaluate_action,make_context):
     args.output.mkdir(parents=True,exist_ok=False)
-    prior=os.environ.get('CAERNESS_DB_PATH');out={}
-    try:
+    out={}
+    with preserve_database_path():
         for branch,actors in [('20',[140,645]),('90',[140])]:
             f=args.output/(branch+'.db');backup(args.database/(branch+'.db'),f)
             os.environ['CAERNESS_DB_PATH']=str(f.resolve())
@@ -501,13 +485,9 @@ def physical_expedition_profile(args,db,simulation,ecology,evaluate_action,make_
                 c.execute('pragma foreign_keys=on');c.execute('begin immediate')
                 out[branch]=physical_expedition(c,actors,simulation,ecology,evaluate_action,make_context)
             with closing(db.connect()) as c:
-                assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-                assert not c.execute('pragma foreign_key_check').fetchall()
+                assert_database_integrity(c)
                 for actor in out[branch]['arrivals']:
                     assert c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]==5
-    finally:
-        if prior is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=prior
     (args.output/'results.json').write_text(json.dumps(out,indent=2))
     print(json.dumps({k:{a:b for a,b in v.items() if a!='trace'} for k,v in out.items()},indent=2))
 
@@ -556,8 +536,7 @@ def movement_profiles_main():
 # Site transition
 def snap(f):
     with closing(sqlite3.connect(f.resolve().as_uri()+'?mode=ro', uri=True)) as c:
-        assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-        assert not c.execute('pragma foreign_key_check').fetchall()
+        assert_database_integrity(c)
         return digest(c)
 
 

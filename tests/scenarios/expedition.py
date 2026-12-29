@@ -4,7 +4,7 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
+from tests.scenarios import dispatch, scenario_command, preserve_database_path
 import argparse
 from collections import Counter
 import json
@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 from contextlib import closing
 from types import SimpleNamespace as N
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup, digest, sha, verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
 from rpg_world.characters import roll_in_state,loom_state as role_state
 from rpg_world.environment import expedition_role_checks
@@ -63,17 +64,14 @@ def run_expedition(a,evaluate_action,make_context):
     from engine import db,simulation
     from maxim.decisions.nac import NAc,Valence
     p=a.output.resolve();p.mkdir(parents=True,exist_ok=False)
-    old=os.environ.get('CAERNESS_DB_PATH');out={}
-    try:
+    out={}
+    with preserve_database_path():
         for name,actors in [('team',[140,645]),('navigator',[140]),('guard',[645])]:
             f=p/(name+'.db');backup(a.database,f)
             os.environ['CAERNESS_DB_PATH']=str(f)
             with closing(db.connect()) as c,c:
                 c.execute('begin immediate')
                 out[name]=expedition(c,actors,a.prior_directory,p,simulation,NAc,Valence,evaluate_action,make_context)
-    finally:
-        if old is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=old
     (p/'results.json').write_text(json.dumps(out,indent=2))
     print(json.dumps(out,indent=2))
 
@@ -116,8 +114,7 @@ def evidence_profile(a,evaluate_action,make_context):
     report=json.loads(subprocess.check_output([sys.executable,str(a.report_worker.resolve())],env={**os.environ,'PYTHONPATH':str(a.report_source.resolve())}))
     a.output.mkdir(parents=True,exist_ok=False)
     results=[]
-    old=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         for depth in (1,4):
             f=a.output/f'{depth}.db'; backup(a.database,f)
             os.environ['CAERNESS_DB_PATH']=str(f.resolve())
@@ -130,15 +127,11 @@ def evidence_profile(a,evaluate_action,make_context):
                 assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])==s
                 assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==h
             result['reload']=True; results.append(result)
-    finally:
-        if old is None: os.environ.pop('CAERNESS_DB_PATH',None)
-        else: os.environ['CAERNESS_DB_PATH']=old
     (a.output/'results.json').write_text(json.dumps(results,indent=2)); print(json.dumps(results,indent=2))
 
 
 def integrity(c):
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
 
 
 def verify(c, resolve):

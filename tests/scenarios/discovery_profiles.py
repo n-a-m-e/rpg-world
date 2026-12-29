@@ -12,10 +12,11 @@ import sys
 from types import SimpleNamespace as N
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from tests.scenarios import preserve_database_path
 from rpg_world.state import (backup,verify_checkpoint,persist_checkpoint_payload,
                              record_integration_receipt,digest,sha,dump)
 from rpg_world.characters import (restore_memory,record_expedition_injury,health_consequences,
-                                  health_capacity,health_adjusted_preferences,score_named_actions,historical_health_scores)
+                                  health_capacity,historical_health_scores)
 from rpg_world.environment import navigation_mask
 from rpg_world.economy import advance_material_aging,material_aging_checkpoint,persist_material_aging
 from rpg_world.upstream import run_worker,item_entitlement,load_discovery_graph
@@ -442,8 +443,7 @@ def aging_branch(branch,db,opportunity,simulation,worker):
 def run_asset_experiments(args,p):
     from engine import db,simulation
     root=args.source_root.resolve(strict=True) if args.source_root else None
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         if args.profile=='provenance':
             from engine import law,civilian
             if args.physical_worker:
@@ -477,9 +477,6 @@ def run_asset_experiments(args,p):
             out['state_equal']=hashes['continuous']==hashes['restored']
             out['database_equal']=db_hashes['continuous']==db_hashes['restored']
             assert out['equal'] and out['state_equal'] and out['database_equal'], 'Continuous and restored branches differ'
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     (p/'results.json').write_text(json.dumps(out,indent=2))
     print(json.dumps(out,indent=2))
 
@@ -559,8 +556,8 @@ def run_health_experiments(args,p):
         api.new_person=new_person;api.goal=goal
         branches=('control','injured')
     else:branches=('control','rest','clinic')
-    previous=os.environ.get('CAERNESS_DB_PATH');out=[]
-    try:
+    out=[]
+    with preserve_database_path():
         for branch in branches:
             f=p/(branch+('-care' if args.profile=='native-care' else '')+'.db')
             source=args.database if args.profile=='native-care' else args.database/(branch+'.db')
@@ -582,9 +579,6 @@ def run_health_experiments(args,p):
                     else:r=native_health_decision(c,branch,api,n,p/'packets')
                     out.append(r)
             with closing(db.connect()) as c:integrity(c)
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     (p/('care.json' if args.profile=='native-care' else 'results.json')).write_text(json.dumps(out,indent=2))
     print(json.dumps(out,indent=2))
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
+from tests.scenarios import dispatch, scenario_command
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import itertools
@@ -13,19 +13,11 @@ import json
 import math
 import os
 import platform
-import re
-import signal
 import subprocess
-import time
 from rpg_world.upstream import plan_source,worker_environment,run_bounded
-import io
-from pathlib import PurePosixPath
 import random
-import stat
-import zipfile
-from contextlib import ExitStack
 from datetime import datetime
-from rpg_world.upstream import archive_members, prepare_reviewed_sources
+from rpg_world.upstream import prepare_reviewed_sources
 
 # Benchmark profiles
 UPSTREAM=Path(__file__).resolve().parents[2]/'rpg_world'/'upstream.py'

@@ -1,5 +1,7 @@
 """Verification scenario entry points; never imported by gameplay runtime."""
+from contextlib import contextmanager
 from pathlib import Path
+import os
 import sys
 
 SCENARIO_MODULES = {
@@ -69,3 +71,19 @@ def dispatch(profiles):
     parser = argparse.ArgumentParser(description='Select a verification scenario')
     parser.add_argument('scenario', choices=tuple(profiles))
     parser.parse_args()
+
+
+@contextmanager
+def preserve_database_path(path=None):
+    """Restore the caller's Caerness database path even when a scenario fails."""
+    key = 'CAERNESS_DB_PATH'
+    previous = os.environ.get(key)
+    if path is not None:
+        os.environ[key] = str(path)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = previous

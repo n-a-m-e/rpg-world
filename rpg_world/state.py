@@ -24,9 +24,14 @@ def backup(a,b):
         except BaseException:
             target.unlink(missing_ok=True)
             raise
-def integrity(c):
+def assert_database_integrity(c):
+    """Assert SQLite integrity and foreign keys without requiring a campaign schema."""
     assert val(c,'pragma integrity_check')=='ok'
     assert not c.execute('pragma foreign_key_check').fetchall()
+
+
+def integrity(c):
+    assert_database_integrity(c)
     assert not c.execute('select 1 from explore_position').fetchall()
 
 def gameplay_digest(c, *, historical_scheduler=False):
