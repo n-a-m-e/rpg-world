@@ -1,0 +1,3769 @@
+{
+  "pass_number": 84,
+  "scope": "All top-level function definitions in the 12 canonical Python files",
+  "methodology": [
+    "Python AST name and import-reference audit, not coverage instrumentation or native execution.",
+    "Scheduler roots are each concrete step implementation plus the cooperative regional supply step. Other runtime roots are explicit CLI, exploration, construction, installation, verification, summary and scene paths.",
+    "References to self, super(), runtime, scheduler, w, L and S methods are resolved conservatively by name across canonical classes; this over-approximates dynamic inheritance and callbacks. Explicit aliases are followed.",
+    "Worker subprocess branches are inspected as a separate dispatcher; presence in the dispatcher does not mean a particular worker mode runs during gameplay.",
+    "Candidate and test paths include explicit imports (even without observed invocation) and their transitive dependencies. Historical original/finished files are preserved but excluded from current reference roots. Dynamic imports, reflective calls, code strings and external users may be missed.",
+    "No-detected-reference is a review flag, not proof that a function is safe to delete. Classes and methods participate in traversal, but counts and listed classifications are top-level functions only."
+  ],
+  "scheduler_roots": [
+    "rpg_world.economy.WorkScheduler.step",
+    "rpg_world.information.NewsScheduler.step",
+    "rpg_world.runtime.Scheduler.step",
+    "rpg_world.story.StoryScheduler.step",
+    "rpg_world.supply.RegionalSupplyOperations.step"
+  ],
+  "other_runtime_roots": [
+    "rpg_world.economy.WorkScheduler.__init__",
+    "rpg_world.economy.WorkScheduler.check",
+    "rpg_world.economy.WorkScheduler.install_work",
+    "rpg_world.economy.WorkScheduler.summary",
+    "rpg_world.economy.main",
+    "rpg_world.environment.Loop.__init__",
+    "rpg_world.environment.Loop.init",
+    "rpg_world.environment.Loop.retry",
+    "rpg_world.environment.Loop.run",
+    "rpg_world.environment.main",
+    "rpg_world.information.NewsScheduler.__init__",
+    "rpg_world.information.NewsScheduler.check",
+    "rpg_world.information.NewsScheduler.install_news",
+    "rpg_world.information.NewsScheduler.scene",
+    "rpg_world.information.NewsScheduler.summary_news",
+    "rpg_world.information.main",
+    "rpg_world.runtime.Scheduler.__init__",
+    "rpg_world.runtime.Scheduler.check",
+    "rpg_world.runtime.Scheduler.install",
+    "rpg_world.runtime.main",
+    "rpg_world.story.StoryScheduler.__init__",
+    "rpg_world.story.StoryScheduler.check",
+    "rpg_world.story.StoryScheduler.install_story",
+    "rpg_world.story.StoryScheduler.scene",
+    "rpg_world.story.StoryScheduler.summary_story",
+    "rpg_world.story.StoryScheduler.verify_full",
+    "rpg_world.story.main",
+    "rpg_world.supply.RegionalSupplyOperations.__init__",
+    "rpg_world.supply.RegionalSupplyOperations.check",
+    "rpg_world.supply.RegionalSupplyOperations.install_supply",
+    "rpg_world.supply.RegionalSupplyOperations.summary_supply"
+  ],
+  "canonical_python_files": 12,
+  "total_top_level_functions": 270,
+  "summary": {
+    "scheduler_action_static_path": 48,
+    "historical_candidate_reference_path": 166,
+    "no_detected_reference_path": 30,
+    "other_runtime_entrypoint_static_path": 18,
+    "worker_dispatcher_static_path": 8
+  },
+  "functions": [
+    {
+      "function": "rpg_world.characters.advance_actor_minds",
+      "line": 518,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.advance",
+        "rpg_world.runtime.Scheduler.advance"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.apply_daily_need_cycle",
+      "line": 528,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.apply_native_decision",
+      "line": 452,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.apply_tracked_decision"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/economic_feedback.py",
+        "migration/consolidated/rumor_feedback.py",
+        "migration/consolidated/social_learning_loop.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.apply_tracked_decision",
+      "line": 482,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/scale_npcs.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.attitude",
+      "line": 120,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.story.StoryScheduler.candidates",
+        "rpg_world.story.StoryScheduler.visible_cues",
+        "rpg_world.story.StoryScheduler.world_projection"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.capacity_check",
+      "line": 251,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.environment.expedition_role_checks",
+        "rpg_world.information.loom_verification_preview"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.colocated_kin",
+      "line": 590,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.partners"
+      ],
+      "candidate_references": [
+        "migration/consolidated/meal_execution.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.disclosure_decision",
+      "line": 335,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.disclosure_scores",
+      "line": 327,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.disclosure_decision"
+      ],
+      "candidate_references": [
+        "migration/consolidated/deception_journey.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.expedition_action_values",
+      "line": 277,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/party_value_sweep.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.experiment_action_scores",
+      "line": 645,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.health_adjusted_preferences",
+      "line": 228,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.health_social_tradeoff"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.health_capacity",
+      "line": 222,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.health_consequences",
+      "line": 265,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.health_social_tradeoff",
+      "line": 668,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.historical_drama_recognition",
+      "line": 112,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/social_interaction.py"
+      ],
+      "test_references": [
+        "tests/test_drama_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.historical_health_scores",
+      "line": 389,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_native_health_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.historical_procurement_scores",
+      "line": 78,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py"
+      ],
+      "test_references": [
+        "tests/test_procurement_scores.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.historical_social_action",
+      "line": 383,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.historical_health_scores",
+        "rpg_world.characters.historical_social_scores"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.historical_social_character",
+      "line": 378,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.historical_health_scores",
+        "rpg_world.characters.historical_social_scores"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.historical_social_scores",
+      "line": 398,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/scale_npcs.py",
+        "migration/consolidated/social_learning_loop.py"
+      ],
+      "test_references": [
+        "tests/test_campaign_profiles.py",
+        "tests/test_historical_social_scores.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.learn_checkpoint_memory",
+      "line": 429,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py",
+        "migration/consolidated/goal_replay.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.learn_historical_activity",
+      "line": 616,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/meal_execution.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.learn_mediation_outcome",
+      "line": 374,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [
+        "rpg_world.story.mediation_feedback"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.learn_observed_outcome",
+      "line": 361,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.learn_mediation_outcome",
+        "rpg_world.characters.learn_search_outcome"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.learn_search_outcome",
+      "line": 370,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.learned_activity_preferences",
+      "line": 272,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.procurement_candidates",
+        "rpg_world.story.rivalry_mediation_decision"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.learning_clock",
+      "line": 9,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.learn_checkpoint_memory",
+        "rpg_world.characters.learn_historical_activity",
+        "rpg_world.characters.observe_memory_snapshot",
+        "rpg_world.characters.resave_memory_at_clock"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/meal_execution.py"
+      ],
+      "test_references": [
+        "tests/test_learning_clock.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.legacy_relationship_projection",
+      "line": 90,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.historical_drama_recognition",
+        "rpg_world.story.historical_social_projection"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.local_contact_responses",
+      "line": 197,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.information.NewsScheduler.advance",
+        "rpg_world.story.StoryScheduler.advance"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.local_informant_scores",
+      "line": 576,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.loom_check_spec",
+      "line": 238,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.roll_in_state"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.loom_state",
+      "line": 233,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.capacity_check",
+        "rpg_world.environment.expedition_role_checks"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/loom_checks.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.native_decision_options",
+      "line": 468,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.native_social_request"
+      ],
+      "candidate_references": [
+        "migration/consolidated/rumor_feedback.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.native_social_request",
+      "line": 476,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/scale_npcs.py",
+        "migration/consolidated/social_learning_loop.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.observe_historical_search",
+      "line": 424,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/deception_journey.py",
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": [
+        "tests/test_historical_search.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.observe_historical_social_response",
+      "line": 415,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/scale_npcs.py",
+        "migration/consolidated/social_learning_loop.py"
+      ],
+      "test_references": [
+        "tests/test_historical_social_response.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.observe_memory_snapshot",
+      "line": 53,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.observe_outcome"
+      ],
+      "candidate_references": [
+        "migration/consolidated/outcome_learning.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.observe_result",
+      "line": 512,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.learn_checkpoint_memory",
+        "rpg_world.characters.learn_historical_activity",
+        "rpg_world.characters.observe_historical_search",
+        "rpg_world.characters.observe_memory_snapshot"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/informant_search.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/verify_recovery.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.partner_expectation",
+      "line": 302,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.buyer_offer_scores"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.persist_memory",
+      "line": 31,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.store_memory"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/outcome_learning.py",
+        "migration/consolidated/social_interaction.py"
+      ],
+      "test_references": [
+        "tests/test_memory_persist.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.preparation_scores",
+      "line": 611,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/meal_execution.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.procurement_candidates",
+      "line": 309,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.read_actor_memory",
+      "line": 339,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.memory_bias",
+        "rpg_world.economy.WorkScheduler.decide",
+        "rpg_world.runtime.Scheduler.decide"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.record_actor_outcome",
+      "line": 347,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.learn",
+        "rpg_world.characters.CharacterOperations.memory",
+        "rpg_world.characters.learn_observed_outcome",
+        "rpg_world.story.StoryScheduler.collect_replies",
+        "rpg_world.story.mediation_consequences"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.record_expedition_injury",
+      "line": 257,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.report_preference_scores",
+      "line": 537,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/rumor_feedback.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.resave_memory_at_clock",
+      "line": 636,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.resolve_family_activity",
+      "line": 599,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.runtime.Scheduler.family"
+      ],
+      "candidate_references": [
+        "migration/consolidated/meal_execution.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.resolved_social_outcomes",
+      "line": 460,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/rumor_feedback.py",
+        "migration/consolidated/social_learning_loop.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.restore_memory",
+      "line": 21,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.load_memory",
+        "rpg_world.characters.resave_memory_at_clock",
+        "rpg_world.characters.validate_legacy_memories"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/outcome_learning.py",
+        "migration/consolidated/restore_checkpoint.py",
+        "migration/consolidated/verify_recovery.py"
+      ],
+      "test_references": [
+        "tests/test_memory_restore.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.roll_in_state",
+      "line": 245,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.capacity_check",
+        "rpg_world.environment.expedition_role_checks"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/loom_checks.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.score_named_actions",
+      "line": 73,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.historical_procurement_scores",
+        "rpg_world.characters.preparation_scores",
+        "rpg_world.characters.social_tradeoff"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/party_value_sweep.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/restore_checkpoint.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/trade_preferences.py"
+      ],
+      "test_references": [
+        "tests/test_named_action_scores.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.select_active_actors",
+      "line": 504,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/scale_npcs.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.social_character",
+      "line": 550,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.health_social_tradeoff",
+        "rpg_world.characters.social_option_scores"
+      ],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.social_option_scores",
+      "line": 566,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.local_informant_scores"
+      ],
+      "candidate_references": [
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.social_tradeoff",
+      "line": 560,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.health_social_tradeoff"
+      ],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.start_native_care",
+      "line": 654,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.supplier_allocation_feedback",
+      "line": 64,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/trade_preferences.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.tracked_social_outcomes",
+      "line": 491,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/scale_npcs.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.characters.validate_legacy_memories",
+      "line": 625,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.characters.weighted_expectation",
+      "line": 294,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.story.rivalry_mediation_decision"
+      ],
+      "candidate_references": [
+        "migration/consolidated/rumor_feedback.py"
+      ],
+      "test_references": [
+        "tests/test_weighted_expectation.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.__getattr__",
+      "line": 663,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.advance_material_aging",
+      "line": 413,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_provenance_aging_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.advance_procurement_projection",
+      "line": 731,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.advance_quest_projection",
+      "line": 709,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.advance_procurement_projection"
+      ],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.buyer_offer_scores",
+      "line": 480,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.competing_buyer_scores"
+      ],
+      "candidate_references": [
+        "migration/consolidated/trade_preferences.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.competing_buyer_scores",
+      "line": 491,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.competitive_procurement",
+      "line": 495,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.conditional_joint_purchase",
+      "line": 116,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/trade_preferences.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.council_settlement",
+      "line": 430,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.dispatch_trade",
+      "line": 84,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.conditional_joint_purchase",
+        "rpg_world.economy.native_offer_trade",
+        "rpg_world.economy.settle_native_trade",
+        "rpg_world.runtime.Scheduler.meal"
+      ],
+      "candidate_references": [
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/trade_preferences.py",
+        "migration/consolidated/verify_recovery.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.expire_reservations",
+      "line": 578,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.fulfil_historical_procurement",
+      "line": 71,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py"
+      ],
+      "test_references": [
+        "tests/test_procurement_fulfilment.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.fulfil_work_job",
+      "line": 604,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.WorkScheduler.job_action"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.historical_procurement_observation",
+      "line": 653,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py"
+      ],
+      "test_references": [
+        "tests/test_historical_procurement.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.historical_procurement_world",
+      "line": 640,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py"
+      ],
+      "test_references": [
+        "tests/test_historical_procurement.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.historical_reservation_probe",
+      "line": 521,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py"
+      ],
+      "test_references": [
+        "tests/test_reservation_reload_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.load_historical_board",
+      "line": 60,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/restore_checkpoint.py"
+      ],
+      "test_references": [
+        "tests/test_reservation_reload_profiles.py",
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.local_stock_projection",
+      "line": 683,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.historical_reservation_probe"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.main",
+      "line": 367,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_work.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.material_aging_checkpoint",
+      "line": 372,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.advance_material_aging",
+        "rpg_world.economy.persist_material_aging"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_provenance_aging_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.metallurgy_order",
+      "line": 462,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.metallurgy_progress",
+      "line": 475,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.metallurgy_order"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.native_asset_quality_search",
+      "line": 801,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.native_offer_trade",
+      "line": 100,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/economic_feedback.py",
+        "migration/consolidated/meal_execution.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.open_procurement_contracts",
+      "line": 705,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.pair_totals",
+      "line": 110,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.persist_historical_board",
+      "line": 671,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.persist_material_aging",
+      "line": 390,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.advance_material_aging"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_provenance_aging_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.persist_reservations",
+      "line": 567,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.post_external_procurement",
+      "line": 691,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.competitive_procurement"
+      ],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.present_procurement",
+      "line": 698,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.competitive_procurement"
+      ],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.procurement_balances",
+      "line": 36,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.council_settlement"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/restore_checkpoint.py"
+      ],
+      "test_references": [
+        "tests/test_procurement_helpers.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.procurement_shortfall",
+      "line": 751,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.production_totals",
+      "line": 778,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.metallurgy_progress"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.project_procurement_terminal",
+      "line": 738,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.reconcile_procurement",
+      "line": 545,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.reconcile_work_lifecycle",
+      "line": 586,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.WorkScheduler.refresh"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.register_aging_assets",
+      "line": 786,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.register_craft_order",
+      "line": 762,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.reservation_operation",
+      "line": 505,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.historical_reservation_probe",
+        "rpg_world.economy.reserve_procurement"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.reserve_procurement",
+      "line": 511,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.historical_reservation_probe"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.restore_reservations",
+      "line": 557,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.save_quest_projection",
+      "line": 724,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/quest_lifecycle.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.settle_native_trade",
+      "line": 96,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.council_settlement"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py"
+      ],
+      "test_references": [
+        "tests/test_procurement_helpers.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.start_work_job",
+      "line": 620,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.WorkScheduler.job_action"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.economy.transfer_cash",
+      "line": 21,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.WorkScheduler.transfer",
+        "rpg_world.supply.RegionalSupplyOperations.move_money"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_work.py"
+      ]
+    },
+    {
+      "function": "rpg_world.economy.verify_procurement_ledger",
+      "line": 54,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.economy.council_settlement"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py"
+      ],
+      "test_references": [
+        "tests/test_procurement_ledger.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.actor_navigation_mask",
+      "line": 26,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_navigation_mask.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.actor_present_at",
+      "line": 546,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.local_informant_scores",
+        "rpg_world.environment.note_local_actor",
+        "rpg_world.information.observed_injury_inference"
+      ],
+      "candidate_references": [
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.actors_colocated",
+      "line": 462,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.environment.colocated_pairs",
+        "rpg_world.information.anonymous_native_account",
+        "rpg_world.information.publish_location_lead"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/deception_journey.py",
+        "migration/consolidated/social_interaction.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.advance_travel_until_terminal",
+      "line": 537,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.advance_until_actor_location",
+      "line": 528,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.colocated_pairs",
+      "line": 554,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.story.historical_social_projection",
+        "rpg_world.story.social_interaction_candidates"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.current_actor_location",
+      "line": 456,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.characters.local_informant_scores",
+        "rpg_world.environment.actors_colocated",
+        "rpg_world.environment.advance_until_actor_location",
+        "rpg_world.environment.expedition_progress",
+        "rpg_world.environment.move_actor_verified",
+        "rpg_world.environment.note_local_actor",
+        "rpg_world.environment.start_report_guided_travel",
+        "rpg_world.information.anonymous_native_account",
+        "rpg_world.information.note_anonymous_observation",
+        "rpg_world.information.observed_injury_inference",
+        "rpg_world.story.social_interaction_candidates"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/informant_search.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.expedition_progress",
+      "line": 377,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.expedition_role_checks",
+      "line": 391,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/loom_checks.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.exploration_trace",
+      "line": 87,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.retry",
+        "rpg_world.environment.Loop.run"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.known_objects",
+      "line": 435,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.layout_objects",
+      "line": 489,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.init"
+      ],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.main",
+      "line": 341,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_environment.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.move_actor_verified",
+      "line": 521,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.navigation_mask",
+      "line": 16,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.mask",
+        "rpg_world.environment.actor_navigation_mask",
+        "rpg_world.environment.public_room_mask"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_navigation_mask.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.note_local_actor",
+      "line": 559,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.property_projection",
+      "line": 500,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.mask"
+      ],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.public_room_mask",
+      "line": 32,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.environment.verified_public_room_mask"
+      ],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_navigation_mask.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.record_path_knowledge",
+      "line": 423,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.perceive"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.register_environmental_condition",
+      "line": 444,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.room_navigation_preview",
+      "line": 507,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.rooms_containing",
+      "line": 485,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.rooms_at",
+        "rpg_world.environment.layout_objects"
+      ],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.start_expedition",
+      "line": 367,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.start_report_guided_travel",
+      "line": 467,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/deception_journey.py",
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.validate_navigation_path",
+      "line": 44,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.path",
+        "rpg_world.environment.room_navigation_preview"
+      ],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/site_transition.py",
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py",
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.validated_rooms",
+      "line": 476,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.init"
+      ],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.environment.verified_public_room_mask",
+      "line": 38,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/site_transition.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.environment.visible_path_objects",
+      "line": 405,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/objective_knowledge.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.advance_espionage",
+      "line": 255,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.anonymous_native_account",
+      "line": 542,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.anonymous_report_inference",
+      "line": 624,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.witness_inference"
+      ],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.carry_rumor",
+      "line": 440,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.publish_location_lead",
+        "rpg_world.information.transmit_policy_report"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/deception_journey.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/rumor_feedback.py",
+        "migration/consolidated/scale_npcs.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.claim_belief_envelopes",
+      "line": 588,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.completed_anonymous_mission",
+      "line": 603,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.identity_reliability",
+      "line": 570,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.publish_identity_allegation"
+      ],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.infer_known_facts",
+      "line": 517,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.information.anonymous_report_inference",
+        "rpg_world.information.infer_map_verification",
+        "rpg_world.information.mission_identity_review",
+        "rpg_world.information.observed_injury_inference",
+        "rpg_world.information.witness_inference"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.infer_map_verification",
+      "line": 420,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.information.map_verification_objective"
+      ],
+      "candidate_references": [
+        "migration/consolidated/objective_knowledge.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.loom_verification_preview",
+      "line": 354,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.verification_check"
+      ],
+      "candidate_references": [
+        "migration/consolidated/loom_checks.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.main",
+      "line": 237,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_supply.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.map_verification_objective",
+      "line": 333,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.run"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.mission_identity_review",
+      "line": 614,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.note_anonymous_observation",
+      "line": 555,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.objective_actions",
+      "line": 427,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.objective_decision"
+      ],
+      "candidate_references": [
+        "migration/consolidated/objective_knowledge.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.objective_decision",
+      "line": 365,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.observe_testimony",
+      "line": 448,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.observed_anonymous_report",
+        "rpg_world.information.publish_identity_allegation",
+        "rpg_world.information.publish_rumor_claim",
+        "rpg_world.story.observed_discovery_claim"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/informant_search.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/rumor_feedback.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.observed_anonymous_report",
+      "line": 635,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.observed_injury_inference",
+      "line": 477,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.pending_map_objectives",
+      "line": 400,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.runtime.Scheduler.decide"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_scheduler.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.prepare_pending_investigation",
+      "line": 494,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.publish_correction",
+      "line": 276,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.publish_identity_allegation",
+      "line": 577,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.publish_location_lead",
+      "line": 465,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/informant_search.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.publish_rumor_claim",
+      "line": 458,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.publish_location_lead"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/deception_journey.py",
+        "migration/consolidated/scale_npcs.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.reconstruct_received_map",
+      "line": 373,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.run"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.register_map_objective",
+      "line": 387,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.information.map_verification_objective"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.search_replan",
+      "line": 315,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.transmit_map_report",
+      "line": 291,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.run"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.transmit_policy_report",
+      "line": 242,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.transmit_witness_rumor",
+      "line": 6,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.unverified_policy_vote",
+      "line": 593,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.verification_check",
+      "line": 347,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.verify_map_with_evidence",
+      "line": 405,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.verify_objective"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.information.verify_pending_mission",
+      "line": 504,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.information.witness_inference",
+      "line": 12,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.runtime._later_layer_command",
+      "line": 272,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.runtime.daily_meal_probe",
+        "rpg_world.runtime.scheduler_cli"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.runtime.daily_meal_probe",
+      "line": 280,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.runtime.scheduler_cli"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_scheduler.py",
+        "tests/test_scheduler_probe.py"
+      ]
+    },
+    {
+      "function": "rpg_world.runtime.main",
+      "line": 395,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_scheduler.py"
+      ]
+    },
+    {
+      "function": "rpg_world.runtime.perceived_state",
+      "line": 408,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.AccountOperations.meal_view",
+        "rpg_world.economy.WorkScheduler.work_plan"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass82.py"
+      ]
+    },
+    {
+      "function": "rpg_world.runtime.scheduler_cli",
+      "line": 332,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.economy.main",
+        "rpg_world.information.main",
+        "rpg_world.runtime.main",
+        "rpg_world.story.main"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.runtime.scheduler_summary",
+      "line": 326,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.runtime.scheduler_cli"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.runtime.selected_plan_step",
+      "line": 399,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/goal_replay.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.runtime.selected_recipe_names",
+      "line": 415,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.advance_historical_subday",
+      "line": 228,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.advance_native_day",
+      "line": 95,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.runtime.Scheduler.advance"
+      ],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py"
+      ],
+      "test_references": [
+        "tests/test_native_day.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.advance_to_native_day",
+      "line": 212,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.backup",
+      "line": 13,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.main",
+        "rpg_world.runtime.daily_meal_probe",
+        "rpg_world.runtime.scheduler_cli"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/deception_journey.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/economic_feedback.py",
+        "migration/consolidated/goal_replay.py",
+        "migration/consolidated/informant_search.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/objective_knowledge.py",
+        "migration/consolidated/outcome_learning.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/recovered_replay.py",
+        "migration/consolidated/rumor_feedback.py",
+        "migration/consolidated/scale_npcs.py",
+        "migration/consolidated/site_transition.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/social_learning_loop.py",
+        "migration/consolidated/spatial_registry.py",
+        "migration/consolidated/trade_preferences.py",
+        "migration/consolidated/verify_recovery.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/native_news.py",
+        "tests/native_replay.py",
+        "tests/native_story.py",
+        "tests/native_supply.py",
+        "tests/native_work.py",
+        "tests/test_state_backup.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.checkpoint_snapshot",
+      "line": 59,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/verify_recovery.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.connect",
+      "line": 11,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.main",
+        "rpg_world.runtime.daily_meal_probe",
+        "rpg_world.runtime.scheduler_cli"
+      ],
+      "candidate_references": [
+        "migration/consolidated/recovered_replay.py"
+      ],
+      "test_references": [
+        "tests/native_news.py",
+        "tests/native_story.py",
+        "tests/native_supply.py",
+        "tests/native_work.py",
+        "tests/test_recovered_replay_profiles.py",
+        "tests/test_runtime_audit_pass84.py",
+        "tests/test_scheduler.py",
+        "tests/test_scheduler_probe.py",
+        "tests/test_story.py",
+        "tests/test_supply.py",
+        "tests/test_work.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.data",
+      "line": 10,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.planning_person",
+        "rpg_world.characters.CharacterOperations.reward_need",
+        "rpg_world.economy.WorkScheduler.decide",
+        "rpg_world.environment.Loop.mask",
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.information.NewsScheduler.decide",
+        "rpg_world.information.verify_map_with_evidence",
+        "rpg_world.runtime.Scheduler.decide",
+        "rpg_world.runtime.Scheduler.family",
+        "rpg_world.runtime.Scheduler.step",
+        "rpg_world.story.StoryScheduler.decide",
+        "rpg_world.supply.RegionalSupplyOperations.decide",
+        "rpg_world.supply.RegionalSupplyOperations.demand",
+        "rpg_world.supply.RegionalSupplyOperations.market_signal",
+        "rpg_world.supply.RegionalSupplyOperations.tracker"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/native_news.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.database_digest",
+      "line": 102,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/recovered_replay.py",
+        "migration/consolidated/verify_recovery.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.database_integrity_report",
+      "line": 221,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.digest",
+      "line": 7,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.economy.WorkScheduler.install_work",
+        "rpg_world.economy.WorkScheduler.summary",
+        "rpg_world.environment.main",
+        "rpg_world.information.NewsScheduler.install_news",
+        "rpg_world.runtime.Scheduler.install",
+        "rpg_world.runtime.scheduler_summary",
+        "rpg_world.story.StoryScheduler.install_story",
+        "rpg_world.supply.RegionalSupplyOperations.install_supply"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/objective_knowledge.py",
+        "migration/consolidated/outcome_learning.py",
+        "migration/consolidated/recovered_replay.py",
+        "migration/consolidated/restore_checkpoint.py",
+        "migration/consolidated/site_transition.py"
+      ],
+      "test_references": [
+        "tests/native_news.py",
+        "tests/native_story.py",
+        "tests/native_supply.py",
+        "tests/native_work.py",
+        "tests/test_council_expedition_profiles.py",
+        "tests/test_discovery_consequences.py",
+        "tests/test_discovery_profiles.py",
+        "tests/test_drama_followups.py",
+        "tests/test_economic_feedback.py",
+        "tests/test_environment.py",
+        "tests/test_external_integration_profiles.py",
+        "tests/test_family_policy_candidates.py",
+        "tests/test_historical_loom_checks.py",
+        "tests/test_identity_review.py",
+        "tests/test_integration_receipts.py",
+        "tests/test_investigation_attempt.py",
+        "tests/test_investigation_recovery_profiles.py",
+        "tests/test_map_gated_exploration.py",
+        "tests/test_map_witness_registry_profiles.py",
+        "tests/test_native_health_profiles.py",
+        "tests/test_news.py",
+        "tests/test_outcome_learning.py",
+        "tests/test_physical_chain_profiles.py",
+        "tests/test_provenance_aging_profiles.py",
+        "tests/test_recognized_witness_profiles.py",
+        "tests/test_recovered_replay_profiles.py",
+        "tests/test_reservation_reload_profiles.py",
+        "tests/test_runtime_audit_pass84.py",
+        "tests/test_runtime_extraction_pass83.py",
+        "tests/test_scheduler.py",
+        "tests/test_scheduler_probe.py",
+        "tests/test_site_transition.py",
+        "tests/test_state_hashes.py",
+        "tests/test_story.py",
+        "tests/test_supply.py",
+        "tests/test_unified_economy_exit_profiles.py",
+        "tests/test_work.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.dump",
+      "line": 5,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.reward_need",
+        "rpg_world.characters.advance_actor_minds",
+        "rpg_world.economy.WorkScheduler.event",
+        "rpg_world.economy.WorkScheduler.install_work",
+        "rpg_world.economy.WorkScheduler.save",
+        "rpg_world.economy.persist_material_aging",
+        "rpg_world.economy.persist_reservations",
+        "rpg_world.economy.transfer_cash",
+        "rpg_world.environment.Loop.init",
+        "rpg_world.environment.Loop.retry",
+        "rpg_world.environment.Loop.run",
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.environment.exploration_trace",
+        "rpg_world.environment.main",
+        "rpg_world.environment.record_path_knowledge",
+        "rpg_world.information.advance_espionage",
+        "rpg_world.information.reconstruct_received_map",
+        "rpg_world.information.register_map_objective",
+        "rpg_world.information.transmit_map_report",
+        "rpg_world.runtime.Scheduler.complete_action",
+        "rpg_world.runtime.Scheduler.family",
+        "rpg_world.runtime.Scheduler.install",
+        "rpg_world.runtime.Scheduler.meal",
+        "rpg_world.runtime.Scheduler.register_action",
+        "rpg_world.runtime.Scheduler.step",
+        "rpg_world.runtime.daily_meal_probe",
+        "rpg_world.runtime.scheduler_cli",
+        "rpg_world.story.StoryScheduler.collect_replies",
+        "rpg_world.story.StoryScheduler.packet",
+        "rpg_world.story.StoryScheduler.refresh_patterns",
+        "rpg_world.story.StoryScheduler.step",
+        "rpg_world.supply.RegionalSupplyOperations.aid_action",
+        "rpg_world.supply.RegionalSupplyOperations.daily_needs",
+        "rpg_world.supply.RegionalSupplyOperations.food_delivery",
+        "rpg_world.supply.RegionalSupplyOperations.install_supply",
+        "rpg_world.supply.RegionalSupplyOperations.procure",
+        "rpg_world.supply.RegionalSupplyOperations.subscribe",
+        "rpg_world.supply.RegionalSupplyOperations.supply_event",
+        "rpg_world.upstream.run_worker"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": [
+        "tests/native_story.py",
+        "tests/test_environment.py",
+        "tests/test_recovered_replay_profiles.py",
+        "tests/test_scheduler.py",
+        "tests/test_work.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.gameplay_digest",
+      "line": 32,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.economy.WorkScheduler.refresh"
+      ],
+      "candidate_references": [
+        "migration/consolidated/recovered_replay.py"
+      ],
+      "test_references": [
+        "tests/native_story.py",
+        "tests/native_supply.py",
+        "tests/native_work.py",
+        "tests/test_recovered_replay_profiles.py",
+        "tests/test_work.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.has_integration_receipt",
+      "line": 85,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/site_transition.py"
+      ],
+      "test_references": [
+        "tests/test_integration_receipts.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.historical_aeon_snapshot",
+      "line": 130,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/restore_checkpoint.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.historical_aevum_snapshot",
+      "line": 122,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/objective_knowledge.py",
+        "migration/consolidated/restore_checkpoint.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py",
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.historical_mission_snapshot",
+      "line": 187,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.information.completed_anonymous_mission",
+        "rpg_world.state.historical_aeon_snapshot"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.historical_popsim_snapshot",
+      "line": 115,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/restore_checkpoint.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py",
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.initialize_historical_mission_rng",
+      "line": 201,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.install_historical_clock",
+      "line": 178,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.integrity",
+      "line": 27,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.main",
+        "rpg_world.runtime.Scheduler.check"
+      ],
+      "candidate_references": [
+        "migration/consolidated/recovered_replay.py"
+      ],
+      "test_references": [
+        "tests/test_recovered_replay_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.persist_checkpoint_payload",
+      "line": 68,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/goal_replay.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/site_transition.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/verify_recovery.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_checkpoint_persist.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.persist_historical_aeon",
+      "line": 137,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.persist_historical_aevum",
+      "line": 158,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.persist_historical_popsim",
+      "line": 146,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.persist_pending_mission",
+      "line": 194,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.record_integration_receipt",
+      "line": 90,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/goal_replay.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/site_transition.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/verify_recovery.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_integration_receipts.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.register_historical_projections",
+      "line": 167,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.row",
+      "line": 8,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.CharacterOperations.memory",
+        "rpg_world.characters.local_contact_responses",
+        "rpg_world.characters.read_actor_memory",
+        "rpg_world.characters.record_actor_outcome",
+        "rpg_world.economy.AccountOperations.accounts",
+        "rpg_world.economy.AccountOperations.meal_view",
+        "rpg_world.economy.WorkScheduler.advance",
+        "rpg_world.economy.WorkScheduler.cfg",
+        "rpg_world.economy.WorkScheduler.check",
+        "rpg_world.economy.WorkScheduler.decide",
+        "rpg_world.economy.WorkScheduler.eligible",
+        "rpg_world.economy.WorkScheduler.install_work",
+        "rpg_world.economy.WorkScheduler.job_action",
+        "rpg_world.economy.advance_material_aging",
+        "rpg_world.economy.fulfil_work_job",
+        "rpg_world.economy.material_aging_checkpoint",
+        "rpg_world.economy.metallurgy_progress",
+        "rpg_world.economy.persist_material_aging",
+        "rpg_world.economy.persist_reservations",
+        "rpg_world.economy.restore_reservations",
+        "rpg_world.environment.Loop.init",
+        "rpg_world.environment.Loop.retry",
+        "rpg_world.environment.Loop.run",
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.environment.actor_navigation_mask",
+        "rpg_world.environment.actor_present_at",
+        "rpg_world.environment.current_actor_location",
+        "rpg_world.environment.expedition_progress",
+        "rpg_world.environment.main",
+        "rpg_world.environment.record_path_knowledge",
+        "rpg_world.information.NewsScheduler.candidate_report",
+        "rpg_world.information.NewsScheduler.check",
+        "rpg_world.information.NewsScheduler.installed_news",
+        "rpg_world.information.NewsScheduler.news_candidates",
+        "rpg_world.information.NewsScheduler.origins",
+        "rpg_world.information.NewsScheduler.pending_news_cues",
+        "rpg_world.information.NewsScheduler.transmit",
+        "rpg_world.information.advance_espionage",
+        "rpg_world.information.loom_verification_preview",
+        "rpg_world.information.map_verification_objective",
+        "rpg_world.information.objective_actions",
+        "rpg_world.information.observed_injury_inference",
+        "rpg_world.information.reconstruct_received_map",
+        "rpg_world.information.register_map_objective",
+        "rpg_world.information.transmit_map_report",
+        "rpg_world.information.verify_map_with_evidence",
+        "rpg_world.runtime.Scheduler.action_exists",
+        "rpg_world.runtime.Scheduler.action_receipt",
+        "rpg_world.runtime.Scheduler.advance",
+        "rpg_world.runtime.Scheduler.decide",
+        "rpg_world.runtime.Scheduler.install",
+        "rpg_world.runtime.Scheduler.register_action",
+        "rpg_world.runtime._later_layer_command",
+        "rpg_world.runtime.daily_meal_probe",
+        "rpg_world.state.has_integration_receipt",
+        "rpg_world.state.val",
+        "rpg_world.story.StoryScheduler.candidates",
+        "rpg_world.story.StoryScheduler.check",
+        "rpg_world.story.StoryScheduler.collect_replies",
+        "rpg_world.story.StoryScheduler.packet",
+        "rpg_world.story.StoryScheduler.story_installed",
+        "rpg_world.story.StoryScheduler.visible_cues",
+        "rpg_world.story.ritual_consequences",
+        "rpg_world.supply.RegionalSupplyOperations.aid_offer",
+        "rpg_world.supply.RegionalSupplyOperations.decide",
+        "rpg_world.supply.RegionalSupplyOperations.delivery_offer",
+        "rpg_world.supply.RegionalSupplyOperations.no_local_seller",
+        "rpg_world.supply.RegionalSupplyOperations.procure",
+        "rpg_world.supply.RegionalSupplyOperations.subscribe",
+        "rpg_world.supply.RegionalSupplyOperations.supply_cfg",
+        "rpg_world.supply.RegionalSupplyOperations.supply_installed"
+      ],
+      "candidate_references": [
+        "migration/consolidated/recovered_replay.py"
+      ],
+      "test_references": [
+        "tests/native_news.py",
+        "tests/native_story.py",
+        "tests/native_supply.py",
+        "tests/native_work.py",
+        "tests/test_recovered_replay_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.sha",
+      "line": 6,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.persist_memory",
+        "rpg_world.characters.restore_memory",
+        "rpg_world.economy.historical_procurement_world",
+        "rpg_world.economy.load_historical_board",
+        "rpg_world.economy.material_aging_checkpoint",
+        "rpg_world.economy.persist_historical_board",
+        "rpg_world.economy.persist_material_aging",
+        "rpg_world.economy.persist_reservations",
+        "rpg_world.economy.restore_reservations",
+        "rpg_world.environment.Loop.init",
+        "rpg_world.environment.Loop.layout",
+        "rpg_world.environment.Loop.map",
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.environment.verified_public_room_mask",
+        "rpg_world.information.advance_espionage",
+        "rpg_world.information.loom_verification_preview",
+        "rpg_world.information.transmit_map_report",
+        "rpg_world.runtime.Scheduler.check",
+        "rpg_world.runtime.Scheduler.decide",
+        "rpg_world.state.checkpoint_snapshot",
+        "rpg_world.state.database_digest",
+        "rpg_world.state.digest",
+        "rpg_world.state.gameplay_digest",
+        "rpg_world.state.initialize_historical_mission_rng",
+        "rpg_world.state.persist_checkpoint_payload",
+        "rpg_world.state.persist_historical_aeon",
+        "rpg_world.state.persist_historical_aevum",
+        "rpg_world.state.persist_historical_popsim",
+        "rpg_world.state.persist_pending_mission",
+        "rpg_world.state.register_historical_projections",
+        "rpg_world.state.verified_json",
+        "rpg_world.state.verify_checkpoint",
+        "rpg_world.state.verify_projection_registry",
+        "rpg_world.story.historical_social_projection",
+        "rpg_world.supply.historical_daily_need_projection"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py",
+        "migration/consolidated/contract_board_replay.py",
+        "migration/consolidated/contract_procurement.py",
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/goal_replay.py",
+        "migration/consolidated/informant_search.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/objective_knowledge.py",
+        "migration/consolidated/outcome_learning.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/restore_checkpoint.py",
+        "migration/consolidated/site_transition.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/spatial_registry.py",
+        "migration/consolidated/verify_recovery.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/native_story.py",
+        "tests/test_aeon_lifecycle.py",
+        "tests/test_aeon_sync.py",
+        "tests/test_checkpoint_persist.py",
+        "tests/test_council_expedition_profiles.py",
+        "tests/test_discovery_profiles.py",
+        "tests/test_environment.py",
+        "tests/test_family_policy_candidates.py",
+        "tests/test_identity_review.py",
+        "tests/test_investigation_attempt.py",
+        "tests/test_investigation_recovery_profiles.py",
+        "tests/test_map_gated_exploration.py",
+        "tests/test_map_witness_registry_profiles.py",
+        "tests/test_memory_persist.py",
+        "tests/test_memory_restore.py",
+        "tests/test_objective_knowledge.py",
+        "tests/test_outcome_learning.py",
+        "tests/test_runtime_extraction_pass80.py",
+        "tests/test_runtime_extraction_pass83.py",
+        "tests/test_site_transition.py",
+        "tests/test_state_checkpoint.py",
+        "tests/test_state_hashes.py",
+        "tests/test_unified_clock.py",
+        "tests/test_unified_economy_exit_profiles.py",
+        "tests/test_unified_refresh.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.synchronize_historical_mission_clock",
+      "line": 208,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.val",
+      "line": 9,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.characters.apply_tracked_decision",
+        "rpg_world.characters.colocated_kin",
+        "rpg_world.characters.native_decision_options",
+        "rpg_world.economy.AccountOperations.accounts",
+        "rpg_world.economy.AccountOperations.meal_view",
+        "rpg_world.economy.WorkScheduler.cash",
+        "rpg_world.economy.WorkScheduler.check",
+        "rpg_world.economy.WorkScheduler.eligible",
+        "rpg_world.economy.WorkScheduler.job_action",
+        "rpg_world.economy.WorkScheduler.projection",
+        "rpg_world.economy.WorkScheduler.qty",
+        "rpg_world.economy.WorkScheduler.stock",
+        "rpg_world.economy.conditional_joint_purchase",
+        "rpg_world.economy.council_settlement",
+        "rpg_world.economy.dispatch_trade",
+        "rpg_world.economy.fulfil_work_job",
+        "rpg_world.economy.historical_reservation_probe",
+        "rpg_world.economy.pair_totals",
+        "rpg_world.economy.procurement_balances",
+        "rpg_world.economy.production_totals",
+        "rpg_world.economy.reconcile_work_lifecycle",
+        "rpg_world.economy.start_work_job",
+        "rpg_world.economy.transfer_cash",
+        "rpg_world.environment.Loop.clock",
+        "rpg_world.environment.Loop.init",
+        "rpg_world.environment.Loop.layout",
+        "rpg_world.environment.Loop.move",
+        "rpg_world.environment.Loop.run",
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.environment.advance_travel_until_terminal",
+        "rpg_world.environment.exploration_trace",
+        "rpg_world.environment.main",
+        "rpg_world.environment.note_local_actor",
+        "rpg_world.environment.start_expedition",
+        "rpg_world.information.NewsScheduler.collect_news",
+        "rpg_world.information.NewsScheduler.news_candidates",
+        "rpg_world.information.NewsScheduler.origins",
+        "rpg_world.information.NewsScheduler.scene",
+        "rpg_world.information.NewsScheduler.summary_news",
+        "rpg_world.information.NewsScheduler.transmit",
+        "rpg_world.information.map_verification_objective",
+        "rpg_world.information.note_anonymous_observation",
+        "rpg_world.information.search_replan",
+        "rpg_world.information.unverified_policy_vote",
+        "rpg_world.runtime.Scheduler.decide",
+        "rpg_world.runtime.Scheduler.family",
+        "rpg_world.runtime.Scheduler.install",
+        "rpg_world.runtime.Scheduler.meal",
+        "rpg_world.runtime.Scheduler.register_action",
+        "rpg_world.runtime.Scheduler.step",
+        "rpg_world.runtime.scheduler_cli",
+        "rpg_world.state.advance_historical_subday",
+        "rpg_world.state.checkpoint_snapshot",
+        "rpg_world.state.data",
+        "rpg_world.state.database_integrity_report",
+        "rpg_world.state.integrity",
+        "rpg_world.story.StoryScheduler.candidates",
+        "rpg_world.story.StoryScheduler.collect_replies",
+        "rpg_world.story.StoryScheduler.packet",
+        "rpg_world.story.StoryScheduler.scene",
+        "rpg_world.story.StoryScheduler.social_action",
+        "rpg_world.story.StoryScheduler.summary_story",
+        "rpg_world.supply.RegionalSupplyOperations.check",
+        "rpg_world.supply.RegionalSupplyOperations.demand",
+        "rpg_world.supply.RegionalSupplyOperations.food_delivery",
+        "rpg_world.supply.RegionalSupplyOperations.market_signal",
+        "rpg_world.supply.RegionalSupplyOperations.no_local_seller",
+        "rpg_world.supply.RegionalSupplyOperations.procure",
+        "rpg_world.supply.RegionalSupplyOperations.raw_budget",
+        "rpg_world.supply.RegionalSupplyOperations.summary_supply",
+        "rpg_world.world.register_site_layout",
+        "rpg_world.world.transfer_population"
+      ],
+      "candidate_references": [
+        "migration/consolidated/recovered_replay.py"
+      ],
+      "test_references": [
+        "tests/native_news.py",
+        "tests/native_story.py",
+        "tests/native_supply.py",
+        "tests/native_work.py",
+        "tests/test_recovered_replay_profiles.py",
+        "tests/test_runtime_audit_pass84.py",
+        "tests/test_scheduler.py",
+        "tests/test_scheduler_probe.py",
+        "tests/test_story.py",
+        "tests/test_supply.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.verified_json",
+      "line": 109,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.state.historical_aeon_snapshot",
+        "rpg_world.state.historical_aevum_snapshot",
+        "rpg_world.state.historical_mission_snapshot",
+        "rpg_world.state.historical_popsim_snapshot"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.state.verify_checkpoint",
+      "line": 45,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/goal_replay.py",
+        "migration/consolidated/informant_search.py",
+        "migration/consolidated/loom_checks.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/quest_lifecycle.py",
+        "migration/consolidated/restore_checkpoint.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/verify_recovery.py"
+      ],
+      "test_references": [
+        "tests/test_state_checkpoint.py"
+      ]
+    },
+    {
+      "function": "rpg_world.state.verify_projection_registry",
+      "line": 53,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/meal_execution.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/site_transition.py",
+        "migration/consolidated/social_interaction.py",
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_state_hashes.py"
+      ]
+    },
+    {
+      "function": "rpg_world.story.apply_manor_policy",
+      "line": 394,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.apply_mediation_relationship_effects",
+      "line": 372,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.story.resolve_rivalry"
+      ],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/social_interaction.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.story.discovery_encounters",
+      "line": 324,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.story.knowledge_gated_encounters"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.historical_social_projection",
+      "line": 411,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.story.knowledge_gated_encounters",
+      "line": 446,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.main",
+      "line": 278,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_story.py"
+      ]
+    },
+    {
+      "function": "rpg_world.story.manor_policy_snapshot",
+      "line": 388,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.manor_report_projection",
+      "line": 382,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.match_discovery",
+      "line": 452,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.mediation_consequences",
+      "line": 308,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.mediation_feedback",
+      "line": 360,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.observed_discovery_claim",
+      "line": 457,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.present_joint_invitation",
+      "line": 401,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/drama_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.register_ritual",
+      "line": 290,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.register_ritual_obligation",
+      "line": 283,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.story.register_ritual"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.resolve_dream_projection",
+      "line": 438,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.resolve_rivalry",
+      "line": 346,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [
+        "rpg_world.story.mediation_feedback"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.ritual_consequences",
+      "line": 300,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.rivalry_mediation_decision",
+      "line": 333,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.story.social_interaction_candidates",
+      "line": 424,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.supply.bounded_demand_offset",
+      "line": 283,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.supply.eligible_caravan_contracts",
+      "line": 272,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py",
+        "migration/consolidated/scale_npcs.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.supply.historical_daily_need_projection",
+      "line": 290,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/daily_progression.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.supply.reconcile_supply_shipments",
+      "line": 241,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.supply.RegionalSupplyOperations.collect_supply"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.archive_members",
+      "line": 567,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [
+        "rpg_world.upstream.prepare_reviewed_sources"
+      ],
+      "candidate_references": [
+        "migration/consolidated/qualification_tools.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.compare_identity_accounts",
+      "line": 131,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.disease_progression_benchmark",
+      "line": 21,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.historical_aeon_worker",
+      "line": 436,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/daily_progression.py",
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/restore_checkpoint.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.historical_exploration_worker",
+      "line": 104,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.identity_transmission_series",
+      "line": 136,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/witness_inference.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass83.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.interior_layout_benchmark",
+      "line": 32,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.item_entitlement",
+      "line": 28,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.load_cartography_api",
+      "line": 444,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.__init__",
+        "rpg_world.upstream.historical_exploration_worker"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.load_discovery_graph",
+      "line": 143,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.load_story_recognizer",
+      "line": 475,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.story.StoryScheduler.__init__"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cross_refresh.py",
+        "migration/consolidated/drama_profiles.py",
+        "migration/consolidated/social_interaction.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.main",
+      "line": 148,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.majority_tally",
+      "line": 85,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.historical_exploration_worker",
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.material_aging_worker",
+      "line": 45,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_provenance_aging_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.mediation_challenge",
+      "line": 92,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.historical_exploration_worker",
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_runtime_audit_pass84.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.memory_retention_benchmark",
+      "line": 15,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.metallurgy_benchmark",
+      "line": 36,
+      "classification": "no_detected_reference_path",
+      "canonical_references": [],
+      "candidate_references": [],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.object_codes_from_source",
+      "line": 663,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.__init__"
+      ],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.plan_source",
+      "line": 490,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/benchmark_profiles.py",
+        "migration/consolidated/qualification_tools.py",
+        "migration/consolidated/recovered_replay.py",
+        "migration/consolidated/restore_checkpoint.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.prepare_reviewed_sources",
+      "line": 603,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/qualification_tools.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.property_access_matrix",
+      "line": 672,
+      "classification": "worker_dispatcher_static_path",
+      "canonical_references": [
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.run_bounded",
+      "line": 519,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/benchmark_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.upstream.run_worker",
+      "line": 10,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.worker",
+        "rpg_world.upstream.disease_progression_benchmark",
+        "rpg_world.upstream.interior_layout_benchmark",
+        "rpg_world.upstream.item_entitlement",
+        "rpg_world.upstream.memory_retention_benchmark",
+        "rpg_world.upstream.metallurgy_benchmark"
+      ],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py",
+        "migration/consolidated/exploration_worker.py"
+      ],
+      "test_references": [
+        "tests/test_environment.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.seeded_cartography",
+      "line": 457,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.map"
+      ],
+      "candidate_references": [
+        "migration/consolidated/cartography.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass80.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.source",
+      "line": 5,
+      "classification": "scheduler_action_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.__init__",
+        "rpg_world.environment.Loop.init",
+        "rpg_world.environment.Loop.retry",
+        "rpg_world.environment.Loop.run",
+        "rpg_world.environment.Loop.verify_objective",
+        "rpg_world.environment.exploration_trace",
+        "rpg_world.information.EvidenceOperations.record_reply",
+        "rpg_world.information.NewsScheduler.__init__",
+        "rpg_world.information.NewsScheduler.candidate_report",
+        "rpg_world.information.NewsScheduler.scene",
+        "rpg_world.information.NewsScheduler.transmit",
+        "rpg_world.information.infer_known_facts",
+        "rpg_world.information.publish_location_lead",
+        "rpg_world.information.search_replan",
+        "rpg_world.runtime.Scheduler.__init__",
+        "rpg_world.runtime.perceived_state",
+        "rpg_world.story.StoryScheduler.__init__",
+        "rpg_world.story.apply_mediation_relationship_effects",
+        "rpg_world.upstream.historical_exploration_worker",
+        "rpg_world.upstream.identity_transmission_series",
+        "rpg_world.upstream.main"
+      ],
+      "candidate_references": [],
+      "test_references": [
+        "tests/test_benchmark_profiles.py"
+      ]
+    },
+    {
+      "function": "rpg_world.upstream.worker_environment",
+      "line": 509,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/benchmark_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.world.file_entitlement_case",
+      "line": 64,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/discovery_profiles.py"
+      ],
+      "test_references": []
+    },
+    {
+      "function": "rpg_world.world.import_external_buildings",
+      "line": 32,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.world.register_instability_pressure",
+      "line": 44,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    },
+    {
+      "function": "rpg_world.world.register_site_layout",
+      "line": 57,
+      "classification": "other_runtime_entrypoint_static_path",
+      "canonical_references": [
+        "rpg_world.environment.Loop.init"
+      ],
+      "candidate_references": [
+        "migration/consolidated/movement_profiles.py",
+        "migration/consolidated/spatial_registry.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_extraction_pass81.py"
+      ]
+    },
+    {
+      "function": "rpg_world.world.transfer_population",
+      "line": 11,
+      "classification": "historical_candidate_reference_path",
+      "canonical_references": [],
+      "candidate_references": [
+        "migration/consolidated/economic_feedback.py"
+      ],
+      "test_references": [
+        "tests/test_runtime_candidate_extraction.py"
+      ]
+    }
+  ]
+}

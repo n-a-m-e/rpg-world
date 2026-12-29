@@ -1,0 +1,392 @@
+{
+  "pass_number": 86,
+  "scope": "Move reusable logic from 32 consolidation candidates into 12 canonical Python files; preserve verification scenarios and original evidence.",
+  "canonical_files": [
+    "rpg_world/__init__.py",
+    "rpg_world/__main__.py",
+    "rpg_world/characters.py",
+    "rpg_world/economy.py",
+    "rpg_world/environment.py",
+    "rpg_world/information.py",
+    "rpg_world/runtime.py",
+    "rpg_world/state.py",
+    "rpg_world/story.py",
+    "rpg_world/supply.py",
+    "rpg_world/upstream.py",
+    "rpg_world/world.py"
+  ],
+  "reviewed": 32,
+  "pending": 0,
+  "native_qualification": "pending: exact pinned upstream sources and historical checkpoints unavailable",
+  "candidates": [
+    {
+      "candidate": "migration/consolidated/benchmark_profiles.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared source-provenance planning, isolated worker environment and bounded subprocess/RSS measurement; specialist benchmark implementations already canonical.",
+      "remaining": "Benchmark case grids, job selection, full comparison validation, result manifests and prior-result checks remain verification policy, not gameplay."
+    },
+    {
+      "candidate": "migration/consolidated/cartography.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/upstream.py",
+        "rpg_world/environment.py",
+        "rpg_world/information.py"
+      ],
+      "extracted": "Shared trusted Adventure function loader and seeded skill/UUID map generation, co-location and report-as-evidence publication. Canonical exploration map generation now uses the same implementation.",
+      "remaining": "Legacy map IDs, skill controls, old SQL tables and fixed report wording remain replay-specific. Legacy global RNG progression preserved; core map generation restores RNG."
+    },
+    {
+      "candidate": "migration/consolidated/contract_board_replay.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/economy.py",
+        "rpg_world/characters.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Shared native stock reservation projection, trusted Questless board serialization/restoration, PopSim snapshot persistence, deterministic result-memory observe/save/reload with explicit timestamp policy; existing native trade and receipt helpers. Pass 85: shared staged reservation creation and conflict verification across reload and live historical probes.",
+      "remaining": "Fixed owner/actor and reservation conflict probes, accepted/fulfilled trial board checks, audit normalization and rollback scenarios remain verification. No alternative authoritative trade ledger."
+    },
+    {
+      "candidate": "migration/consolidated/contract_procurement.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/economy.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Shared legacy checkpoint-memory update and reload. Existing canonical native settlement, specialist board construction, observation, score, checkpoint and ledger helpers retained.",
+      "remaining": "Historical fixed inventory projection, blocked/control profile, explicit settlement and report assertions retained."
+    },
+    {
+      "candidate": "migration/consolidated/cross_refresh.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/story.py",
+        "rpg_world/environment.py",
+        "rpg_world/runtime.py",
+        "rpg_world/state.py",
+        "rpg_world/information.py",
+        "rpg_world/economy.py"
+      ],
+      "extracted": "Shared directed relationship projection, co-location, social candidates, local memory and perceived state, clock and mission/RNG persistence, evidence-gated pending investigation, daily need, board, reservation and memory snapshot operations. Historical clock and projection registration now use shared state helpers. Pass 86: independent future mission probes receive fresh snapshot/RNG copies; pending/progress workers share assignment implementation.",
+      "remaining": "Fixed cross-refresh checkpoint projections, synthetic clock policy, seeded actor choice, benchmark loops, rollback probes and historical assertions stay verification. Co-location and worker mutation guards are stricter."
+    },
+    {
+      "candidate": "migration/consolidated/daily_progression.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/supply.py",
+        "rpg_world/economy.py",
+        "rpg_world/state.py",
+        "rpg_world/characters.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Verified Questless/PopSim/Aevum/Aeon snapshot reads, paired mission/RNG persistence, native worker delegation, reservation expiry, specialist needs projection and awake/sleep cycle.",
+      "remaining": "Legacy exact day guards, history tick offsets, no-live-contract assertions, fixed enterprises, recovery snapshots and historical 16/8-hour calibration retained."
+    },
+    {
+      "candidate": "migration/consolidated/deception_journey.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/environment.py",
+        "rpg_world/information.py"
+      ],
+      "extracted": "Shared motivated-disclosure scoring, co-location checks, belief-guided native travel, rumor transmission and evidence. Pass 86: shared authored lead transmission and local-only firsthand perception replace duplicate calls.",
+      "remaining": "Fixed knowledge/false locations, prior memory, pressure sweep, 19-day diagnostic travel and co-location proxy retained; no guarantee that an accepted report is true."
+    },
+    {
+      "candidate": "migration/consolidated/discovery_profiles.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/story.py",
+        "rpg_world/information.py",
+        "rpg_world/economy.py",
+        "rpg_world/world.py",
+        "rpg_world/upstream.py",
+        "rpg_world/state.py",
+        "rpg_world/runtime.py"
+      ],
+      "extracted": "Shared Loom check context and unmodified historic roll, experiment decision ranking and result memory, native health and social decisions, dreams, knowledge-gated discovery and ritual consequences, actor-grounded inference and testimony, native craft orders and material aging, entitlement filing and discovery graph loading, verified database and day progression.",
+      "remaining": "Independent dream/control actors, artificial learning, laboratory recipes and schedules, exact access and calendar fixtures, and historic outcome assertions stay diagnostic. Finite positive craft order quantities and evidence-derived inference are required."
+    },
+    {
+      "candidate": "migration/consolidated/drama_profiles.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/story.py",
+        "rpg_world/characters.py",
+        "rpg_world/runtime.py",
+        "rpg_world/environment.py",
+        "rpg_world/information.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared manor report/policy projection, action decision competition, joint invitation, PopSim perceived-state construction, bounded native travel, reciprocal mediation, memory observation, evidence and rumor transmission, and trusted Talktown recognizer loader.",
+      "remaining": "Historical manor seed/months, report keyword trigger, fixed skill and actor IDs, branch policy choices, legacy unilateral relationship deltas and event lineage checks remain replay-specific; independent manor projection is not native objective state."
+    },
+    {
+      "candidate": "migration/consolidated/economic_feedback.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/economy.py",
+        "rpg_world/environment.py",
+        "rpg_world/supply.py",
+        "rpg_world/world.py",
+        "rpg_world/characters.py"
+      ],
+      "extracted": "Native offer creation/dispatch, combined balance reads, explicit weather registration, population transfer, external building import, political process registration, caravan quote filter, bounded relief projection, native decision apply.",
+      "remaining": "Artificial market, Questless independent steps, history/agrarian proxy calibration, synthetic accounts, authored vault evidence and experimental timelines retained as replay diagnostics. No automatic native pressure policy."
+    },
+    {
+      "candidate": "migration/consolidated/exploration_worker.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Isolated map, espionage, social challenge and vote specialist implementations; original CLI delegates through worker.",
+      "remaining": "Fixed seeds and actor names remain diagnostic worker parameters; not a new campaign clock. Map/social need pinned source verification."
+    },
+    {
+      "candidate": "migration/consolidated/goal_replay.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/runtime.py",
+        "rpg_world/characters.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Selected native specialist planning-step projection, legacy checkpoint-memory update, existing shared receipt and snapshot helpers.",
+      "remaining": "Fixed actor, stock location, local elapsed ticks, fixture receipt and crash-injection remain in replay."
+    },
+    {
+      "candidate": "migration/consolidated/informant_search.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/information.py",
+        "rpg_world/environment.py"
+      ],
+      "extracted": "Shared local-only informant option scoring, authored lead transmission and evidence, accepted-report travel, bounded actual arrival, local presence queries, outcome observation and co-location-gated injury inference. Pass 86: historical search replanning now calls the canonical ranker with the authored local-urgency character and original first-choice tie rule; co-location perception is shared.",
+      "remaining": "Sable-specific authored leads, actor IDs, urgency override, historical day counts, fixture memories, checkpoint formatting and clinical inference assertions remain verification. Added co-location gate even on authored reports; source scoring skips remote and self, and no remote subject location is fetched for the local presence test."
+    },
+    {
+      "candidate": "migration/consolidated/loom_checks.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/environment.py",
+        "rpg_world/information.py"
+      ],
+      "extracted": "Shared Loom state/rule construction, explicit full-party versus single-actor context, complementary role checks, deterministic verification preview, and recipient-specific allegation evidence.",
+      "remaining": "Fixed skill grids and expedition timelines, historical check seed, legacy preview receipt tables, and unproven witness allegation fixtures remain verification."
+    },
+    {
+      "candidate": "migration/consolidated/meal_execution.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/runtime.py",
+        "rpg_world/characters.py",
+        "rpg_world/economy.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Shared specialist perceived-state and meal scoring, native procurement/dispatch, co-located kin lookup, family resolution and duration, verified Aevum/Aeon snapshots and paired RNG persistence, and timestamped activity learning. Active scheduler now uses the same native dispatch, kin, family resolver and perceived-state building.",
+      "remaining": "Legacy profile-specific fixed clocks, snapshot timing differences, specialist food projections, deliberate scarcity mutation, crash injection, main fixture receipt keys and diagnostic learning exports remain historical. Aeon checksum/tick required before update and family action must have positive duration; inconsistent fixtures may now fail."
+    },
+    {
+      "candidate": "migration/consolidated/movement_profiles.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/environment.py",
+        "rpg_world/world.py",
+        "rpg_world/state.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared actual native movement verification, site registration, route validation, expedition dispatch/arrival progress, and checked specialist snapshot persistence with native-clock input.",
+      "remaining": "Fixed interior coordinates, historical position table, map-gated preview (not actual movement), time-window tests and crash/rollback scenarios remain compatibility fixtures. Added explicit continuity, location, snapshot checksum and Aevum day/tick guards."
+    },
+    {
+      "candidate": "migration/consolidated/objective_knowledge.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/environment.py",
+        "rpg_world/information.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Common path-visible object derivation, accepted belief objective actions, verified actor snapshots and native secondhand-map inference.",
+      "remaining": "Legacy knowledge/objective/decision table schemas and receipt replay retained; no authoritatively asserted coordinates from secondhand evidence."
+    },
+    {
+      "candidate": "migration/consolidated/outcome_learning.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py"
+      ],
+      "extracted": "Common timestamped observation and memory snapshot save; historical actor-memory upsert.",
+      "remaining": "Legacy receipt/checkpoint mappings, profile-specific clock, reload and rollback checks remain. Native integration still requires real observed outcomes."
+    },
+    {
+      "candidate": "migration/consolidated/party_value_sweep.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py"
+      ],
+      "extracted": "Both historical and corrected expected-value formulas and native action projections, with shared scoring.",
+      "remaining": "Sweep grid, archived memory and trial probability inputs remain a verification scenario; canonical default historical formula preserved for API compatibility, corrected candidate default unchanged."
+    },
+    {
+      "candidate": "migration/consolidated/qualification_tools.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Safe archive-member planning and verified source preparation/build with evidence; uses shared provenance gate.",
+      "remaining": "Exact report validator and native isolation/decay probe remain independent qualification checks. A valid report or prepared checkout does not equal native qualification."
+    },
+    {
+      "candidate": "migration/consolidated/quest_lifecycle.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/economy.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Legacy council settlement now calls canonical native trade and ledger reconciliation with explicit historical balance/price truncation and audit/crash callback. Shared external contract draft/presentation, lockstep projection/day check, verified Questless save, delivery preview, terminal status and stale draft synchronization, and need shortfall calculations. Pass 85: shared competitive candidate scoring and transactional native proposal/presentation; preserved historical tie and memory report rules.",
+      "remaining": "Fixed council roster, intelligence difficulty, native audit marker, legacy projection fixture, need tracker schema, exact timing, crash injection and result assertions remain verification. Specialist delivery is not proof of native settlement."
+    },
+    {
+      "candidate": "migration/consolidated/recovered_replay.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/environment.py",
+        "rpg_world/runtime.py",
+        "rpg_world/state.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Already invokes canonical Loop and Scheduler directly. Now uses the canonical checkout provenance and readonly database-digest operations.",
+      "remaining": "Historical native loop and scheduler assertions, fixed action sequences, crash injection and evidence reporting deliberately remain verification, not a second gameplay runtime."
+    },
+    {
+      "candidate": "migration/consolidated/restore_checkpoint.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/state.py",
+        "rpg_world/economy.py",
+        "rpg_world/characters.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared verified PopSim/Aevum and paired mission/RNG snapshot restoration, explicit Aeon worker; existing canonical board, memory and balance helpers.",
+      "remaining": "Fixed checkpoint expected values, legacy profile variants, source declaration and read-only verification remain diagnostics."
+    },
+    {
+      "candidate": "migration/consolidated/rumor_feedback.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/information.py"
+      ],
+      "extracted": "Common native option requests and proposal application, report-dependent scoring, transmission and corrective evidence publication.",
+      "remaining": "Fixture actors, correction-versus-control outcomes, exact tie policies, historical trust deltas, seven-day loops and memory-file exports retained."
+    },
+    {
+      "candidate": "migration/consolidated/scale_npcs.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py",
+        "rpg_world/information.py",
+        "rpg_world/supply.py"
+      ],
+      "extracted": "Deterministic active-actor roster extension, native decision options and interaction tracking, terminal outcome deduplication, rumor propagation and common caravan eligibility.",
+      "remaining": "Fixed preferred roster, separate 90-day Questless diagnostic run, in-memory outcome tracking and branch-specific memory exports retained; live persistent tracking requires native qualification."
+    },
+    {
+      "candidate": "migration/consolidated/site_transition.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/environment.py",
+        "rpg_world/state.py"
+      ],
+      "extracted": "Hash-checked public-space navigation mask, bounded contiguous path verification for entry and exit, existing receipt and checkpoint tools.",
+      "remaining": "Historical coordinates, co-location proxy, observation gate, fixed receipt and crash/replay assertions retained."
+    },
+    {
+      "candidate": "migration/consolidated/social_interaction.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/story.py",
+        "rpg_world/characters.py",
+        "rpg_world/environment.py",
+        "rpg_world/state.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared Talktown loader and rivalry projection, co-location gate, native reciprocal mediation effects and result learning.",
+      "remaining": "Historical skill sweep, fixture worker, exact receipt, rollback/reload assertions and actor-specific historical memory policy remain."
+    },
+    {
+      "candidate": "migration/consolidated/social_learning_loop.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/characters.py"
+      ],
+      "extracted": "Native decision proposal submission, resolved interaction extraction, already shared historical social ranking and feedback.",
+      "remaining": "Fixed actor, cycle counts, in-memory seen set, branch controls and diagnostic memory export remain; no second active actor-memory store."
+    },
+    {
+      "candidate": "migration/consolidated/spatial_registry.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/environment.py",
+        "rpg_world/world.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared reciprocal room-graph validation, object-code reading and object geometry projection, native location registry, property access matrix, public/access-specific routes and reachable-room previews. Core runtime now uses shared projections too.",
+      "remaining": "Legacy fixed site names, JSON encodings, report/receipt tables, 48-case access matrix and counterfactual assertions remain verification. Legacy strict object placement preserved; core continues to skip ambiguous object tiles. Per-room vs per-actor ECS lifetime and actor/hour fields preserved."
+    },
+    {
+      "candidate": "migration/consolidated/trade_preferences.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/economy.py",
+        "rpg_world/characters.py"
+      ],
+      "extracted": "Native dispatch, competing buyer scores, unanimous joint purchase consent gate, supplier allocation feedback.",
+      "remaining": "Fixed participants, synthetic suppliers/inventory, hunger coefficients and branch-specific seven-day replay retained. Joint consent is not simultaneous settlement."
+    },
+    {
+      "candidate": "migration/consolidated/verify_recovery.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/state.py",
+        "rpg_world/economy.py",
+        "rpg_world/characters.py"
+      ],
+      "extracted": "Read-only database digest with historical newline policy, native dispatch and shared outcome learning; existing checkpoint/receipt helpers.",
+      "remaining": "Artificial trade fixture, process-crash injections, duplicate-key and rollback assertions retained as verification only."
+    },
+    {
+      "candidate": "migration/consolidated/witness_inference.py",
+      "status": "reviewed-extracted-not-native-qualified",
+      "canonical_modules": [
+        "rpg_world/information.py",
+        "rpg_world/state.py",
+        "rpg_world/environment.py",
+        "rpg_world/runtime.py",
+        "rpg_world/upstream.py"
+      ],
+      "extracted": "Shared anonymous account and local observation, identity reliability comparison and transmission, unverified claim belief and policy envelopes, pending/completed anonymous mission review, actor-grounded inference, bounded subday advancement and verified Aevum snapshots.",
+      "remaining": "Ground-truth-controlled revisit, unreachable legacy culpability rule, synthetic witness and report policies, exact testimony versus medical-evidence controls and fixed replay assertions remain diagnostics. No omniscient gameplay informant search or identity-specific sanction based on anonymous evidence."
+    }
+  ],
+  "latest_audit": {
+    "summary": "docs/evidence/runtime-wiring-audit-pass86.md",
+    "inventory": "docs/evidence/runtime-wiring-audit-pass86.json",
+    "canonical_python_files": 12,
+    "canonical_top_level_functions": 283,
+    "routine_tests": 302,
+    "canonical_lines": 4984,
+    "status": "targeted shared information, perception and investigation audit; native qualification pending"
+  }
+}

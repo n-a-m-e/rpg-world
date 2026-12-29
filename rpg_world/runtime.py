@@ -3,14 +3,13 @@ Caerness owns calendar/location/commerce; the sole subday clock is explore_clock
 Aevum owns integrated actors' need snapshots; PopSim/Questless are transient projections.
 """
 from __future__ import annotations
-import argparse,contextlib,copy,io,json,sqlite3,sys,tempfile
-from dataclasses import asdict
+import argparse,contextlib,copy,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
-from .characters import CharacterOperations
+from .characters import CharacterOperations, advance_actor_minds, read_actor_memory
 from .environment import Loop
 from .upstream import source
-from .state import backup,connect,data,digest,dump,integrity,row,sha,val
+from .state import advance_native_day,backup,connect,data,digest,dump,integrity,row,sha,val
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -71,15 +70,10 @@ class Scheduler(Loop):
         # Every crossing invokes the native full-world day scheduler once. No shadow calendar.
         for day in range(old//48+1,new//48+1):
             if row(c,'select 1 from explore_position'):raise ValueError('Midnight while interior movement active; split activity at boundary')
-            events=self.sim.advance_connection(c,1)
-            assert self.sim.current_day(c)==day
+            events=advance_native_day(self.sim,c,day)
             c.execute('insert into sched_clock_events values(?,?,?)',(day*48,day,len(events)))
         c.execute('update explore_clock set tick=?',(new,))
-        for a,p in c.execute('select actor,payload from explore_minds').fetchall():
-            if a==skip_actor:continue
-            ch=json.loads(p)
-            (self.sleep if a==sleep_actor else self.api.apply_awake_need_drift)(ch,n/2)
-            c.execute('update explore_minds set payload=? where actor=?',(dump(ch),a))
+        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor)
         c.execute('update sched_roster set observed_tick=?',(new,))
     def accounts(self,c):
         from .economy import AccountOperations
@@ -117,10 +111,8 @@ class Scheduler(Loop):
         acc=self.accounts(c);meal=self.meal_view(c,actor,acc)
         if meal and ch['needs']['hunger']>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
         # Restore learned action preference from the SAME actor's Maxim memory.
-        prefs=dict(ch.get('activity_preferences',{}));memory=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
-        if memory:
-            with tempfile.TemporaryDirectory() as d:
-                n=self.load_memory(memory,Path(d)/'n.json')
+        prefs=dict(ch.get('activity_preferences',{}));n=read_actor_memory(self,c,actor)
+        if n is not None:
             for key,sig in [('prepare','meal:prepared'),('family_duty','family:duty')]:
                 links=n.get_links_for_event(sig)
                 if links:prefs[key]=100*links[0].predicted_value
@@ -156,12 +148,10 @@ class Scheduler(Loop):
                 other=seller
                 sid=val(c,'select id from commercial_stock where enterprise_id=? and location_id=? and good_id=?',(other['enterprise'],loc,other['good']))
                 assert val(c,'select quantity from commercial_stock where id=?',(sid,))>=2
-                ledger.transfer(str(actor),seller_key,A.COIN,4,tick=tick,reason=action);ledger.transfer(seller_key,str(actor),A.FOOD,2,tick=tick,reason=action)
-                offer=self.merchant.create_trade_offer(c,other['enterprise'],sid,2,2,metadata={'integration_action':action})
-                self.merchant.observe_trade_offer(c,me['enterprise'],actor,offer)
-                contract=self.merchant.create_trade_contract(c,me['enterprise'],offer,2,metadata={'integration_action':action})
-                self.merchant.dispatch_trade_contract(c,contract)
-                assert val(c,'select status from merchant_trade_contracts where id=?',(contract,))=='fulfilled'
+                from .economy import offer_and_dispatch_trade,project_ledger_purchase
+                project_ledger_purchase(ledger,A,str(actor),seller_key,2,4,tick=tick,reason=action)
+                contract=offer_and_dispatch_trade(c,self.merchant,other['enterprise'],me['enterprise'],sid,2,2,
+                    offer_metadata={'integration_action':action},contract_metadata={'integration_action':action},observer=actor)
             elif kind=='prepare':
                 ledger.consume(str(actor),A.FOOD,1,tick=tick,reason=action)
                 self.agriculture._stock_upsert(c,me['enterprise'],loc,me['good'],-1,day)
@@ -189,19 +179,17 @@ class Scheduler(Loop):
             line.append(dict(recipe=kind,tick=tick,balances=current,forecast_food=state['food'],forecast_cash=state['cash'],native_contract=contract,external_supplier=ext))
             self.advance(c,1)
         assert ledger.total(A.COIN)==start_coin and ledger.total(A.FOOD)==start_food-1
-        for seq,entry in enumerate(ledger.journal):
-            if str(entry.kind)=='genesis':continue
-            c.execute('insert into sched_economy_journal values(?,?,?)',(action,seq,dump(asdict(entry))))
+        from .economy import write_action_economy_journal
+        write_action_economy_journal(c,action,ledger)
         prediction=self.learn(c,action,actor,'meal:prepared')
         return dict(status='completed',chain=line,before=before,after=self.accounts(c),coin_conserved=True,food_consumed=1,learning=prediction)
     def family(self,c,action,actor,decision):
         kin=self.partners(c,actor)
         if not kin:return dict(status='invalidated',reason='kin no longer colocated')
         tick=self.clock(c);ch=data(c,'select payload from explore_minds where actor=?',(actor,));ch['name']=val(c,'select name from actors where id=?',(actor,))
-        world={'day':tick//48,'hour':tick%48//2}
+        from .characters import resolve_family_activity
         with contextlib.redirect_stdout(io.StringIO()):
-            outcome=self.resolve_action(world,ch,{'action':'family','action_type':'family_duty','action_data':{'satisfies':{'family_responsibility':40}}})
-        n=int(outcome['duration_hours']*2);self.recent(ch,{'day':tick//48,'hour':tick%48/2},'family_duty',n/2)
+            outcome,n=resolve_family_activity(self.resolve_action,self.recent,ch,tick//48,tick)
         c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor));self.advance(c,n,skip_actor=actor)
         loc=val(c,'select current_location_id from actors where id=?',(actor,));name=val(c,'select name from locations where id=?',(loc,))
         for target in kin:
@@ -267,16 +255,24 @@ class Scheduler(Loop):
         result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=data(c,'select payload from explore_minds where actor=?',(actor,))['needs'])
         self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
 
+# Ordered by increasing integration depth. Install/verification names are
+# explicit because the legacy checkpoint layers have different checks.
+_SCHEDULER_LAYERS={
+    'scheduler':('sched_config','python -m rpg_world.runtime','install','check',None),
+    'work':('work_config','python -m rpg_world.economy','install_work','check','summary'),
+    'story':('story_config','python -m rpg_world.story','install_story','verify_full','summary_story'),
+    'supply':('supply_config','python -m rpg_world --layer supply','install_supply','verify_full','summary_supply'),
+    'news':('news_config','python -m rpg_world --layer news','install_news','verify_full','summary_news'),
+}
+
+
 def _later_layer_command(c):
-    """Return the canonical entrypoint for the most advanced installed layer."""
-    for table,command in (
-        ('news_config','python -m rpg_world --layer news'),
-        ('supply_config','python -m rpg_world --layer supply'),
-        ('story_config','python -m rpg_world.story'),
-        ('work_config','python -m rpg_world.economy'),
-    ):
-        if row(c,'select 1 from sqlite_master where name=?',(table,)):return command
+    """Return the highest installed layer above the base scheduler."""
+    for layer,(table,command,*_) in reversed(_SCHEDULER_LAYERS.items()):
+        if layer!='scheduler' and row(c,'select 1 from sqlite_master where name=?',(table,)):
+            return command
     return None
+
 
 def daily_meal_probe(scheduler, base, db, actor):
     """Five explicit day/meal trials on a disposable, installed scheduler checkpoint.
@@ -324,28 +320,98 @@ def daily_meal_probe(scheduler, base, db, actor):
             checkpoint=dict(cycle=i,tick=scheduler.clock(c),day=scheduler.sim.current_day(c))
         print('CHECKPOINT',dump(checkpoint),flush=True)
 
-def main(argv=None):
-    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
+def scheduler_summary(scheduler,c):
+    return {'digest':digest(c),'tick':scheduler.clock(c),'day':scheduler.sim.current_day(c),
+            'accounts':scheduler.accounts(c),'actions':[json.loads(r[0]) for r in c.execute(
+                'select result from sched_actions order by tick_before,id')]}
+
+
+def scheduler_cli(argv, factories, *, default_layer):
+    """Shared CLI for all five scheduler layers, retaining their verification policies.
+
+    Each action is one caller-owned transaction; the CLI never bypasses a later
+    installed layer or overwrites a checkpoint. Instantiate only the selected
+    scheduler after argument and checkpoint checks.
+    """
+    p=argparse.ArgumentParser()
+    p.add_argument('--sources',required=True);p.add_argument('--db',required=True)
+    if len(factories)>1:
+        p.add_argument('--layer',choices=tuple(factories),default=default_layer,
+                       help=f'Canonical scheduler layer (default: {default_layer})')
+    s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True)
-    st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--dc',type=int,default=12)
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
+    st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int)
+    if default_layer=='scheduler':
+        st.add_argument('--dc',type=int,default=12)
+        probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
+    if default_layer in ('story','supply','news'):
+        v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     s.add_parser('verify');a=p.parse_args(argv)
-    if a.cmd not in ('install','daily-meal-probe') and Path(a.db).exists():
-        with connect(a.db) as c:
-            command=_later_layer_command(c)
-            if command:p.error(f'Use {command} for this campaign; scheduler CLI is disabled.')
-    S=Scheduler(a.sources)
+    layer=getattr(a,'layer',default_layer)
+    _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
+    commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
+    if a.cmd not in ('install','daily-meal-probe') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+        with contextlib.closing(connect(a.db)) as c:
+            later=_later_layer_command(c)
+        if later and commands.index(later)>commands.index(current_command):
+            message=('Use the news layer for this campaign; supply CLI is disabled.' if layer=='supply'
+                     else f'Use {later} for this campaign; {layer} CLI is disabled.')
+            p.error(message)
+    w=factories[layer](a.sources)
     if a.cmd=='daily-meal-probe':
-        daily_meal_probe(S,a.base,a.db,a.actor)
-    elif a.cmd=='install':
+        daily_meal_probe(w,a.base,a.db,a.actor)
+        return
+    def summary(c):
+        return scheduler_summary(w,c) if layer=='scheduler' else getattr(w,summary_name)(c)
+    if a.cmd=='install':
         backup(a.base,a.db)
-        with connect(a.db) as c:S.install(c);print(dump({'tick':S.clock(c),'parent':val(c,'select parent_checksum from sched_config')}))
-    elif a.cmd=='step':
-        with connect(a.db) as c:c.execute('begin immediate');print(dump(S.step(c,a.id,a.actor,a.dc)))
-    elif a.cmd=='run':
-        for i in range(a.count):
-            with connect(a.db) as c:c.execute('begin immediate');print(dump(S.step(c,f'{a.prefix}:{i}')))
+        with contextlib.closing(connect(a.db)) as c, c:
+            getattr(w,install_name)(c)
+            result={'tick':w.clock(c),'parent':val(c,'select parent_checksum from sched_config')} if layer=='scheduler' else summary(c)
+            print(dump(result))
+    elif a.cmd=='verify':
+        with contextlib.closing(connect(a.db)) as c, c:
+            getattr(w,verify_name)(c)
+            print(dump(summary(c)))
+    elif a.cmd=='view':
+        with contextlib.closing(connect(a.db)) as c, c:
+            print(dump(w.scene(c,a.actor)))
     else:
-        with connect(a.db) as c:S.check(c);print(dump({'digest':digest(c),'tick':S.clock(c),'day':S.sim.current_day(c),'accounts':S.accounts(c),'actions':[json.loads(r[0]) for r in c.execute('select result from sched_actions order by tick_before,id')]}))
+        # Print only after the same step has completed; earlier run receipts
+        # remain durable if a subsequent independent transaction fails.
+        actions=[a.id] if a.cmd=='step' else (f'{a.prefix}:{i}' for i in range(a.count))
+        for action in actions:
+            with contextlib.closing(connect(a.db)) as c, c:
+                c.execute('begin immediate')
+                result=(w.step(c,action,a.actor,a.dc) if a.cmd=='step' and layer=='scheduler'
+                        else w.step(c,action,a.actor) if a.cmd=='step' else w.step(c,action))
+                print(dump(result),flush=a.cmd=='run' and layer!='scheduler')
+
+
+def main(argv=None):
+    return scheduler_cli(argv,{'scheduler':Scheduler},default_layer='scheduler')
+
+
+def selected_plan_step(planner,view,initial,expand,*,expected_recipe,budget):
+    """Project the first expected specialist step before any native mutation."""
+    selected=planner.choose(view)['selected']
+    steps=selected['steps'] if selected else []
+    assert steps and steps[0]['recipe']==expected_recipe,steps
+    state,error=expand(view,initial(view),steps[0],budget)
+    assert state is not None,error
+    return state
+
+def perceived_state(view_type,actor,tick,person,values,goals,*,source,budget,commitment,confidence=1,recipes=None):
+    """Construct a specialist planning view from caller-authorized perceptions."""
+    observations={k:{'value':v,'tick':tick,'source':source,'confidence':confidence} for k,v in values.items()}
+    return view_type(str(actor),tick,person['condition'],observations,goals,person['preferences'],
+        person['competencies']['recipes'] if recipes is None else recipes,budget,person['routine'],commitment)
+
+
+def selected_recipe_names(planner,view):
+    selected=planner.choose(view)['selected']
+    return [step['recipe'] for step in selected['steps']] if selected else []
+
+
 if __name__=='__main__':main()

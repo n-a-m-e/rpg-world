@@ -1,8 +1,7 @@
 """Information diffusion on the shared regional economy and story scheduler."""
 from __future__ import annotations
 from .upstream import source
-from .economy import RegionalSupplyOperations
-from .story import StoryScheduler
+from .supply import SupplyScheduler
 
 def transmit_witness_rumor(runtime, original, source_actor):
     """Transmit once through native identity evidence; preserve carried quality."""
@@ -12,22 +11,14 @@ def transmit_witness_rumor(runtime, original, source_actor):
 
 def witness_inference(api,content,tick,identity_verified=False):
     """Recovered witness inference rules; anonymous testimony is not identification."""
-    world=api.build_demo_world()
-    facts={'report':content,'unidentified':'Witness did not establish identity','followup':'Identity verification required','identified':'Identity verified','culprit':'Responsibility established'}
-    world.facts={k:api.Fact(id=k,proposition=v,source='campaign') for k,v in facts.items()}
-    world.inference_rules={'verify':api.FactInferenceRule(id='verify',premises={'report','unidentified'},conclusion='followup')}
-    # Do not equate identification with responsibility, even though the old probe had that rule.
-    world.player_known_facts={'report','identified' if identity_verified else 'unidentified'}
-    return [e.fact_id for e in api.MysteryGraph.infer_events(world,world.player_id,tick)]
+    return anonymous_report_inference(api,content,tick,identity_verified=identity_verified)
 
 
 class EvidenceOperations:
     """Native Caerness claims and evidence; no separate objective truth store."""
 
     def publish_evidence(self,c,claim,evidence,actor,observation):
-        eid=self.api.belief.add_claim_evidence(c,claim,**evidence)
-        belief=self.api.belief.observe_claim(c,actor,claim,eid,**observation)
-        return eid,belief
+        return record_claim_evidence(c,self.api.belief,claim,actor,evidence,observation)
 
     def create_claim(self,c,key,statement,**metadata):
         return self.api.belief.ensure_claim(c,key,statement,**metadata)
@@ -41,16 +32,13 @@ class EvidenceOperations:
             assert B.recompute_actor_belief(c,person,cid,day=day,reason='direct interaction reply').stance=='accepts'
         return cid,eid
 
-class SupplyScheduler(RegionalSupplyOperations, StoryScheduler):
-    """Preserve the original cooperative scheduler method order."""
-
-import argparse,json,sys,tempfile
+import json,sys
 from dataclasses import asdict
-from pathlib import Path
 from types import SimpleNamespace as N
 from unittest.mock import patch
-from .state import backup,connect,data,digest,dump,row,val,sha
+from .state import data,digest,dump,row,val,sha
 from .story import attitude
+from .characters import local_contact_responses
 PARENT='66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c'
 KIND='completed_paid_work'
 SCHEMA='''
@@ -90,8 +78,8 @@ class NewsScheduler(SupplyScheduler):
             name=val(c,'select name from actors where id=?',(a,));em=val(c,'select name from civilian_enterprises where id=?',(self.cfg(c)['employer'],))
             statement=f"{name} completed a grain-processing contract for {em} and received {paid:g} coins on campaign day {when}."
             cid=B.ensure_claim(c,'work_info:'+j['contract'],statement,subject_kind='actor',subject_id=a,source_kind='firsthand_paid_work',created_day=day)
-            eid=B.add_claim_evidence(c,cid,evidence_kind='firsthand_paid_work',summary=statement,source_id=x['id'],source_actor_id=a,reliability=1,salience=.7,domain_key='work',location_id=self.cfg(c)['location'],available_from_day=day,metadata={'contract':j['contract'],'actual_delivery_action':j['delivery_action'],'actual_origin_tick':t,'historical_receipt':True})
-            B.observe_claim(c,a,cid,eid,received_day=day,access_kind='own_completed_work',reason='own documented delivery and payment')
+            eid,_=self.publish_evidence(c,cid,dict(evidence_kind='firsthand_paid_work',summary=statement,source_id=x['id'],source_actor_id=a,reliability=1,salience=.7,domain_key='work',location_id=self.cfg(c)['location'],available_from_day=day,metadata={'contract':j['contract'],'actual_delivery_action':j['delivery_action'],'actual_origin_tick':t,'historical_receipt':True}),a,
+                dict(received_day=day,access_kind='own_completed_work',reason='own documented delivery and payment'))
             c.execute('insert into news_origins values(?,?,?,?,?,?,?)',(j['contract'],cid,a,j['delivery_action'],t,x['id'],eid))
             c.execute('insert into news_access values(?,?,?,?,null,0,?,null)',(cid,a,eid,a,self.clock(c)))
     def known(self,c,a):
@@ -102,9 +90,11 @@ class NewsScheduler(SupplyScheduler):
           join information_claims k on k.id=n.claim
           where n.holder=? and b.stance='accepts' and x.received_day<=?
           order by o.origin_tick desc,n.hop,n.claim""",(a,self.clock(c)//48)).fetchall()
-    def news_candidates(self,c,a):
+    def fresh_reports(self,c,a):
         day=self.clock(c)//48
-        if not any(0<=day-r['origin_tick']//48<=self.info.MAX_TESTIMONY_AGE_DAYS for r in self.known(c,a)):return {}
+        return [r for r in self.known(c,a) if 0<=day-r['origin_tick']//48<=self.info.MAX_TESTIMONY_AGE_DAYS]
+    def news_candidates(self,c,a):
+        if not self.fresh_reports(c,a):return {}
         if row(c,"select 1 from news_contacts n join interactions i on i.id=n.interaction where n.actor=? and i.status='pending'",(a,)):return {}
         loc=val(c,'select current_location_id from actors where id=?',(a,));out={}
         if not loc or val(c,'select status from actors where id=?',(a,))!='active':return out
@@ -144,27 +134,16 @@ class NewsScheduler(SupplyScheduler):
         self.advance(c,1);return {'status':'invited','interaction':i,'target':b,'due_day':day+1,'duration':1,'physical_meeting':False}
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         if not self.installed_news(c):return super().advance(c,n,sleep_actor,skip_actor)
-        original=self.interactions._social_response
-        def response(conn,interaction,day):
-            q=row(conn,'select * from news_contacts where interaction=?',(interaction['id'],))
-            if not q:return original(conn,interaction,day)
-            locs=[tuple(row(conn,'select current_location_id,status from actors where id=?',(a,))) for a in (q['actor'],q['target'])]
-            if locs[0]!=locs[1] or locs[0][1]!='active' or locs[0][0] is None:
-                msg='Local news exchange could not be delivered.'
-                conn.execute("update interactions set status='cancelled',resolved_day=?,resolution_summary=? where id=?",(day,msg,q['interaction']))
-                return self.interactions.InteractionResult(q['interaction'],'cancelled','undelivered',msg)
-            with patch.object(self.interactions,'relationship_view',lambda conn,x,y:self.relationships.relationship_view(conn,y,x)):
-                return original(conn,interaction,day)
-        with patch.object(self.interactions,'_social_response',response):
+        with local_contact_responses(self.interactions,self.relationships,'news_contacts',
+                'Local news exchange could not be delivered.'):
             super().advance(c,n,sleep_actor,skip_actor)
         self.collect_news(c)
     def candidate_report(self,c,source,target):
         # Only share if sender's OWN relationship warrants it. Receiver can refuse a stable ID already seen.
         rel=row(c,'select * from relationships where actor_a_id=? and actor_b_id=?',(source,target))
         if attitude(rel)!='favorable' or rel['familiarity']<20:return None
-        day=self.clock(c)//48
-        for r in self.known(c,source):
-            if not 0<=day-r['origin_tick']//48<=self.info.MAX_TESTIMONY_AGE_DAYS or r['origin']==target:continue
+        for r in self.fresh_reports(c,source):
+            if r['origin']==target:continue
             if row(c,'select 1 from news_access where claim=? and holder=?',(r['claim'],target)):continue
             return r
         return None
@@ -173,8 +152,11 @@ class NewsScheduler(SupplyScheduler):
         claim=report['claim']
         if row(c,'select 1 from news_access where claim=? and holder=?',(claim,target)):return None
         # Validate actual sender access and belief; canonical history cannot simply be replayed as fresh testimony.
-        assert any(r['claim']==claim and r['evidence']==report['evidence'] for r in self.known(c,source))
-        assert 0<=self.clock(c)//48-report['origin_tick']//48<=self.info.MAX_TESTIMONY_AGE_DAYS
+        # Revalidate every field, not just the identifiers: callers cannot inflate
+        # confidence, change the proposition, origin time or ancestry.
+        current=next((r for r in self.fresh_reports(c,source) if r['claim']==claim and r['evidence']==report['evidence']),None)
+        assert current is not None and dict(current)==dict(report),'Stale or altered sender report'
+        report=current
         q=row(c,"select n.*,i.status from news_contacts n join interactions i on i.id=n.interaction where n.interaction=?",(interaction,))
         assert q['status']=='accepted' and {source,target}=={q['actor'],q['target']}
         assert row(c,"select 1 from interaction_actions where id=? and interaction_id=? and action_type='accept' and actor_id=?",(proof,interaction,q['target']))
@@ -182,10 +164,10 @@ class NewsScheduler(SupplyScheduler):
         normalized={k:max(0,min(1,rel[k]/100)) for k in ('trust','familiarity')} if rel else None
         reliability=self.info._testimony_reliability(report['confidence'],report['reliability'],normalized)
         if reliability<=0:return None
-        B=self.api.belief;day=self.clock(c)//48;hop=report['hop']+1
+        day=self.clock(c)//48;hop=report['hop']+1
         meta={'information_id':'work_info:'+report['contract'],'origin_actor':report['origin'],'origin_tick':report['origin_tick'],'parent_evidence':report['evidence'],'hop_count':hop,'source_confidence':report['confidence'],'relationship':normalized,'interaction':interaction}
-        eid=B.add_claim_evidence(c,claim,evidence_kind='provenance_testimony',summary=report['proposition_text'],source_id=proof,source_actor_id=source,reliability=reliability,salience=.7,domain_key='work',location_id=val(c,'select current_location_id from actors where id=?',(target,)),available_from_day=day,metadata=meta)
-        B.observe_claim(c,target,claim,eid,received_day=day,access_kind='local_testimony',reason='accepted local exchange; original provenance retained')
+        eid,_=self.publish_evidence(c,claim,dict(evidence_kind='provenance_testimony',summary=report['proposition_text'],source_id=proof,source_actor_id=source,reliability=reliability,salience=.7,domain_key='work',location_id=val(c,'select current_location_id from actors where id=?',(target,)),available_from_day=day,metadata=meta),target,
+            dict(received_day=day,access_kind='local_testimony',reason='accepted local exchange; original provenance retained'))
         c.execute('insert into news_access values(?,?,?,?,?,?,?,?)',(claim,target,eid,source,report['evidence'],hop,self.clock(c),interaction))
         return eid
     def collect_news(self,c):
@@ -250,31 +232,8 @@ class NewsScheduler(SupplyScheduler):
         out['news_delivered']=val(c,'select count(*) from news_deliveries');return out
 
 def main(argv=None):
-    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True)
-    p.add_argument('--layer',choices=('supply','news'),default='news',help='Canonical scheduler layer (default: news)')
-    s=p.add_subparsers(dest='cmd',required=True)
-    i=s.add_parser('install');i.add_argument('--base',required=True);r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int);v=s.add_parser('view');v.add_argument('--actor',type=int,required=True);s.add_parser('verify');a=p.parse_args(argv)
-    if a.layer=='supply' and a.cmd!='install' and Path(a.db).is_file():
-        with connect(a.db) as c:
-            if row(c,"select 1 from sqlite_master where name='news_config'"):
-                p.error('Use the news layer for this campaign; supply CLI is disabled.')
-    if a.layer=='supply':
-        w=SupplyScheduler(a.sources);install=w.install_supply;summary=w.summary_supply
-    else:
-        w=NewsScheduler(a.sources);install=w.install_news;summary=w.summary_news
-    if a.cmd=='install':
-        backup(a.base,a.db)
-        with connect(a.db) as c:install(c);print(dump(summary(c)))
-    elif a.cmd=='verify':
-        with connect(a.db) as c:w.verify_full(c);print(dump(summary(c)))
-    elif a.cmd=='view':
-        with connect(a.db) as c:print(dump(w.scene(c,a.actor)))
-    elif a.cmd=='step':
-        with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,a.id,a.actor)))
-    else:
-        for i in range(a.count):
-            with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
+    from .runtime import scheduler_cli
+    return scheduler_cli(argv,{'supply':SupplyScheduler,'news':NewsScheduler},default_layer='news')
 
 
 def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,mutation_chance=0):
@@ -284,8 +243,7 @@ def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,m
     No world advancement or objective policy mutation occurs here.
     """
     if not c.in_transaction:raise ValueError('Report transmission requires an active transaction')
-    carried=rumor.spread(str(sender),str(recipient),mutation_chance=mutation_chance)
-    carried.decay(elapsed_days)
+    carried=carry_rumor(rumor,sender,recipient,elapsed_days,mutation_chance=mutation_chance)
     evidence=dict(evidence_kind='testimony',summary=carried.content,reliability=carried.confidence_level,source_actor_id=sender)
     eid,belief=EvidenceOperations.publish_evidence(runtime,c,claim,evidence,recipient,{})
     return carried,dict(sender=sender,recipient=recipient,evidence=eid,confidence=carried.confidence_level,belief=str(belief))
@@ -297,13 +255,14 @@ def advance_espionage(c,worker,tick,seed,assignment=None):
     Caller supplies the authoritative tick and handles action receipt deduplication.
     """
     if not c.in_transaction:raise ValueError('Espionage requires an active transaction')
+    if type(tick) is not int or tick<0:raise ValueError('Invalid mission clock')
     c.execute('create table if not exists espionage_state(id integer primary key check(id=1),tick integer not null,payload text not null,sha256 text not null)')
     prior=row(c,'select tick,payload,sha256 from espionage_state where id=1')
     request=dict(tick=tick,seed=seed)
     if prior:
         if tick<prior[0]:raise ValueError('Espionage cannot reverse time')
-        assert sha(prior[1])==prior[2]
-        saved=json.loads(prior[1])
+        from .state import verified_json
+        saved=verified_json(prior[1],prior[2])
         request.update(snapshot=saved['snapshot'],rng=saved['rng'])
     if assignment is not None:request['assignment']=assignment
     result=worker('espionage_progress',request)
@@ -331,8 +290,8 @@ def transmit_map_report(runtime,c,run,map_id,sender,recipient):
     """Transmit an owned map through the canonical report and belief stores."""
     from datetime import datetime,timedelta
     if not c.in_transaction:raise ValueError('Map report requires an active transaction')
-    locations=dict(c.execute('select id,current_location_id from actors where id in (?,?)',(sender,recipient)))
-    if sender==recipient or len(locations)!=2 or locations[sender] is None or locations[sender]!=locations[recipient]:
+    from .environment import actors_colocated
+    if sender==recipient or not actors_colocated(c,sender,recipient):
         raise ValueError('Map report requires co-located distinct actors')
     owned=row(c,'select site,room,coords from explore_maps where id=? and actor=?',(map_id,sender))
     if not owned:raise ValueError('Sender does not own map')
@@ -344,28 +303,29 @@ def transmit_map_report(runtime,c,run,map_id,sender,recipient):
     rid=sha(f'{run}:{map_id}:{recipient}')[:32]
     rumor=runtime.api.Rumor(content,str(sender),tuple(xy),rumor_id=map_id,confidence_level=confidence,timestamp_created=datetime(2000,1,1)+timedelta(minutes=tick*30))
     with patch('uuid.uuid4',return_value=rid),patch('random.random',return_value=1.):
-        got=rumor.spread(str(sender),str(recipient),mutation_chance=0)
+        got=carry_rumor(rumor,sender,recipient,None)
     claim=runtime.create_claim(c,'explore:report:'+rid,got.content,created_day=day)
     e,belief=runtime.publish_evidence(c,claim,dict(evidence_kind='testimony',summary=got.content,reliability=got.confidence_level,source_actor_id=sender,available_from_day=day),recipient,dict(received_day=day,access_kind='testimony',weight=.6))
     c.execute('insert into explore_reports values(?,?,?,?,?,?,?)',(rid,run,map_id,sender,recipient,claim,dump(dict(content=got.content,confidence=got.confidence_level,coords=xy,heard_by=sorted(got.heard_by)))))
     return rid,claim,belief.as_dict(),got.confidence_level,prev
 
 
-def search_replan(runtime,c,actor,character,world,expectation,local_sources):
+def search_replan(runtime,c,actor,character,world,expectation,local_sources,*,return_target=None,ask_character=None):
     """Recover return/stop/ask-local choices after a failed search.
 
     Only currently co-located sources supplied by the caller are considered.
     """
-    location=val(c,'select current_location_id from actors where id=?',(actor,))
-    candidates=[('return',expectation,None),('stop',.5,None)]
-    for source in sorted(set(local_sources)):
-        if source!=actor and location is not None and val(c,'select current_location_id from actors where id=?',(source,))==location:
-            candidates.append(('ask_local',.5,source))
+    from .environment import current_actor_location,actor_present_at
+    location=current_actor_location(c,actor)
+    candidates=[('return',expectation,return_target),('stop',.5,None)]
+    candidates.extend(('ask_local',.5,source) for source in sorted(set(local_sources))
+                      if source!=actor and actor_present_at(c,source,location))
     results=[]
     for label,pref,target in candidates:
         ch={**character,'activity_preferences':{**character['activity_preferences'],'socialize':100*pref}}
+        if label=='ask_local' and ask_character is not None:ch=ask_character
         action={'name':label,'action_type':'family_duty' if label=='stop' else 'socialize','satisfies':{'family_responsibility' if label=='stop' else 'connection':40}}
-        results.append(dict(choice=label,target=target,score=runtime.score_action(ch,world,action)))
+        results.append(dict(choice=label,target=target,score=runtime.score_action(ch,world() if callable(world) else world,action)))
     return dict(candidates=results,selected=max(results,key=lambda r:r['score']))
 
 
@@ -374,15 +334,11 @@ def map_verification_objective(runtime,c,run,actor,map_id):
     m=row(c,"select site,room,coords,report from explore_maps where id=? and actor=? and kind='secondhand'",(map_id,actor))
     if not m:raise ValueError('Expected owned secondhand map')
     site,room,coords,rid=m
-    r=row(c,'select claim,payload from explore_reports where id=? and recipient=?',(rid,actor))
-    if not r:raise ValueError('Missing received report')
-    claim,raw=r
-    if val(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,claim))!='accepts':return None
-    api=runtime.api;w=api.build_demo_world()
-    w.facts={k:api.Fact(id=k,proposition=v,source='campaign') for k,v in {'report':json.loads(raw)['content'],'secondhand':'Unverified map','verify':'Verify reported room coordinates'}.items()}
-    w.inference_rules={'verify':api.FactInferenceRule(id='verify',premises={'report','secondhand'},conclusion='verify')}
-    w.player_known_facts={'report','secondhand'}
-    if [e.fact_id for e in api.MysteryGraph.infer_events(w,w.player_id,runtime.clock(c))]!=['verify']:return None
+    r=row(c,'select r.claim,r.payload,m.site,m.room from explore_reports r join explore_maps m on m.id=r.map_id and m.actor=r.source where r.id=? and r.recipient=?',(rid,actor))
+    if not r or tuple(r[2:])!=(site,room):raise ValueError('Missing or mismatched received report')
+    claim,raw=r[:2]
+    if not accepts_claim(c,actor,claim):return None
+    if not infer_map_verification(runtime.api,json.loads(raw)['content'],runtime.clock(c),secondhand='Unverified map'):return None
     objective=dict(report=rid,room=room,coords=json.loads(coords),site=site,claim=claim)
     return register_map_objective(c,run,map_id,actor,claim,objective),objective
 
@@ -390,24 +346,25 @@ def map_verification_objective(runtime,c,run,actor,map_id):
 def verification_check(runtime,c,actor,key,bonus,dc):
     """Recover deterministic native Loom verification preview on the shared clock."""
     tick=runtime.clock(c)
+    result=loom_verification_preview(c,actor,key,bonus,dc,day=tick//48,tick=tick,api=runtime.api)
+    return {**result,'effect':'preview only'}
+
+
+def loom_verification_preview(c,actor,key,bonus,dc,*,day,tick,api):
+    """Derive deterministic Loom preview from current actor location and supplied clock."""
     location=row(c,'select current_location_id from actors where id=?',(actor,))
     if location is None:raise ValueError('Unknown actor')
-    request=dict(actor=actor,key=key,bonus=bonus,dc=dc,day=tick//48,tick=tick,location=location[0])
+    request=dict(actor=actor,key=key,bonus=bonus,dc=dc,day=day,tick=tick,location=location[0])
     seed=int(sha(json.dumps(request,sort_keys=True))[:8],16)
     from .characters import capacity_check
-    result=capacity_check(runtime.api,actor,bonus,dc,seed,epoch=tick,world_seed=seed)
-    return dict(request=request,seed=seed,roll=result['roll'],degree=result['degree'],effect='preview only')
+    result=capacity_check(api,actor,bonus,dc,seed,epoch=tick,world_seed=seed)
+    return dict(request=request,seed=seed,roll=result['roll'],degree=result['degree'])
 
 
-def objective_decision(runtime,c,actor,character,objectives):
+def objective_decision(runtime,c,actor,character,objectives,*,name=lambda o:'verify:'+str(o['map']),objective_first=False):
     """Recover native Aevum competition between daily needs and investigations."""
     tick=runtime.clock(c)
-    actions=[dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}),dict(name='meal',action_type='prepare',satisfies={'hunger':23}),dict(name='rest',action_type='sleep',satisfies={'fatigue':40})]
-    for objective in sorted(objectives,key=lambda o:str(o['map'])):
-        if objective['actor']!=actor or objective['status']!='pending':continue
-        belief=row(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,objective['claim']))
-        if belief and belief[0]=='accepts':
-            actions.append(dict(name='verify:'+str(objective['map']),action_type='train',satisfies={'training_drive':40}))
+    actions=objective_actions(c,actor,objectives,name=name,objective_first=objective_first)
     scores={a['name']:runtime.score_action(character,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
     return dict(actor=actor,tick=tick,scores=scores,selected=max(scores,key=scores.get))
 
@@ -415,11 +372,10 @@ def objective_decision(runtime,c,actor,character,objectives):
 def reconstruct_received_map(runtime,c,run,actor,report_id,skill=100):
     """Reconstruct only the recipient's accepted report, not objective coordinates."""
     if not c.in_transaction:raise ValueError('Cartography requires an active transaction')
-    report=row(c,'select r.claim,r.payload,m.site,m.room from explore_reports r join explore_maps m on m.id=r.map_id where r.id=? and r.recipient=?',(report_id,actor))
+    report=row(c,'select r.claim,r.payload,m.site,m.room from explore_reports r join explore_maps m on m.id=r.map_id and m.actor=r.source where r.id=? and r.recipient=?',(report_id,actor))
     if not report:raise ValueError('Unknown received report')
     claim,raw,site,room=report
-    belief=row(c,'select stance from actor_beliefs where actor_id=? and claim_id=?',(actor,claim))
-    if not belief or belief[0]!='accepts':raise ValueError('Report not accepted')
+    if not accepts_claim(c,actor,claim):raise ValueError('Report not accepted')
     xy=json.loads(raw)['coords']
     mid,coords=runtime.map(run,actor,room,xy,skill,'secondhand')
     c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(mid,run,actor,site,room,'secondhand',dump(coords),skill,report_id))
@@ -450,10 +406,245 @@ def verify_map_with_evidence(runtime,c,run,actor,oid):
     saved=row(c,'select actor,claim,status,payload from explore_objectives where id=?',(oid,))
     if not saved or saved[0]!=actor or saved[2]!='pending':raise ValueError('Expected pending actor objective')
     objective=json.loads(saved[3])
-    observed=data(c,"select observed from explore_visits where run=? and actor=? and site=? and room=? and kind='verification'",(run,actor,objective['site'],objective['room']))
-    actual=observed['coords'];correct=actual==objective['coords'];day=runtime.clock(c)//48
+    from .environment import actor_present_at
+    tick=runtime.clock(c)
+    if objective['claim']!=saved[1] or not accepts_claim(c,actor,saved[1]) or not actor_present_at(c,actor,objective['site']):
+        raise ValueError('Verification requires current accepted belief and investigator presence')
+    visit=row(c,"select tick,observed from explore_visits where run=? and actor=? and site=? and room=? and kind='verification'",(run,actor,objective['site'],objective['room']))
+    if not visit or visit[0]!=tick:raise ValueError('Verification requires a fresh direct observation')
+    actual=json.loads(visit[1])['coords'];correct=actual==objective['coords'];day=tick//48
     eid,belief=runtime.publish_evidence(c,saved[1],dict(evidence_kind='direct_observation',summary=f"Observed room {objective['site']}:{objective['room']} at {actual}",polarity='supports' if correct else 'contradicts',reliability=1.,source_actor_id=actor,location_id=objective['site'],available_from_day=day),actor,dict(received_day=day,access_kind='observed',reason='on_site_verification'))
     c.execute('update explore_objectives set status=? where id=?',('confirmed' if correct else 'contradicted',oid))
     return eid,belief,actual,correct
+
+
+def infer_map_verification(api,content,tick,*,secondhand='Map is secondhand'):
+    """Infer only a verification objective from explicitly secondhand evidence."""
+    facts={'report':content,'secondhand':secondhand,'verify':'Verify reported room coordinates'}
+    inferred=infer_known_facts(api,facts,{'verify':({'report','secondhand'},'verify')},{'report','secondhand'},tick)
+    return [e.fact_id for e in inferred]==['verify']
+
+
+def accepts_claim(c,actor,claim):
+    return bool(row(c,"select 1 from actor_beliefs where actor_id=? and claim_id=? and stance='accepts'",(actor,claim)))
+
+
+def objective_actions(c,actor,objectives,*,name,preserve_order=False,objective_first=False):
+    """Combine routine needs with actor-owned, pending, accepted objectives."""
+    actions=[dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}),
+             dict(name='meal',action_type='prepare',satisfies={'hunger':23}),
+             dict(name='rest',action_type='sleep',satisfies={'fatigue':40})]
+    verification=[dict(name=name(o),action_type='train',satisfies={'training_drive':40})
+                  for o in (objectives if preserve_order else sorted(objectives,key=lambda o:str(o['map'])))
+                  if o['actor']==actor and o['status']=='pending' and accepts_claim(c,actor,o['claim'])]
+    # Legacy standalone exploration chose the investigation first on ties.
+    return verification+actions[::-1] if objective_first else actions+verification
+
+
+def carry_rumor(rumor,sender,recipient,elapsed_days,*,mutation_chance=0):
+    """Delegate transmission and decay to the specialist rumor."""
+    if elapsed_days is not None and elapsed_days<0:raise ValueError('Negative elapsed report time')
+    carried=rumor.spread(str(sender),str(recipient),mutation_chance=mutation_chance)
+    if elapsed_days is not None:carried.decay(elapsed_days)
+    return carried
+
+
+def record_claim_evidence(c,belief,claim,recipient,evidence,observation=None):
+    eid=belief.add_claim_evidence(c,claim,**evidence)
+    return eid,belief.observe_claim(c,recipient,claim,eid,**(observation or {}))
+
+
+def observe_testimony(c,belief,claim,recipient,*,evidence_kind,summary,reliability,source_actor=None,polarity=None,metadata=None):
+    """Add recipient-specific evidence without treating a report as objective truth."""
+    evidence=dict(evidence_kind=evidence_kind,summary=summary,reliability=reliability)
+    if source_actor is not None:evidence['source_actor_id']=source_actor
+    if polarity is not None:evidence['polarity']=polarity
+    if metadata is not None:evidence['metadata']=metadata
+    return record_claim_evidence(c,belief,claim,recipient,evidence)
+
+
+def publish_rumor_claim(c,belief,rumor,key,recipient,*,evidence_kind,source_actor=None,statement=None):
+    """Publish rumor as evidence, not authoritative target location."""
+    claim=belief.ensure_claim(c,key,rumor.content if statement is None else statement)
+    eid,observed=observe_testimony(c,belief,claim,recipient,evidence_kind=evidence_kind,
+        summary=rumor.content,reliability=rumor.confidence_level,source_actor=source_actor)
+    return claim,eid,observed
+
+def publish_location_lead(c,belief,rumor_type,source,recipient,lead,statement,*,claim_key,confidence=.9,elapsed_days=1):
+    """Publish an authored location report from a present source, never remote omniscience."""
+    from .environment import actors_colocated
+    if lead is None:raise ValueError('Missing authored destination')
+    if not actors_colocated(c,source,recipient):raise ValueError('Informant is not co-located')
+    rumor=rumor_type(statement,str(source),(0,0),confidence_level=confidence)
+    rumor=carry_rumor(rumor,source,recipient,elapsed_days)
+    claim,_,observed=publish_rumor_claim(c,belief,rumor,claim_key,recipient,
+        evidence_kind='testimony',source_actor=source)
+    return rumor,claim,observed.as_dict()
+
+
+def observed_injury_inference(c,observer,subject,build_demo_world,Fact,FactInferenceRule,MysteryGraph,*,tick,presence_statement,title='Injury documented; responsibility unresolved'):
+    """Infer a documented medical condition only after actual local presence."""
+    from .environment import current_actor_location,actor_present_at
+    if not actor_present_at(c,subject,current_actor_location(c,observer)):
+        raise ValueError('Subject not locally observed')
+    injury=row(c,'select id,onset_day,severity from health_conditions where actor_id=?',(subject,))
+    assert injury
+    facts={'record':f'Condition {injury[0]} onset {injury[1]}','presence':presence_statement,'confirmed':title}
+    api=N(build_demo_world=build_demo_world,Fact=Fact,FactInferenceRule=FactInferenceRule,MysteryGraph=MysteryGraph)
+    inferred=[e.fact_id for e in infer_known_facts(api,facts,{'verify':({'record','presence'},'confirmed')},
+                                               {'record','presence'},tick)]
+    assert 'confirmed' in inferred
+    return injury,inferred,facts['record']
+
+
+def prepare_pending_investigation(worker,*,tick,actor,name,claim,gate):
+    """Assign an anonymous investigation, not an identity-specific sanction."""
+    import copy
+    if gate['native_tally']!='rejected' or gate['identity_verified'] or gate['claim']!=claim:
+        raise AssertionError('Expected unverified rejected policy')
+    snapshot=worker(dict(tick=tick,actor=actor,name=name,claim=claim))
+    assert worker(dict(tick=tick,snapshot=copy.deepcopy(snapshot)))==snapshot
+    return snapshot
+
+
+def verify_pending_mission(worker,snapshot,tick,*,rng=None):
+    """Check that a pending mission does not silently execute or alter its state."""
+    from copy import deepcopy
+    request=dict(snapshot=deepcopy(snapshot),tick=tick)
+    if rng is not None:request['rng']=deepcopy(rng)
+    x=worker(request)
+    assert not x['results'] and x['snapshot']==snapshot
+    if rng is not None:assert x['rng']==rng
+    return x
+
+
+def infer_known_facts(api,facts,rules,known,tick,*,source='campaign'):
+    """Invoke the native mystery graph against an explicit actor-known fact set."""
+    known=set(known)
+    if not known<=set(facts):raise ValueError('Unknown premise in actor knowledge')
+    normalized={key:(set(premises),conclusion) for key,(premises,conclusion) in rules.items()}
+    if any(not premises<=set(facts) or conclusion not in facts for premises,conclusion in normalized.values()):
+        raise ValueError('Rule references undeclared fact')
+    world=api.build_demo_world()
+    world.facts={k:api.Fact(id=k,proposition=v,source=source(k) if callable(source) else source) for k,v in facts.items()}
+    world.inference_rules={key:api.FactInferenceRule(id=key,premises=premises,conclusion=conclusion)
+        for key,(premises,conclusion) in normalized.items()}
+    world.player_known_facts=set(known)
+    # Bound permissible conclusions to the transitive closure of supplied evidence.
+    # A native graph can decline a derivable fact, but cannot assert an unrelated one.
+    reachable=set(known);eligible=set()
+    while True:
+        derived={conclusion for premises,conclusion in normalized.values() if premises<=reachable}
+        eligible.update(derived)
+        if derived<=reachable:break
+        reachable.update(derived)
+    results=list(api.MysteryGraph.infer_events(world,world.player_id,tick))
+    assert all(e.fact_id in eligible for e in results),'Inference exceeds actor-known evidence'
+    return results
+
+
+def anonymous_native_account(c,observer,subject,tick,build_account,CreatureIdentity,*,seed):
+    """Native physical fallback without invented coordinates, lighting or recognition history."""
+    from .environment import actors_colocated,current_actor_location
+    assert observer!=subject and actors_colocated(c,observer,subject)
+    actors={i:N(personal_name=name,common_name='human',creature_type='human')
+            for i,name in c.execute('select id,name from actors where id in (?,?)',(observer,subject))}
+    assert set(actors)=={observer,subject}
+    sim=N(ecs=N(get=lambda k:{CreatureIdentity:actors}.get(k,{})),tick=tick,seed=seed)
+    account=build_account(sim,observer,subject)
+    assert account['suspect_eid'] is None and account['identity_confidence']==0
+    return account,current_actor_location(c,observer)
+
+
+def note_anonymous_observation(c,note_perception,memory,observer,subject,location,tick,day,account):
+    """Store descriptive observations independently of any previously named subject."""
+    from copy import deepcopy
+    from .environment import actor_present_at
+    assert account['suspect_eid'] is None and account['identity_confidence']==0
+    assert observer!=subject and actor_present_at(c,observer,location) and actor_present_at(c,subject,location)
+    old=deepcopy(memory.get(str(subject)))
+    key=f'unknown:{observer}:{tick}'
+    name=val(c,'select name from locations where id=?',(location,))
+    note_perception(memory,key,'Unidentified person',str(location),name,'unknown',
+        json.dumps(account['description'],sort_keys=True),tick,day)
+    assert memory.get(str(subject))==old
+    return key,name
+
+
+def identity_reliability(account):
+    """A named testimony requires positive bounded identity confidence."""
+    value=account['identity_confidence']
+    assert isinstance(value,(int,float)) and not isinstance(value,bool) and 0<value<=1, 'Positive bounded identity confidence required'
+    return value
+
+
+def publish_identity_allegation(c,belief,claim,actor,account,alleged_subject,*,evidence_kind='witness_report',summary='Reported identity allegation',polarity='supports',source_actor=None):
+    """Record attributed testimony or contradiction, never objective identity."""
+    suspect=account['suspect_eid']
+    assert suspect is not None
+    assert polarity in ('supports','contradicts')
+    if polarity=='supports':assert suspect==alleged_subject, 'Misattributed identity allegation'
+    else:assert suspect!=alleged_subject, 'Contradiction identifies the alleged subject'
+    return observe_testimony(c,belief,claim,actor,evidence_kind=evidence_kind,summary=summary,polarity=polarity,
+                            reliability=identity_reliability(account),source_actor=source_actor,metadata=account)
+
+
+def claim_belief_envelopes(c,belief,claim,actors,*,limit=1000):
+    return {str(actor):[x for x in belief.actor_belief_envelope(c,actor,limit=limit) if x['claim_id']==claim]
+            for actor in actors}
+
+
+def unverified_policy_vote(c,vote_worker,members,votes,identity_verified):
+    """Reject any sanction authorized only by unverified identity evidence."""
+    assert not identity_verified
+    assert len(members)==len(set(members))==len(votes) and members
+    assert val(c,'select count(*) from actors where id in ('+','.join('?' for _ in members)+')',tuple(members))==len(members)
+    tally=vote_worker(members,votes)
+    assert tally!='adopted'
+    return tally
+
+
+def completed_anonymous_mission(c,tick,mission_id,claim,identity_verified):
+    """Read a completed investigation without granting an absent identity."""
+    import re
+    from .state import historical_mission_snapshot
+    _,saved=historical_mission_snapshot(c,expected_tick=tick)
+    m=saved['missions'][str(mission_id)]
+    assert not m['is_active'] and m['rewards']['intel_gathered'] and m['target_entity_id'] is None
+    assert not identity_verified and re.search(r'(?<!\w)'+re.escape(str(claim))+r'(?!\w)',m['description'])
+    return m
+
+
+def mission_identity_review(api,tick):
+    """A completed anonymous mission requires independent identity evidence."""
+    facts={'report':'Anonymous testimony','mission':'Intelligence mission completed','unknown':'Identity unverified',
+           'review':'Further identity evidence required','identified':'Identity verified','sanction':'Sanction eligible'}
+    rules={'review':({'report','mission','unknown'},'review'),'sanction':({'identified'},'sanction')}
+    inferred=[e.fact_id for e in infer_known_facts(api,facts,rules,{'report','mission','unknown'},tick)]
+    assert inferred==['review']
+    return inferred
+
+
+def anonymous_report_inference(api,content,tick,*,historical_unused_culprit_rule=False,identity_verified=False):
+    """Keep the historical rule shape only for the diagnostic, without granting identity."""
+    facts={'report':content,'unidentified':'Witness did not establish identity','followup':'Identity verification required',
+           'identified':'Identity verified','culprit':'Responsibility established'}
+    rules={'verify':({'report','unidentified'},'followup')}
+    if historical_unused_culprit_rule and not identity_verified:rules['culprit']=({'identified'},'culprit')
+    inferred=[e.fact_id for e in infer_known_facts(api,facts,rules,{'report','identified' if identity_verified else 'unidentified'},tick)]
+    assert inferred==([] if identity_verified else ['followup'])
+    return inferred
+
+
+def observed_anonymous_report(c,belief,Rumor,observer,key,name,quality,tick):
+    """Publish already-transmitted testimony once; do not spread it again."""
+    from datetime import datetime,timedelta
+    assert isinstance(quality,(int,float)) and not isinstance(quality,bool) and 0<=quality<=1
+    content=f'Unidentified person observed at {name}; identity unverified'
+    rumor=Rumor(content,str(observer),(0,0),rumor_id=key,confidence_level=quality,
+                timestamp_created=datetime(2000,1,1)+timedelta(minutes=tick*30))
+    claim,_,observed=publish_rumor_claim(c,belief,rumor,key,observer,evidence_kind='testimony',source_actor=observer,statement=content)
+    return rumor,claim,observed.as_dict()
+
 
 if __name__=='__main__':main()

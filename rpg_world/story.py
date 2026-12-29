@@ -2,14 +2,11 @@
 Only Caerness SQLite state is authoritative; Talktown and One Sim use projections.
 """
 from __future__ import annotations
-import argparse,contextlib,io,json,re,tempfile
+import json
 from collections import Counter
-from dataclasses import asdict
-from pathlib import Path
 from types import SimpleNamespace as N
-from unittest.mock import patch
-from .upstream import source
-from .state import backup,connect,data,digest,dump,row,sha,val
+from .upstream import source,load_story_recognizer
+from .state import data,digest,dump,row,sha,val
 from .economy import WorkScheduler
 
 PARENT='d995730e7352b6a1c5c18183e87ab65c0b7b4fb30d325da2d6b0ae1b43f75f47'
@@ -23,7 +20,7 @@ create table story_packets(action text primary key references sched_actions(id),
 create table story_deliveries(actor integer references actors(id),interaction integer references story_contacts(interaction),action text references sched_actions(id),primary key(actor,interaction));
 """
 
-from .characters import attitude, Person, Town
+from .characters import attitude, Person, Town, record_actor_outcome, local_contact_responses
 
 class StoryScheduler(WorkScheduler):
     def __init__(self,sources):
@@ -34,11 +31,9 @@ class StoryScheduler(WorkScheduler):
         # Talktown is Python 2. Convert only print-statement syntax, do not replace
         # recognition predicates. The original archive and hashes stay untouched.
         root=source(self.sources,'talktown-*')
-        code=(root/'drama.py').read_text()
-        code=re.sub(r'(?m)^(\s*)print (.+)$',r'\1print(\2)',code)
-        ns={};exec(compile(code,str(root/'drama.py'),'exec'),ns)
+        recognizer=load_story_recognizer(root/'drama.py')
         conf={};exec(compile((root/'config/story_recognition_config.py').read_text(),str(root/'config/story_recognition_config.py'),'exec'),conf)
-        self.Recognizer=ns['StoryRecognizer'];self.story_conf=conf['StoryRecognitionConfig']()
+        self.Recognizer=recognizer;self.story_conf=conf['StoryRecognitionConfig']()
     def story_installed(self,c):return row(c,"select 1 from sqlite_master where name='story_config'") is not None
     def install_story(self,c):
         if self.story_installed(c):self.verify_full(c);return
@@ -170,23 +165,10 @@ class StoryScheduler(WorkScheduler):
         self.advance(c,1)
         return {'status':'invited','interaction':i,'target':target,'due_day':day+1,'duration':1,'physical_meeting':False}
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
-        # Native _social_response currently reads the proposer's attitude to the
-        # recipient despite choosing the recipient's response. Correct direction
-        # ONLY for these tagged invitations; all other native interactions unchanged.
-        original=self.interactions._social_response
-        def response(conn,interaction,day):
-            q=row(conn,'select * from story_contacts where interaction=?',(interaction['id'],))
-            if not q:return original(conn,interaction,day)
-            a,b=q['actor'],q['target']
-            locations=[tuple(row(conn,'select current_location_id,status from actors where id=?',(x,))) for x in (a,b)]
-            if locations[0]!=locations[1] or locations[0][1]!='active' or locations[0][0] is None:
-                summary='Local invitation could not be delivered to the intended recipient.'
-                conn.execute("update interactions set status='cancelled',resolved_day=?,resolution_summary=? where id=?",(day,summary,interaction['id']))
-                return self.interactions.InteractionResult(interaction['id'],'cancelled','undelivered',summary)
-            with patch.object(self.interactions,'relationship_view',lambda c,x,y:self.relationships.relationship_view(c,y,x)):
-                return original(conn,interaction,day)
         if self.story_installed(c):
-            with patch.object(self.interactions,'_social_response',response):super().advance(c,n,sleep_actor,skip_actor)
+            with local_contact_responses(self.interactions,self.relationships,'story_contacts',
+                    'Local invitation could not be delivered to the intended recipient.'):
+                super().advance(c,n,sleep_actor,skip_actor)
             self.collect_replies(c)
         else:super().advance(c,n,sleep_actor,skip_actor)
     def collect_replies(self,c):
@@ -209,14 +191,8 @@ class StoryScheduler(WorkScheduler):
             emotion=self.emotion;personality={};app=emotion.appraise({'event':True,'event_valence':.35 if status=='accepted' else -.35,'event_agency':'other'},personality)
             label=emotion.label_emotion(app);dp=app['desirability'];deltas=emotion.pad_deltas(label,dp)
             moodlet=emotion.moodlet(label,statement,*deltas,tick,48)
-            prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
-            with tempfile.TemporaryDirectory() as d:
-                p=Path(d)/'mem.json'
-                n=self.load_memory(prior,p)
-                clock=tick*1800
-                link=self.observe_outcome(n,p,clock,event_type='action',signature='social:invitation',outcome=status,positive=status=='accepted',delay=(tick-j['invitation_tick'])*1800,first_link=False)
-                blob=p.read_bytes()
-            h=self.store_memory(c,a,blob)
+            link,h=record_actor_outcome(self,c,a,clock=tick*1800,event_type='action',signature='social:invitation',
+                outcome=status,positive=status=='accepted',delay=(tick-j['invitation_tick'])*1800,first_link=False)
             c.execute('insert into story_appraisals values(?,?,?,?,?,?,?,?)',(i,a,tick,dump(personality),dump(app),dump(moodlet),dump({'signature':'social:invitation','outcome':status,'prediction':link.predicted_value}),h))
             # The reply is social contact but is not evidence of a physical meeting.
             # Acceptance gives a modest benefit; rejection gives no fictitious social fulfillment.
@@ -300,38 +276,24 @@ class StoryScheduler(WorkScheduler):
         out['packets']=val(c,'select count(*) from story_packets');return out
 
 def main(argv=None):
-    p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);s=p.add_subparsers(dest='cmd',required=True)
-    i=s.add_parser('install');i.add_argument('--base',required=True)
-    r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    a=s.add_parser('step');a.add_argument('id');a.add_argument('--actor',type=int)
-    v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
-    s.add_parser('verify');a=p.parse_args(argv)
-    if a.cmd!='install' and Path(a.db).is_file():
-        with connect(a.db) as c:
-            if row(c,"select 1 from sqlite_master where name='news_config'"):p.error('Use python -m rpg_world --layer news for this campaign; story CLI is disabled.')
-            if row(c,"select 1 from sqlite_master where name='supply_config'"):p.error('Use python -m rpg_world --layer supply for this campaign; story CLI is disabled.')
-    w=StoryScheduler(a.sources)
-    if a.cmd=='install':
-        backup(a.base,a.db)
-        with connect(a.db) as c:w.install_story(c);print(dump(w.summary_story(c)))
-    elif a.cmd=='verify':
-        with connect(a.db) as c:w.verify_full(c);print(dump(w.summary_story(c)))
-    elif a.cmd=='view':
-        with connect(a.db) as c:print(dump(w.scene(c,a.actor)))
-    elif a.cmd=='step':
-        with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,a.id,a.actor)))
-    else:
-        for i in range(a.count):
-            with connect(a.db) as c:c.execute('begin immediate');print(dump(w.step(c,f'{a.prefix}:{i}')),flush=True)
-if __name__=='__main__':main()
+    from .runtime import scheduler_cli
+    return scheduler_cli(argv,{'story':StoryScheduler},default_layer='story')
 
 
-def register_ritual(c,religion,actor,location,day,tradition,label,*,practice_intensity=60,due_after=5,recurrence_days=7,reputation_stakes=20):
+def register_ritual_obligation(c,religion,actor,day,tradition,label,*,practice_intensity=60,due_after=5,reputation_stakes=None):
+    """Apply native affiliation and obligation; caller selects the ritual."""
+    religion.set_affiliation(c,actor,tradition,practice_intensity=practice_intensity)
+    options={} if reputation_stakes is None else {'reputation_stakes':reputation_stakes}
+    return religion.add_obligation(c,label,obligation_kind='ritual',due_day=day+due_after,actor_id=actor,tradition=tradition,**options)
+
+
+def register_ritual(c,religion,actor,location,day,tradition,label,*,practice_intensity=60,due_after=5,recurrence_days=7,reputation_stakes=20,observance_label=None):
     """Recovered native religious obligation and recurring observance transition."""
     if not c.in_transaction:raise ValueError('Ritual registration requires an active transaction')
-    religion.set_affiliation(c,actor,tradition,practice_intensity=practice_intensity)
-    obligation=religion.add_obligation(c,label,obligation_kind='ritual',due_day=day+due_after,actor_id=actor,tradition=tradition,reputation_stakes=reputation_stakes)
-    observance=religion.add_observance(c,tradition,label,due_day=day+due_after,recurrence_days=recurrence_days,location_id=location)
+    obligation=register_ritual_obligation(c,religion,actor,day,tradition,label,practice_intensity=practice_intensity,
+                                        due_after=due_after,reputation_stakes=reputation_stakes)
+    observance=religion.add_observance(c,tradition,label if observance_label is None else observance_label,
+                                    due_day=day+due_after,recurrence_days=recurrence_days,location_id=location)
     return obligation,observance
 
 
@@ -352,12 +314,8 @@ def mediation_consequences(runtime,c,relationships,actor,partner,day,event_id,re
     success=resolution[0]=='full_success'
     results={}
     for a,b in ((actor,partner),(partner,actor)):
-        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(a,))
-        with tempfile.TemporaryDirectory() as d:
-            path=Path(d)/'memory.json'
-            n=runtime.load_memory(prior,path)
-            link=runtime.observe_outcome(n,path,runtime.clock(c)*1800,event_type='social',signature=f'cooperate:{b}',outcome='settlement',positive=success,delay=1.)
-            checksum=runtime.store_memory(c,a,path.read_bytes())
+        link,checksum=record_actor_outcome(runtime,c,a,event_type='social',signature=f'cooperate:{b}',
+            outcome='settlement',positive=success,delay=1.)
         if success:relationships.record_relationship_effect(c,a,b,day,source_kind='mediation',source_id=event_id,summary='Full settlement',stance_delta=8,trust_delta=5)
         results[a]={'prediction':link.predicted_value,'memory_hash':checksum}
     return results
@@ -393,9 +351,7 @@ def resolve_rivalry(runtime,c,relationships,pair,day,event_id,resolution):
     key=f'mutual_animosity:{a}:{b}'
     before=runtime.patterns(c)
     if key not in before:raise ValueError('No current rivalry')
-    if resolution[0]=='full_success':
-        for source,target in ((a,b),(b,a)):
-            relationships.record_relationship_effect(c,source,target,day,source_kind='mediation',source_id=event_id,summary=resolution[1],stance_delta=8,trust_delta=5)
+    apply_mediation_relationship_effects(c,relationships,(a,b),day,event_id,resolution)
     changes=runtime.refresh_patterns(c)
     after=runtime.patterns(c)
     return dict(resolved=sorted(set(before)-set(after)),new=sorted(set(after)-set(before)),rivalry_remaining=key in after,changes=changes)
@@ -410,3 +366,100 @@ def mediation_feedback(runtime,c,relationships,mediator,pair,day,event_id,resolu
     result=resolve_rivalry(runtime,c,relationships,pair,day,event_id,resolution)
     result['prediction']=learn_mediation_outcome(runtime,c,mediator,resolution[0]=='full_success')
     return result
+
+
+
+def apply_mediation_relationship_effects(c,relationships,pair,day,event_id,resolution):
+    """Apply native reciprocal relationship effects only on a successful result."""
+    a,b=pair
+    if a==b:raise ValueError('Distinct participants required')
+    if resolution[0]!='full_success':return False
+    for source,target in ((a,b),(b,a)):
+        relationships.record_relationship_effect(c,source,target,day,source_kind='mediation',source_id=event_id,
+            summary=resolution[1],stance_delta=8,trust_delta=5)
+    return True
+
+def manor_report_projection(world):
+    """Read the specialist manor report, not remote objective NPC knowledge."""
+    households=world.active_households()
+    return households,sum(x.unrest for x in households)/len(households),world.manor.reeve_report
+
+
+def manor_policy_snapshot(world):
+    households=world.active_households()
+    return dict(unrest=sum(x.unrest for x in households)/len(households),
+        rent=world.manor.rent_level,grievances=sum(world.grievance_weight(x) for x in households),month=world.t)
+
+
+def apply_manor_policy(world,lord_options,resolve_lord,action):
+    """Apply a selected native option; selection policy remains caller-owned."""
+    option=next(x for x in lord_options(world) if x['action']==action)
+    resolve_lord(world,[option])
+    return option
+
+
+def present_joint_invitation(c,opportunity,actor,partner,*,quantity,good,reward_share,metadata=None):
+    if actor==partner or quantity<=0 or not 0<=reward_share<=1:raise ValueError('Invalid invitation')
+    meta=dict(metadata or {},reward_share=reward_share)
+    pid=opportunity.create_proposal(c,actor,'commission','trade','Joint expedition invitation',target_actor_id=partner,metadata=meta)
+    opportunity.add_term(c,pid,'supply_commitment',value={'quantity':quantity,'good':good})
+    return pid,opportunity.present_proposal(c,pid)
+
+
+
+
+def historical_social_projection(c,recognizer):
+    """Read the historical all-actor relationship view, with directed asymmetry."""
+    from .characters import legacy_relationship_projection
+    from .environment import colocated_pairs
+    people,rows=legacy_relationship_projection(c,all_actors=True,ordered=True)
+    rec=recognizer(N(town=N(residents=list(people.values()))))
+    pairs=sorted({tuple(sorted(x.id for x in e.subjects)) for e in rec._excavate_rivalries()})
+    asym=sorted({tuple(x.id for x in e.subjects) for e in rec._excavate_asymmetric_friendships()})
+    return dict(rivalries=pairs,asymmetric_friendships=asym,
+                local_rivalries=colocated_pairs(c,pairs),
+                relationship_hash=sha(json.dumps(rows)))
+
+
+def social_interaction_candidates(c,projection,tick):
+    """Only co-located actors can receive proposed social interactions."""
+    from .environment import colocated_pairs,current_actor_location
+    out=[]
+    for kind,pairs in [('mediation',projection['local_rivalries']),('friendship_conversation',projection['asymmetric_friendships'])]:
+        for a,b in colocated_pairs(c,pairs):
+            for x,y in ((a,b),(b,a)):
+                out.append(dict(key=f'{kind}:{x}:{y}',actor=x,target=y,location=current_actor_location(c,x),
+                                kind=kind,tick=tick,source=projection['relationship_hash']))
+    return sorted(out,key=lambda x:x['key'])
+
+
+
+
+def resolve_dream_projection(world,target,theme,strength,day,*,explicit_previous=False):
+    """Resolve an external dream on a disposable specialist view, not the Caerness clock."""
+    if explicit_previous:world.day=day-1
+    world.create_intervention(kind='dream',target_id=target,theme=theme,suggested_action='train',strength=strength)
+    world.day=day
+    return world.resolve_interventions()[0]
+
+
+def knowledge_gated_encounters(check_encounters,location,facts,definitions):
+    """Construct knowledge-gated trigger definitions and evaluate only known facts."""
+    return discovery_encounters(check_encounters,location,facts,
+        [{'id':key,'location':location,'conditions':[{'type':'knows_fact','fact_id':fact}]} for key,fact in definitions])
+
+
+def match_discovery(graph,materials,known,*,enabled=True):
+    """A specialist material match is a candidate, not discovery proof."""
+    return graph.match(materials,known) if enabled else None
+
+
+def observed_discovery_claim(c,belief,actor,key,event,statement,summary):
+    """Publish a discovery only with a caller-verified successful native event."""
+    from .information import observe_testimony
+    cid=belief.ensure_claim(c,key,statement,authoritative_event_id=event)
+    _,observed=observe_testimony(c,belief,cid,actor,evidence_kind='observation',summary=summary,reliability=1.)
+    return observed
+
+
+if __name__=='__main__':main()
