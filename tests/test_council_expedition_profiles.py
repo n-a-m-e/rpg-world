@@ -9,13 +9,13 @@ from types import SimpleNamespace as N
 import unittest
 from collections import Counter
 
-from migration.consolidated.quest_lifecycle import council_procurement,verify_council
-from migration.consolidated.witness_inference import mission_policy
-from migration.consolidated.loom_checks import expedition,skill_sweep
-from migration.consolidated.trade_preferences import joint_procurement
+from tests.scenarios.quest_lifecycle import council_procurement,verify_council
+from tests.scenarios.witness_inference import mission_policy
+from tests.scenarios.loom_checks import expedition,skill_sweep
+from tests.scenarios.trade_preferences import joint_procurement
 from rpg_world.state import sha,digest
 
-ROOT=Path(__file__).resolve().parents[1]/'migration/consolidated'
+ROOT=Path(__file__).resolve().parents[1]/'tests/scenarios'
 
 def simulation():
     def event(day,kind,title,data,source_actor_id,visibility):

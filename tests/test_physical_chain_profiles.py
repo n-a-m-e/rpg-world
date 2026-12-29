@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace as N
 
-from migration.consolidated.spatial_registry import spatial,access_worker,access_chain,navigation_chain
-from migration.consolidated.movement_profiles import physical_expedition
+from tests.scenarios.spatial_registry import spatial,access_worker,access_chain,navigation_chain
+from tests.scenarios.movement_profiles import physical_expedition
 from rpg_world.state import digest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -151,7 +151,7 @@ def evaluate_property_access(sim,actor,prop,*,x,y,z):
     assert sim.structure_at(x,y,z)['building_id']=='tavern'
     return Result(actor==99 or sim.world_traits['clock']['start_hour']==16)
 """)
-            cmd=[sys.executable,str(ROOT/'migration/consolidated/spatial_registry.py'),'access-worker','--bakerrrr',str(p)]
+            cmd=[sys.executable,str(ROOT/'tests/scenarios/spatial_registry.py'),'access-worker','--bakerrrr',str(p)]
             first=subprocess.check_output(cmd,input=json.dumps(layout()),text=True)
             self.assertEqual(first,subprocess.check_output(cmd,input=json.dumps(layout()),text=True))
             self.assertEqual(len(json.loads(first)),48)

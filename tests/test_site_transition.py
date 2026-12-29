@@ -1,7 +1,7 @@
 import json
 import sqlite3
 import unittest
-from migration.consolidated.site_transition import apply, layout_mask
+from tests.scenarios.site_transition import apply, layout_mask
 from rpg_world.state import sha, digest
 
 class SiteTransition(unittest.TestCase):

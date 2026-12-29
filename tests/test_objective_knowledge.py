@@ -1,5 +1,5 @@
 import sqlite3,json,unittest
-from migration.consolidated.objective_knowledge import derive_decision,derive_knowledge
+from tests.scenarios.objective_knowledge import derive_decision,derive_knowledge
 from rpg_world.state import sha
 class ObjectiveKnowledgeTests(unittest.TestCase):
     def test_decision(self):

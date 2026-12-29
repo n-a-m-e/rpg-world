@@ -1,7 +1,7 @@
 import sqlite3,json,unittest
 from contextlib import closing
 from types import SimpleNamespace as N
-from migration.consolidated.cross_refresh import social_refresh,recognize
+from tests.scenarios.cross_refresh import social_refresh,recognize
 
 class Recognizer:
  def __init__(self,world): self.people=world.town.residents

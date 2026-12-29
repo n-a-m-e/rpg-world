@@ -1,5 +1,5 @@
 import sqlite3,json,unittest
-from migration.consolidated.cross_refresh import clock_guard
+from tests.scenarios.cross_refresh import clock_guard
 
 class ClockGuardTest(unittest.TestCase):
  def test_guard(self):

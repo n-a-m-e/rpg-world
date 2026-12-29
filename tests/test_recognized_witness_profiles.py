@@ -9,11 +9,11 @@ from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace as N
 
-from migration.consolidated.witness_inference import recognized_accounts,witness_chain,injury_mystery
+from tests.scenarios.witness_inference import recognized_accounts,witness_chain,injury_mystery
 from rpg_world.state import digest
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'migration/consolidated/witness_inference.py'
+CANDIDATE=ROOT/'tests/scenarios/witness_inference.py'
 
 IDENTITY_WORKER="""
 from copy import deepcopy

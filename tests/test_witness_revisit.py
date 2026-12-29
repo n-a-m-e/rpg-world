@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 from types import SimpleNamespace
-from migration.consolidated.witness_inference import revisit
+from tests.scenarios.witness_inference import revisit
 
 class RevisitTest(unittest.TestCase):
     def test_visit_and_remote(self):

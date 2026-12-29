@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as N
-from migration.consolidated.discovery_profiles import (dream,experiment_scores,experiment_check,
+from tests.scenarios.discovery_profiles import (dream,experiment_scores,experiment_check,
     fire,checkpoint,reload_checkpoint,story)
 from rpg_world.state import sha,digest
 

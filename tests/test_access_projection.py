@@ -1,5 +1,5 @@
 import json, sqlite3, unittest
-from migration.consolidated.spatial_registry import access, execute, rooms
+from tests.scenarios.spatial_registry import access, execute, rooms
 
 class AccessProjectionTests(unittest.TestCase):
     def test_policy_and_rollback(self):

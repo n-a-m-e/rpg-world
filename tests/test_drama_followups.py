@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 
-from migration.consolidated.drama_profiles import rivalry,political,cooperation,invitation
+from tests.scenarios.drama_profiles import rivalry,political,cooperation,invitation
 from rpg_world.state import digest
 from tests.test_discovery_profiles import Memory
 

@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace as N
 import unittest
 
-from migration.consolidated.informant_search import search_lead,confront,dispute_followup,unified_search,reload_unified_search
+from tests.scenarios.informant_search import search_lead,confront,dispute_followup,unified_search,reload_unified_search
 from rpg_world.state import sha,digest
 
-ROOT=Path(__file__).resolve().parents[1]/'migration/consolidated'
+ROOT=Path(__file__).resolve().parents[1]/'tests/scenarios'
 VAL=N(POSITIVE='positive',NEGATIVE='negative')
 
 class Memory:

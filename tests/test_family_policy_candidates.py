@@ -9,12 +9,12 @@ import time
 from types import SimpleNamespace as N
 import unittest
 
-from migration.consolidated.meal_execution import family_duty,family_feedback
-from migration.consolidated.cross_refresh import social_projection,social_candidates,social_candidate_probe,verify_social_projection,aeon_pending
-from migration.consolidated.witness_inference import policy_gate
+from tests.scenarios.meal_execution import family_duty,family_feedback
+from tests.scenarios.cross_refresh import social_projection,social_candidates,social_candidate_probe,verify_social_projection,aeon_pending
+from tests.scenarios.witness_inference import policy_gate
 from rpg_world.state import sha,digest
 
-ROOT=Path(__file__).resolve().parents[1]/'migration/consolidated'
+ROOT=Path(__file__).resolve().parents[1]/'tests/scenarios'
 RECOGNIZER='''from types import SimpleNamespace as N
 class StoryRecognizer:
  def __init__(self,world):self.people=world.town.residents

@@ -1,6 +1,6 @@
 import unittest, sqlite3, json
 from contextlib import closing
-from migration.consolidated.cross_refresh import aeon_sync
+from tests.scenarios.cross_refresh import aeon_sync
 from rpg_world.state import sha
 
 class AeonSyncTest(unittest.TestCase):

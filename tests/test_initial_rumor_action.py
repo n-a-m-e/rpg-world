@@ -2,7 +2,7 @@ import json
 import sqlite3
 import unittest
 from types import SimpleNamespace as N
-from migration.consolidated.rumor_feedback import initial_rumor_action, rumor_scores
+from tests.scenarios.rumor_feedback import initial_rumor_action, rumor_scores
 
 
 class InitialRumorActionTest(unittest.TestCase):
@@ -61,7 +61,7 @@ class InitialRumorActionTest(unittest.TestCase):
     def test_transmission_correction_and_local_memory(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
-        from migration.consolidated.rumor_feedback import initial_rumor_branch
+        from tests.scenarios.rumor_feedback import initial_rumor_branch
         for label in ('correction','no_correction'):
             with self.subTest(label=label), TemporaryDirectory() as root:
                 c=sqlite3.connect(':memory:'); self.addCleanup(c.close)

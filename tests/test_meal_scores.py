@@ -1,5 +1,5 @@
 import unittest
-from migration.consolidated.meal_execution import meal_scores
+from rpg_world.characters import preparation_scores
 
 class MealScoresTest(unittest.TestCase):
     def test_historical_profiles(self):
@@ -9,7 +9,9 @@ class MealScoresTest(unittest.TestCase):
                 def score(character, clock, action):
                     calls.append((character,clock,action))
                     return {'score': 2 if action['name']=='prepare' else 1}
-                result=meal_scores(score,{'actor':645},307,49,profile)
+                hour=0 if profile in ('306','feedback') else .5
+                names=('prepare','alternative') if profile=='feedback' else ('prepare',)
+                result=preparation_scores(score,{'actor':645},307,hour,names=names)
                 self.assertEqual(result,{'prepare':2,'alternative':1} if profile=='feedback' else {'prepare':2})
                 for character,clock,action in calls:
                     self.assertEqual(character,{'actor':645})

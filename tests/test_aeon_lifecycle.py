@@ -1,6 +1,6 @@
 import json,sqlite3,unittest
 from contextlib import closing
-from migration.consolidated.cross_refresh import aeon_pending,aeon_rng_init,aeon_rng_probe
+from tests.scenarios.cross_refresh import aeon_pending,aeon_rng_init,aeon_rng_probe
 from rpg_world.state import sha
 
 class Lifecycle(unittest.TestCase):

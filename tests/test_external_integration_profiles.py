@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as N
 
-from migration.consolidated.economic_feedback import (integration_trade,integration_history,
+from tests.scenarios.economic_feedback import (integration_trade,integration_history,
     integration_weather,integration_decision,everfeld_market,agrarian_projection)
 from rpg_world.state import digest
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'migration/consolidated/economic_feedback.py'
+CANDIDATE=ROOT/'tests/scenarios/economic_feedback.py'
 
 MERCHANT="""
 import json

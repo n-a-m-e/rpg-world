@@ -9,7 +9,7 @@ import unittest
 import zipfile
 import stat
 
-from migration.consolidated import qualification_tools as tools
+from tests.scenarios import qualification_tools as tools
 
 
 class QualificationToolsTests(unittest.TestCase):
@@ -118,7 +118,7 @@ Path('built.txt').write_text('built')
         self.assertTrue((dst/'source-manifest.json').is_file())
         self.assertFalse((dst/'ready.json').exists())
 
-    def test_age_of_scribes_original_and_candidate_probe_subprocesses(self):
+    def test_age_of_scribes_probe_subprocess_and_failures(self):
         sources=self.root/'sources';checkout=sources/'age-of-scribes-synthetic'
         checkout.mkdir(parents=True)
         (checkout/'memory_core.py').write_text("""class MemoryNode:
@@ -144,13 +144,10 @@ class Rumor:
         provenance={checkout.name:{'revision':'a'*40}}
         with self.assertRaisesRegex(ValueError,'Missing declared'):
             tools.run_rumor_probe(sources,{},self.root/'missing')
-        import os
-        env=os.environ.copy();env['PYTHONPATH']=str(checkout)
-        old=tools.ROOT/'migration/legacy/probes/age_of_scribes.py'
-        historical=subprocess.check_output([sys.executable,str(old)],env=env,cwd=checkout,text=True)
         dst=self.root/'probe'
         self.assertTrue(tools.run_rumor_probe(sources,provenance,dst)['passed'])
-        self.assertEqual((dst/'stdout.log').read_text(),historical)
+        self.assertEqual((dst/'stdout.log').read_text(),
+            'PASS: transmission, listener isolation, provenance, explicit clock, confidence decay\n')
         # Actual probe detects aliasing instead of mutating the original rumor.
         rumor.write_text(correct.replace('result.heard_by.add(listener)','self.heard_by.add(listener);result.heard_by.add(listener)'))
         failure=self.root/'broken'

@@ -10,17 +10,16 @@ for the inventory boundaries and exact snapshot checks. It is not a
 live Library listing, an upstream revision lock or proof that any
 referenced archive has been fully recovered or implemented.
 
-The engine registry separates `historical_revision` (recovered archive-filename evidence) from `revision` (the configured upstream candidate). Historical filename evidence alone does not verify repository identity or archive content and must not enable execution. The original revision map is preserved in `finished-migration/historical-revisions.json`.
+The engine registry separates `historical_revision` (recovered archive-filename evidence) from `revision` (the configured upstream candidate). Historical filename evidence alone does not verify repository identity or archive content and must not enable execution. The recorded revision map is preserved in `docs/evidence/source-pages/historical-revisions.json`.
 
 The checksum manifest for the implementation recovered from
 `unified-social-information-campaign.zip` is preserved in
 `configuration/implementation-checksums.json`. All nine SHA-256 entries are
-checked by routine CI against the exact recovered originals in
-`migration/recovered/` or `finished-migration/recovered/`, with missing,
-changed or duplicated originals rejected. Do not regenerate these checksums
-for the reorganised runtime; they establish original-source integrity, not
-behavioural equivalence or qualification. The original manifest is archived at
-`finished-migration/implementation-checksums.json`.
+checked by routine CI against the pinned archive inventory, without requiring
+archived source in the checkout. Verify the original file bytes independently
+using the [archive verification instructions](evidence/test-independence-pass87.md).
+These checks establish recorded source integrity, not behavioural equivalence
+or native qualification.
 
 1. Economic needs and quests: Caerness, Questless, Aevum, PopSim, Aeon.
 2. Character learning: One Sim, Maxim, Ethosutra.

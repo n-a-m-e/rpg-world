@@ -1,7 +1,6 @@
 """Historical reservations and board reload, with synthetic specialist implementations."""
 import contextlib
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,12 +16,11 @@ from rpg_world.economy import historical_reservation_probe,load_historical_board
 from rpg_world.state import digest
 
 ROOT=Path(__file__).resolve().parents[1]
-ORIGINAL=ROOT/'migration/prototypes/reserve-results'
-RESTORE=ROOT/'migration/consolidated/restore_checkpoint.py'
+RESTORE=ROOT/'tests/scenarios/restore_checkpoint.py'
 
 
 class ReservationProfilesTests(unittest.TestCase):
-    def test_old_and_shared_reservation_probe_equivalent(self):
+    def test_shared_reservation_probe_contract(self):
         class Economy:
             def __init__(self):self.positions={};self.holdings={};self.reservations={}
         class DomainConflict(Exception):pass
@@ -40,14 +38,27 @@ class ReservationProfilesTests(unittest.TestCase):
         primitives=types.ModuleType('popsim.primitives');primitives.operate=operate;primitives.DomainConflict=DomainConflict;primitives.available=available
         package=types.ModuleType('popsim');package.__path__=[]
         with patch.dict(sys.modules,{'popsim':package,'popsim.resources':resources,'popsim.primitives':primitives}):
-            spec=importlib.util.spec_from_file_location('historical_reserve',ORIGINAL/'reserve.py')
-            old=importlib.util.module_from_spec(spec);spec.loader.exec_module(old)
             with contextlib.closing(sqlite3.connect(':memory:')) as c:
                 c.executescript('create table actors(id integer,current_location_id integer); insert into actors values(645,10); create table civilian_enterprises(id integer,location_id integer); insert into civilian_enterprises values(114,10);')
                 h=digest(c);ct=types.SimpleNamespace(id='C-0001',qty=2);before={'113':{'food':12}}
-                e0,r0=old.reserve(c,645,113,114,ct,303,before);expected_calls=list(calls);calls.clear()
                 e1,r1=historical_reservation_probe(c,645,113,114,ct,303,before)
-                self.assertEqual(r0,r1);self.assertEqual(vars(e0),vars(e1));self.assertEqual(calls,expected_calls)
+                tick=14544
+                # Independent expectations for the two successful reservations and
+                # the two rejected competing operations, including their envelopes.
+                time_terms=dict(kind='time',target='645',quantity=1,start=tick,end=tick+1)
+                stock_terms=dict(kind='stock',target='food:113',quantity=2,start=tick,end=tick+1)
+                reservations={('C-0001','time'):time_terms,('C-0001','stock'):stock_terms}
+                self.assertEqual(vars(e1),dict(positions={'645':{'node':'10'}},
+                    holdings={'food:113':dict(id='food:113',owner='645',quantity=12,
+                        resource='food',location='10',carrier=None)},reservations=reservations))
+                self.assertEqual(r1,dict(actor=645,tick=tick,reservations=reservations,
+                    rejected=['busy','stock reserved']))
+                self.assertEqual(calls,[
+                    ('645','C-0001',tick,dict(kind='reserve',version=1,terms=time_terms)),
+                    ('645','C-0001',tick,dict(kind='reserve',version=1,terms=stock_terms)),
+                    ('645','competing',tick,dict(kind='reserve',version=1,terms=time_terms)),
+                    ('645','competing',tick,dict(kind='reserve',version=1,terms={**stock_terms,'quantity':12})),
+                ])
                 self.assertEqual(r1['rejected'],['busy','stock reserved']);self.assertEqual(available(e1,'food:113'),10);self.assertEqual(digest(c),h)
                 c.execute('update actors set current_location_id=11')
                 with self.assertRaises(AssertionError):historical_reservation_probe(c,645,113,114,ct,303,before)
@@ -106,19 +117,15 @@ with sqlite3.connect(path) as c:
         return db
     def run_reload(self,db,output,*,provenance=None):
         return subprocess.run([sys.executable,str(RESTORE),'reserve-board-reload','--sources',str(self.sources),'--provenance',str(provenance or self.provenance),'--db',str(db),'--output',str(output)],capture_output=True,text=True)
-    def test_historical_and_new_fresh_process_reload(self):
+    def test_fresh_process_reload_invariants(self):
         db=self.fixture();raw=db.read_bytes()
-        # Recreate the original script's path convention using a disposable copy.
-        legacy=self.root/'legacy';(legacy/'quest_bridge/src').mkdir(parents=True)
-        (legacy/'quest_bridge/src'/self.checkout.name).symlink_to(self.checkout,target_is_directory=True)
-        folder=legacy/'reserve-results';folder.mkdir()
-        (folder/'reload.py').write_bytes((ORIGINAL/'reload.py').read_bytes())
-        (folder/'continuous.db').write_bytes(raw)
-        old=subprocess.check_output([sys.executable,str(folder/'reload.py')],text=True)
+        with contextlib.closing(sqlite3.connect(db)) as c:
+            expected_size=c.execute('select length(snapshot) from integration_questless').fetchone()[0]
         out=self.root/'restored';proc=self.run_reload(db,out)
         self.assertEqual(proc.returncode,0,proc.stderr);result=json.loads(proc.stdout)
         self.assertEqual(result,json.loads((out/'results.json').read_text()))
-        self.assertIn(str(result['snapshot_bytes']),old)
+        self.assertEqual(result['snapshot_bytes'],expected_size)
+        self.assertEqual((result['contract'],result['status'],result['live_contracts']),('C-0001','fulfilled',False))
         self.assertEqual((result['day'],result['closed_tick'],result['next_id']),(303,303,2))
         self.assertEqual(result['balances'],{'113':{'coin':4,'food':12},'114':{'coin':8,'food':2}})
         self.assertFalse(result['qualified']);self.assertEqual(db.read_bytes(),raw)

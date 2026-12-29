@@ -1,6 +1,6 @@
 import json, sqlite3, unittest
 from types import SimpleNamespace as N
-from migration.consolidated.loom_checks import identity_review
+from tests.scenarios.loom_checks import identity_review
 from rpg_world.state import sha,digest
 
 class IdentityReview(unittest.TestCase):
