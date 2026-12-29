@@ -1,7 +1,7 @@
 import json, sqlite3, unittest
 from contextlib import closing
 from types import SimpleNamespace
-from migration.consolidated.movement_profiles import explore
+from tests.scenarios.movement_profiles import explore
 from rpg_world.state import sha, digest
 
 class ExplorationTests(unittest.TestCase):

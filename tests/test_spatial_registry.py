@@ -1,5 +1,5 @@
 import json, sqlite3, unittest
-from migration.consolidated.spatial_registry import rooms, objects, execute
+from tests.scenarios.spatial_registry import rooms, objects, execute
 
 class SpatialRegistryTests(unittest.TestCase):
     def test_rooms_objects(self):

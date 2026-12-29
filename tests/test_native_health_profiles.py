@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as N
 
-from migration.consolidated.discovery_profiles import native_care,native_health_decision,health_replan
+from tests.scenarios.discovery_profiles import native_care,native_health_decision,health_replan
 from rpg_world.characters import historical_health_scores
 from rpg_world.state import digest
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'migration/consolidated/discovery_profiles.py'
+CANDIDATE=ROOT/'tests/scenarios/discovery_profiles.py'
 
 HEALTH="""
 import json

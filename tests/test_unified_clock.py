@@ -2,7 +2,7 @@ import unittest, sqlite3, json, time
 from pathlib import Path
 from types import SimpleNamespace as N
 from contextlib import closing
-from migration.consolidated.cross_refresh import unified_clock
+from tests.scenarios.cross_refresh import unified_clock
 from rpg_world.state import sha
 
 class UnifiedClockTest(unittest.TestCase):

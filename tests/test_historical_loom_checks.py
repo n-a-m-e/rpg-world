@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from migration.consolidated.loom_checks import resolve, apply, verify
+from tests.scenarios.loom_checks import resolve, apply, verify
 from rpg_world.state import digest
 
 class LoomChecks(unittest.TestCase):

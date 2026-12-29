@@ -1,6 +1,6 @@
 import json, sqlite3, unittest, uuid, random
 from types import SimpleNamespace as N
-from migration.consolidated.cartography import derive_received, derive_interior, apply_received, sha, digest
+from tests.scenarios.cartography import derive_received, derive_interior, apply_received, sha, digest
 
 class CartographyTests(unittest.TestCase):
  def setUp(self):

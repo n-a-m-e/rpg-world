@@ -2,7 +2,7 @@ import json
 import sqlite3
 import unittest
 from types import SimpleNamespace as N
-from migration.consolidated.witness_inference import investigation_attempt
+from tests.scenarios.witness_inference import investigation_attempt
 from rpg_world.state import digest, sha
 
 

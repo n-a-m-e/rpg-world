@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as N
 
-from migration.consolidated.drama_profiles import causal,character_plan,feedback,manor_projection,stack
+from tests.scenarios.drama_profiles import causal,character_plan,feedback,manor_projection,stack
 from rpg_world.characters import historical_drama_recognition
 
 

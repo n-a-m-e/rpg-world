@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace as N
 
-from migration.consolidated.discovery_profiles import (charcoal, charcoal_trade, decision_sweep,
+from tests.scenarios.discovery_profiles import (charcoal, charcoal_trade, decision_sweep,
     health_chain, health_adaptation, religion_chain, smelting, experiment_outcome)
 from rpg_world.state import digest
 from tests.test_discovery_profiles import Memory
@@ -228,7 +228,7 @@ class DiscoveryConsequencesTest(unittest.TestCase):
 
 
     def test_charcoal_cli_copies_sources_and_writes_branch_memory(self):
-        from migration.consolidated import discovery_profiles as profile
+        from tests.scenarios import discovery_profiles as profile
         with TemporaryDirectory() as tmp:
             root=Path(tmp);source=root/'base.db';memory=root/'prior.json';output=root/'charcoal'
             with contextlib.closing(sqlite3.connect(source)) as c:self.c.backup(c)

@@ -8,13 +8,13 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as N
 
-from migration.consolidated.discovery_profiles import provenance_case,aging_input,AGE_YEARS,YEAR_SECONDS
+from tests.scenarios.discovery_profiles import provenance_case,aging_input,AGE_YEARS,YEAR_SECONDS
 from rpg_world.economy import advance_material_aging,material_aging_checkpoint,persist_material_aging
 from rpg_world.upstream import material_aging_worker
 from rpg_world.state import digest
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'migration/consolidated/discovery_profiles.py'
+CANDIDATE=ROOT/'tests/scenarios/discovery_profiles.py'
 
 GENESIS="""
 import json

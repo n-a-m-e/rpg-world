@@ -2,7 +2,7 @@ import unittest, sqlite3, json
 from types import SimpleNamespace as N
 from contextlib import closing
 from pathlib import Path
-from migration.consolidated.cross_refresh import unified_refresh
+from tests.scenarios.cross_refresh import unified_refresh
 from rpg_world.state import sha
 
 class UnifiedRefreshTest(unittest.TestCase):

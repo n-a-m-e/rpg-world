@@ -1,6 +1,6 @@
 import sqlite3, unittest
 from types import SimpleNamespace
-from migration.consolidated.trade_preferences import dispatch, finish
+from tests.scenarios.trade_preferences import dispatch, finish
 
 class TradeTests(unittest.TestCase):
     def test_dispatch_order_and_status(self):

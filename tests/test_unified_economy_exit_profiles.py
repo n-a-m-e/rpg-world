@@ -9,12 +9,12 @@ from types import SimpleNamespace as N
 from enum import Enum
 import unittest
 
-from migration.consolidated.meal_execution import planned_purchase,reload_planned_purchase,unified_meal,reload_unified_meal,initialize_motivation,project_motivation
-from migration.consolidated.quest_lifecycle import council_settlement,need_projection
-from migration.consolidated.movement_profiles import exit_site
+from tests.scenarios.meal_execution import planned_purchase,reload_planned_purchase,unified_meal,reload_unified_meal,initialize_motivation,project_motivation
+from tests.scenarios.quest_lifecycle import council_settlement,need_projection
+from tests.scenarios.movement_profiles import exit_site
 from rpg_world.state import sha,digest
 
-ROOT=Path(__file__).resolve().parents[1]/'migration/consolidated'
+ROOT=Path(__file__).resolve().parents[1]/'tests/scenarios'
 VAL=N(POSITIVE='positive')
 SIM=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0])
 HEALTH=N(build_health_packet=lambda c,a:{'functional_capacity':79.6})

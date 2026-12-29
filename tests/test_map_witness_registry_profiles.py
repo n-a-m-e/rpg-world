@@ -10,13 +10,13 @@ from types import SimpleNamespace as N
 import unittest
 import uuid
 
-from migration.consolidated.cartography import apply_reports,run_reports,apply_received
-from migration.consolidated.objective_knowledge import derive_map_objectives,apply_map_objectives,derive_decision,SCHEMAS,run
-from migration.consolidated.cross_refresh import build_registry,inspect_registry,perception_gate,HISTORICAL_GROUPS
-from migration.consolidated.witness_inference import record_native_witness,close_observation,investigation_attempt
+from tests.scenarios.cartography import apply_reports,run_reports,apply_received
+from tests.scenarios.objective_knowledge import derive_map_objectives,apply_map_objectives,derive_decision,SCHEMAS,run
+from tests.scenarios.cross_refresh import build_registry,inspect_registry,perception_gate,HISTORICAL_GROUPS
+from tests.scenarios.witness_inference import record_native_witness,close_observation,investigation_attempt
 from rpg_world.state import sha,digest
 
-ROOT=Path(__file__).resolve().parents[1]/'migration/consolidated'
+ROOT=Path(__file__).resolve().parents[1]/'tests/scenarios'
 class Rumor:
     def __init__(self,content,sender,xy,rumor_id,confidence_level,timestamp_created):
         self.content=content;self.sender=sender;self.xy=xy;self.id=rumor_id;self.confidence_level=confidence_level

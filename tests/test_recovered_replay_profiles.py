@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from migration.consolidated import recovered_replay as replay
+from tests.scenarios import recovered_replay as replay
 from rpg_world.state import connect,digest,dump,gameplay_digest,integrity,row,val
 
 
@@ -191,7 +191,7 @@ class RecoveredReplayTests(unittest.TestCase):
         actual_run=subprocess.run
         def crash_command(args,**kwargs):
             self.assertIn('--crash-child',args)
-            script="import sys; from migration.consolidated.recovered_replay import crash_scheduler; from tests.test_recovered_replay_profiles import SchedulerDouble; crash_scheduler(sys.argv[1],sys.argv[2],SchedulerDouble)"
+            script="import sys; from tests.scenarios.recovered_replay import crash_scheduler; from tests.test_recovered_replay_profiles import SchedulerDouble; crash_scheduler(sys.argv[1],sys.argv[2],SchedulerDouble)"
             return actual_run([sys.executable,'-c',script,str(self.sources),args[-1]],**kwargs)
         with patch.object(replay,'Scheduler',SchedulerDouble),patch.object(replay,'fresh_verify',self.fresh),patch.object(replay.subprocess,'run',crash_command),contextlib.redirect_stdout(io.StringIO()):
             # check_output normally calls run, so use an independently created process for the fresh check.
@@ -222,7 +222,7 @@ class RecoveredReplayTests(unittest.TestCase):
             self.assertEqual(gameplay_digest(c),h)
             self.assertNotEqual(gameplay_digest(c,historical_scheduler=True),strict)
 
-    def test_archived_workers_layout_and_access_compatibility(self):
+    def test_canonical_worker_layout_and_access_contract(self):
         def write(name,code):
             p=self.sources/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(code)
         write('autonomous_world-fixture/game/systems/interior_gen.py',"""
@@ -250,19 +250,22 @@ def evaluate_property_access(sim,actor,prop,x,y,z):
     assert room['building_id']==prop['id'] and room['floor']==0
     return Access(actor==prop['owner'] or room['room_kind']=='common_room',room['room_kind'],sim.world_traits['clock']['start_hour'])
 """)
-        scripts=[replay.ROOT/'migration/recovered/worker.py',replay.ROOT/'rpg_world/upstream.py']
-        def call(script,mode,payload):
+        script=replay.ROOT/'rpg_world/upstream.py'
+        def call(mode,payload):
             return json.loads(subprocess.check_output([sys.executable,str(script),str(self.sources),mode],input=json.dumps(payload),text=True))
-        payload={'name':'Test tavern','seed':7}
-        layout=call(scripts[0],'layout',payload)
-        self.assertEqual(call(scripts[1],'layout',payload),layout)
+        layout=call('layout',{'name':'Test tavern','seed':7})
+        self.assertEqual(layout,dict(name='Test tavern',seed=7,residents=6,rooms=[
+            dict(x=0,y=0,w=3,h=3,room_type='common_room'),
+            dict(x=3,y=0,w=3,h=3,room_type='staff'),
+        ]))
         access=dict(layout=layout,prop={'id':17,'owner':142},actor=645,hour=12)
-        old=call(scripts[0],'access',access)
-        self.assertEqual(call(scripts[1],'access',access),old)
-        self.assertEqual([x['permitted'] for x in old],[True,False])
-        owner=call(scripts[0],'access',{**access,'actor':142})
-        multi=call(scripts[1],'access',{**access,'actors':[645,142]})
-        self.assertEqual(multi,[dict(actor=645,**x) for x in old]+[dict(actor=142,**x) for x in owner])
+        visitor=[dict(room=0,permitted=True,room_kind='common_room',hour=12),
+                 dict(room=1,permitted=False,room_kind='staff',hour=12)]
+        owner=[visitor[0],{**visitor[1],'permitted':True}]
+        self.assertEqual(call('access',access),visitor)
+        self.assertEqual(call('access',{**access,'actor':142}),owner)
+        self.assertEqual(call('access',{**access,'actors':[645,142]}),
+            [dict(actor=645,**x) for x in visitor]+[dict(actor=142,**x) for x in owner])
 
 
 if __name__=='__main__':unittest.main()

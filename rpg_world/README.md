@@ -1,6 +1,6 @@
 # Canonical runtime candidate
 
-First source-preserving extraction from migration/recovered. State helpers and character projections are shared; the historical scheduler inheritance and checkpoint guards remain. `supply.py` contains regional supply; `information.py` contains the news layer and imports the supply scheduler. The original dependency and scheduler order are preserved. `world.py` contains explicit native population, building-import and political-process operations. These are callable adapters, not automatically scheduled external simulations. Run `python -m rpg_world --help` with required dependencies installed. Not yet fully qualified; reviewed originals are preserved under finished-migration. Historical checkpoint and exact upstream sources are required for gameplay.
+First source-preserving extraction from migration/recovered. State helpers and character projections are shared; the historical scheduler inheritance and checkpoint guards remain. `supply.py` contains regional supply; `information.py` contains the news layer and imports the supply scheduler. The original dependency and scheduler order are preserved. `world.py` contains explicit native population, building-import and political-process operations. These are callable adapters, not automatically scheduled external simulations. Run `python -m rpg_world --help` with required dependencies installed. Not yet fully qualified; reviewed originals are preserved in the pinned pass-86 Git tree. Historical checkpoint and exact upstream sources are required for gameplay.
 
 For the historical five-day meal verification, use an already installed
 scheduler-only checkpoint (not a later work/story/supply/news checkpoint):
@@ -146,7 +146,7 @@ All 32 consolidation candidates have been individually reviewed against the
 [progress ledger](../docs/evidence/runtime-consolidation-progress.json)
 for the shared operation locations and the remaining diagnostic logic.
 Historical scenario drivers, benchmark policies and qualification checks
-remain in migration/consolidated. An extracted callable is not necessarily
+are located in tests/scenarios (formerly migration/consolidated). An extracted callable is not necessarily
 a scheduled autonomous action; the existing scheduler layering remains in
 place, and native integration and retirement require exact-source evidence.
 

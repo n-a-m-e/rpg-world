@@ -237,7 +237,7 @@ def operate(e,actor,process,tick,request):
                 insert into commercial_stock values(113,2,12);
                 """)
                 before=digest(c)
-            script=Path(__file__).resolve().parents[1]/'migration/consolidated/contract_board_replay.py'
+            script=Path(__file__).resolve().parents[1]/'tests/scenarios/contract_board_replay.py'
             out=root/'result'
             proc=subprocess.run([sys.executable,str(script),'--source-root',str(root/'sources'),'--output',str(out),
                                  '--database',str(base),'--profile','reservation-restore'],capture_output=True,text=True,timeout=20)

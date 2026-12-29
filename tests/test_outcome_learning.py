@@ -1,7 +1,7 @@
 import unittest,sqlite3,json,time
 from types import SimpleNamespace
 from pathlib import Path
-from migration.consolidated.outcome_learning import learn
+from tests.scenarios.outcome_learning import learn
 from rpg_world.state import sha,digest
 class Memory:
     def __init__(self): self.link=SimpleNamespace(predicted_value=.7,last_observed=0)

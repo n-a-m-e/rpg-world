@@ -8,12 +8,12 @@ import sys
 import tempfile
 import unittest
 
-from migration.consolidated.benchmark_profiles import (MAIN,EXTRA,CATEGORY,plan_source,
+from tests.scenarios.benchmark_profiles import (MAIN,EXTRA,CATEGORY,plan_source,
     run_bounded,validate_payload,worker_environment)
 from rpg_world.upstream import source
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'migration/consolidated/benchmark_profiles.py'
+CANDIDATE=ROOT/'tests/scenarios/benchmark_profiles.py'
 REV='a'*40
 
 

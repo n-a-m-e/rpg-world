@@ -15,7 +15,7 @@ PAGES = tuple(f'library-inventory-page-{n}.json' for n in range(1, 4))
 class ArtifactCatalogTest(unittest.TestCase):
     def original_page(self, root, filename):
         matches = [root / directory / filename
-                   for directory in ('migration', 'finished-migration')
+                   for directory in ('source-pages', 'alternate-source-pages')
                    if (root / directory / filename).is_file()]
         self.assertEqual(len(matches), 1, f'{filename}: expected exactly one historical original')
         return matches[0]
@@ -52,7 +52,7 @@ class ArtifactCatalogTest(unittest.TestCase):
                               'files': [record for _, record in ordered]}, source)
 
     def test_catalog_preserves_every_historical_record(self):
-        self.assert_catalog_preserved(ROOT, json.loads(CATALOG.read_text()))
+        self.assert_catalog_preserved(ROOT / 'docs/evidence', json.loads(CATALOG.read_text()))
 
     def test_catalog_rejects_changed_metadata_missing_record_and_false_completeness(self):
         original = json.loads(CATALOG.read_text())
@@ -60,28 +60,28 @@ class ArtifactCatalogTest(unittest.TestCase):
         changed = copy.deepcopy(original)
         changed['artifacts'][name]['bytes'] += 1
         with self.assertRaises(AssertionError):
-            self.assert_catalog_preserved(ROOT, changed)
+            self.assert_catalog_preserved(ROOT / 'docs/evidence', changed)
         missing = copy.deepcopy(original)
         del missing['artifacts'][name]
         with self.assertRaises(AssertionError):
-            self.assert_catalog_preserved(ROOT, missing)
+            self.assert_catalog_preserved(ROOT / 'docs/evidence', missing)
         complete = copy.deepcopy(original)
         complete['complete'] = True
         with self.assertRaises(AssertionError):
-            self.assert_catalog_preserved(ROOT, complete)
+            self.assert_catalog_preserved(ROOT / 'docs/evidence', complete)
 
     def test_catalog_rejects_missing_changed_and_duplicate_original(self):
         original = json.loads(CATALOG.read_text())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for directory in ('migration', 'finished-migration'):
+            for directory in ('source-pages', 'alternate-source-pages'):
                 (root / directory).mkdir()
             for filename in PAGES:
-                (root / 'migration' / filename).write_bytes(
-                    self.original_page(ROOT, filename).read_bytes())
+                (root / 'source-pages' / filename).write_bytes(
+                    self.original_page(ROOT / 'docs/evidence', filename).read_bytes())
             self.assert_catalog_preserved(root, original)
-            pending = root / 'migration' / PAGES[0]
-            archived = root / 'finished-migration' / PAGES[0]
+            pending = root / 'source-pages' / PAGES[0]
+            archived = root / 'alternate-source-pages' / PAGES[0]
             pending.rename(archived)
             self.assert_catalog_preserved(root, original)
             raw = archived.read_bytes()

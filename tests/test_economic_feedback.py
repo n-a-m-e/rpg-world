@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace as N
 import unittest
 
-from migration.consolidated.economic_feedback import (causal,needs_chain,memory_chain,closed_loop,
+from tests.scenarios.economic_feedback import (causal,needs_chain,memory_chain,closed_loop,
     market_day,eligible_contracts,market_prices)
 from rpg_world.state import digest
 from tests.test_discovery_profiles import Memory

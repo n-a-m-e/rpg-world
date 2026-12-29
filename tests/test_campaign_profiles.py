@@ -12,7 +12,7 @@ from contextlib import redirect_stdout,closing
 from io import StringIO
 from unittest.mock import patch
 
-from migration.consolidated.scale_npcs import campaign,scaling,select_actor_ids,FIXED_ACTORS
+from tests.scenarios.scale_npcs import campaign,scaling,select_actor_ids,FIXED_ACTORS
 from rpg_world.characters import historical_social_scores
 from tests.test_economic_feedback import Quest
 
@@ -158,7 +158,7 @@ class CampaignProfilesTest(unittest.TestCase):
 
 
     def test_campaign_cli_safe_copy_and_final_memories(self):
-        from migration.consolidated import scale_npcs
+        from tests.scenarios import scale_npcs
         with TemporaryDirectory() as d, redirect_stdout(StringIO()):
             root=Path(d);source=root/'source.db';output=root/'out'
             with closing(sqlite3.connect(source)) as c:self.c.backup(c)
