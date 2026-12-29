@@ -6,7 +6,7 @@ import json
 from collections import Counter
 from types import SimpleNamespace as N
 from .upstream import source,load_story_recognizer
-from .state import data,digest,dump,row,sha,val
+from .state import dump,row,sha,val, actor_location, actor_mind, schema_installed, begin_layer_install
 from .economy import WorkScheduler
 
 PARENT='d995730e7352b6a1c5c18183e87ab65c0b7b4fb30d325da2d6b0ae1b43f75f47'
@@ -20,7 +20,7 @@ create table story_packets(action text primary key references sched_actions(id),
 create table story_deliveries(actor integer references actors(id),interaction integer references story_contacts(interaction),action text references sched_actions(id),primary key(actor,interaction));
 """
 
-from .characters import attitude, Person, Town, record_actor_outcome, local_contact_responses
+from .characters import attitude, Person, Town, record_actor_outcome, local_contact_responses, best_scored_action
 
 class StoryScheduler(WorkScheduler):
     def __init__(self,sources):
@@ -34,11 +34,10 @@ class StoryScheduler(WorkScheduler):
         recognizer=load_story_recognizer(root/'drama.py')
         conf={};exec(compile((root/'config/story_recognition_config.py').read_text(),str(root/'config/story_recognition_config.py'),'exec'),conf)
         self.Recognizer=recognizer;self.story_conf=conf['StoryRecognitionConfig']()
-    def story_installed(self,c):return row(c,"select 1 from sqlite_master where name='story_config'") is not None
+    def story_installed(self,c):return schema_installed(c,'story_config')
     def install_story(self,c):
         if self.story_installed(c):self.verify_full(c);return
-        super().check(c);parent=digest(c);assert parent==PARENT,'Unexpected parent checkpoint'
-        c.executescript('begin immediate;'+SCHEMA)
+        super().check(c);parent=begin_layer_install(c,PARENT,SCHEMA,message='Unexpected parent checkpoint')
         c.execute('insert into story_config values(1,?,?)',(parent,self.clock(c)))
         self.refresh_patterns(c);self.verify_full(c);c.commit()
     def recognizer(self,people,companies=()):
@@ -128,7 +127,7 @@ class StoryScheduler(WorkScheduler):
 
     def candidates(self,c,a):
         if row(c,"select 1 from story_contacts x join interactions i on i.id=x.interaction where x.actor=? and i.status='pending'",(a,)):return {}
-        loc=val(c,'select current_location_id from actors where id=?',(a,))
+        loc=actor_location(c,a)
         if loc is None or val(c,'select status from actors where id=?',(a,))!='active':return {}
         out={}
         for r in c.execute("""select r.*,b.name target_name from relationships r join actors b on b.id=r.actor_b_id
@@ -140,7 +139,7 @@ class StoryScheduler(WorkScheduler):
         return out
     def decide(self,c,a):
         d=super().decide(c,a)
-        ch=data(c,'select payload from explore_minds where actor=?',(a,))
+        ch=actor_mind(c,a)
         # Use own experiences and mood, not Talktown's omniscient index.
         mood=self.mood(c,a);learned=self.learning_bias(c,a);ch.setdefault('activity_preferences',{})['social']=learned+10*mood['pad'][0]
         d['social_context']={'learned_preference':learned,'own_pad':mood['pad'],'candidates':{}}
@@ -151,7 +150,7 @@ class StoryScheduler(WorkScheduler):
                 # Personal preference among familiar, favorably regarded contacts.
                 d['scores'][name]=score+(v['own_stance']+v['own_trust'])/20
                 d['social_context']['candidates'][name]=v
-            d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
+            d['selected']=best_scored_action(d['scores'])
         return d
     def social_action(self,c,action,a,d):
         target=int(d['selected'].split(':')[-1]);v=self.candidates(c,a).get(target)
@@ -224,7 +223,7 @@ class StoryScheduler(WorkScheduler):
             out.append(cu)
         return out
     def scene(self,c,a):
-        return {'actor':a,'tick':self.clock(c),'day':self.sim.current_day(c),'location':val(c,'select current_location_id from actors where id=?',(a,)),'mood':self.mood(c,a),'visible_story_cues':self.visible_cues(c,a)}
+        return {'actor':a,'tick':self.clock(c),'day':self.sim.current_day(c),'location':actor_location(c,a),'mood':self.mood(c,a),'visible_story_cues':self.visible_cues(c,a)}
     def packet(self,c,action,a,out):
         scene=self.scene(c,a);loc=scene['location'];new=[v for v in scene['visible_story_cues'] if not row(c,'select 1 from story_deliveries where actor=? and interaction=?',(a,v['interaction']))]
         new=new[:2] # The native template displays at most two cues; retain others for subsequent delivery.

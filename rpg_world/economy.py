@@ -8,7 +8,8 @@ import json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from .runtime import Scheduler
-from .state import digest,dump,row,val,data,sha,gameplay_digest
+from .state import digest,dump,row,val,sha,gameplay_digest, actor_location, actor_mind, schema_installed
+from .characters import best_scored_action
 
 SCHEMA="""
 create table if not exists work_config(id integer primary key check(id=1),parent text not null,employer integer references civilian_enterprises(id),escrow integer references civilian_enterprises(id),raw_good integer references market_goods(id),recipe integer references craft_recipes(id),location integer references locations(id),target integer not null);
@@ -188,7 +189,7 @@ def conditional_joint_purchase(c,merchant,choices,buyers,offer,quantity,*,consen
 def local_actor_sellers(c,actor,location,accounts):
     """Iterate roster sellers physically present with their account stock."""
     return (a for a,v in sorted(accounts.items()) if a!=actor and v['food']>=2
-            and v['location']==location==val(c,'select current_location_id from actors where id=?',(a,)))
+            and v['location']==location==actor_location(c,a))
 
 
 def local_market_lot(c,location,good,market_filter):
@@ -211,7 +212,7 @@ class AccountOperations:
             out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
         return out
     def meal_view(self,c,actor,accounts):
-        me=accounts[actor];loc=val(c,'select current_location_id from actors where id=?',(actor,))
+        me=accounts[actor];loc=actor_location(c,actor)
         seller_id=next(local_actor_sellers(c,actor,loc,accounts),None)
         seller={'actor':seller_id,**accounts[seller_id]} if seller_id is not None else None
         if seller is None and not me['food']:
@@ -257,7 +258,7 @@ class WorkScheduler(Scheduler):
     def event(self,c,kind,cid,payload):
         c.execute('insert into work_events(tick,kind,contract,payload) values(?,?,?,?)',(self.clock(c),kind,cid,dump(payload)))
     def install_work(self,c):
-        if row(c,"select 1 from sqlite_master where name='work_config'"):
+        if schema_installed(c,'work_config'):
             self.check(c);return
         super().check(c);parent=digest(c)
         assert parent=='4c6c89be6219565dafa60475e12be77246404ee7ab62ebdaaa7f01e61e7a6e25','Not the expected parent checkpoint'
@@ -330,7 +331,7 @@ class WorkScheduler(Scheduler):
     def raw_budget(self,c):return 8
     def eligible(self,c,a):
         cfg=self.cfg(c);me=self.accounts(c)[a]
-        return (me['cash']<4 and me['food']==0 and me['location']==cfg['location']==val(c,'select current_location_id from actors where id=?',(a,)) and self.raw_available(c)>=2
+        return (me['cash']<4 and me['food']==0 and me['location']==cfg['location']==actor_location(c,a) and self.raw_available(c)>=2
             and not row(c,"select 1 from work_jobs where actor=? and status in ('processing','expired_pending')",(a,))
             and val(c,'select status from actors where id=?',(a,))=='active')
     def refresh(self,c,post=True):
@@ -373,7 +374,7 @@ class WorkScheduler(Scheduler):
             if open_contract:
                 plan=self.work_plan(c,a)
                 if plan:
-                    ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
+                    ch=actor_mind(c,a);t=self.clock(c)
                     from .characters import read_actor_memory
                     n=read_actor_memory(self,c,a)
                     if n is not None:
@@ -384,26 +385,26 @@ class WorkScheduler(Scheduler):
                     # Anticipated ability to afford food, not immediate nutritional recovery.
                     name='work:start:'+open_contract.id
                     d['scores'][name]=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'work','satisfies':{'hunger':23}})
-                    d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k));d['work']=plan
+                    d['selected']=best_scored_action(d['scores']);d['work']=plan
         return d
     def job_action(self,c,action,a,d):
         _,verb,cid=d['selected'].split(':');board=self.board(c);contract=board.contracts[cid];cfg=self.cfg(c);em=cfg['employer'];raw=cfg['raw_good']
         ent,site=tuple(row(c,'select enterprise,site from work_sites where actor=?',(a,)));day=self.sim.current_day(c)
-        assert d['location']==cfg['location']==val(c,'select current_location_id from actors where id=?',(a,))
+        assert d['location']==cfg['location']==actor_location(c,a)
         if verb=='start':
             return start_work_job(self,c,action,a,d,board,contract,cid,em,ent,site,raw,day)
         return fulfil_work_job(self,c,action,a,board,contract,cid,em,ent,day)
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         old=self.sim.current_day(c)
         super().advance(c,n,sleep_actor,skip_actor)
-        if self.sim.current_day(c)!=old and row(c,"select 1 from sqlite_master where name='work_config'"):
+        if self.sim.current_day(c)!=old and schema_installed(c,'work_config'):
             self.refresh(c,post=False)
     def step(self,c,action,actor=None,dc=12):
         if not self.action_exists(c,action):self.refresh(c)
         return super().step(c,action,actor,dc)
     def check(self,c):
         super().check(c)
-        if not row(c,"select 1 from sqlite_master where name='work_config'"):return
+        if not schema_installed(c,'work_config'):return
         cfg=self.cfg(c);board=self.board(c);world,mapping=self.projection(c);self.check_board(world,board)
         assert self.cash(c,cfg['escrow'])==sum(v.reward for v in board.live())
         for j in c.execute('select * from work_jobs'):
@@ -412,10 +413,10 @@ class WorkScheduler(Scheduler):
             assert order[1]==val(c,'select site from work_sites where actor=?',(j['actor'],))
             assert contract.accepted_by==str(j['actor'])
             assert contract.status is ({'processing':self.Status.ACCEPTED,'fulfilled':self.Status.FULFILLED,'expired_pending':self.Status.EXPIRED,'reclaimed':self.Status.EXPIRED}[j['status']])
-            assert val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(j['order_id'],))==2
+            assert production_consumed(c,j['order_id'])==2
             if j['status'] in ('fulfilled','reclaimed'):
                 assert order[0]=='completed'
-                assert val(c,'select sum(quantity) from craft_output_lots where order_id=?',(j['order_id'],))==2
+                assert production_produced(c,j['order_id'])==2
         for v in board.contracts.values():
             assert (row(c,'select 1 from work_jobs where contract=?',(v.id,)) is not None)==(v.accepted_by is not None)
         assert self.raw_available(c)>=0
@@ -599,7 +600,7 @@ def historical_reservation_probe(c,actor,seller,buyer,ct,day,before):
     from popsim.resources import Economy
     from popsim.primitives import operate,DomainConflict,available
     a=str(actor)
-    loc=str(val(c,'select current_location_id from actors where id=?',(actor,)))
+    loc=str(actor_location(c,actor))
     assert loc==str(val(c,'select location_id from civilian_enterprises where id=?',(buyer,)))
     key=f'food:{seller}'
     e=local_stock_projection(Economy,a,loc,key,before[str(seller)]['food'])
@@ -674,7 +675,7 @@ def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day):
     """Native delivery, conserved wage settlement and persistent learning."""
     j=row(c,'select * from work_jobs where contract=?',(cid,));assert j['actor']==a and j['status']=='processing'
     order=j['order_id'];assert val(c,'select status from craft_production_orders where id=?',(order,))=='completed'
-    assert val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))==contract.qty
+    assert production_produced(c,order)==contract.qty
     assert runtime.qty(c,ent,2)==contract.qty
     w,m=runtime.projection(c);before=runtime.accounts(c)[a];stock_before=runtime.qty(c,em,2);board.fulfil(w,cid,str(a))
     # No fabricated market time series: retain upstream delivery quantity plus real native before/after observation.
@@ -694,7 +695,7 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day):
     order=runtime.craft.create_production_order(c,site,2,due_day=contract.deadline_tick,metadata={'questless_contract':cid,'actor':a,'action':action})
     runtime.craft.process_order(c,order,day)
     assert val(c,'select status from craft_production_orders where id=?',(order,))=='in_progress'
-    assert val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(order,))==2
+    assert production_consumed(c,order)==2
     assert runtime.qty(c,ent,raw)==0 and runtime.qty(c,em,raw)==before-2
     c.execute("insert into work_jobs values(?,?,?,?,'processing')",(cid,a,order,action))
     runtime.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
@@ -738,6 +739,15 @@ def historical_procurement_world(before, ids, price, d):
     w=historical_need_world(npc,[blank]*(d+1),ledger,tracker,before,d,price,Asset,Profession)
     return w, board, tracker, ledger, npc
 
+def refresh_need_contracts(world,tracker,board,report_type,check_board):
+    """Refresh native specialist needs, generate contracts, and validate the board."""
+    tracker.update(world)
+    report=report_type()
+    board.generate(world,report)
+    check_board(world,board)
+    return report
+
+
 def historical_procurement_observation(w, board, tracker, npc, ids, price, tick, current, blocked):
     """Generate one historical market observation without advancing native time."""
     from questless.sim.ledger import Asset
@@ -745,7 +755,8 @@ def historical_procurement_observation(w, board, tracker, npc, ids, price, tick,
     from questless.contracts.validation import check_board
     w.tick=tick;gap=max(0,6-current[ids[1]]['food']);unfilled=min(gap,current[ids[1]]['coin']//price) if blocked else 0
     for n in npc:n.history.append(N(unmet={Asset.FOOD:gap if n.id==ids[1] else 0},unfilled={Asset.FOOD:unfilled if n.id==ids[1] else 0},unaffordable={},produced={},idle=0))
-    stat=historical_market_stat(Asset,price,unfilled);w.stats=w.stats[:tick]+[stat];tracker.update(w);report=ContractTickReport();board.generate(w,report);check_board(w,board);return asdict(report)
+    stat=historical_market_stat(Asset,price,unfilled);w.stats=w.stats[:tick]+[stat]
+    return asdict(refresh_need_contracts(w,tracker,board,ContractTickReport,check_board))
 
 
 def __getattr__(name):
@@ -863,10 +874,18 @@ def register_craft_order(c,craft,civilian,day,enterprise,good,key,name,inputs,qu
     return oid
 
 
+def production_consumed(c,order):
+    return val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(order,))
+
+
+def production_produced(c,order):
+    return val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))
+
+
 def production_totals(c,order,*,zero_missing=False):
     """Read native receipt amounts; legacy reports distinguish NULL from zero."""
-    consumed=val(c,'select sum(quantity_consumed) from craft_input_reservations where order_id=?',(order,))
-    produced=val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))
+    consumed=production_consumed(c,order)
+    produced=production_produced(c,order)
     return dict(consumed=(consumed if consumed is not None or not zero_missing else 0),
                 produced=(produced if produced is not None or not zero_missing else 0))
 

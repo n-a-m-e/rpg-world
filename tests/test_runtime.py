@@ -230,6 +230,54 @@ class SharedOperationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Not a challenge'):
             mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
 
+class CanonicalRuntimeOperations(unittest.TestCase):
+    def test_action_score_tie_break_is_order_independent(self):
+        from rpg_world.characters import best_scored_action
+        self.assertEqual(best_scored_action({'z':4,'a':4,'higher':5}),'higher')
+        self.assertEqual(best_scored_action({'z':4,'a':4}),'z')
+        self.assertEqual(best_scored_action({'a':4,'z':4}),'z')
+        with self.assertRaises(ValueError):
+            best_scored_action({})
+
+    def test_exit_interior_preserves_operation_order_and_caller_rollback(self):
+        from rpg_world.environment import leave_interior
+        with connect(':memory:') as c:
+            c.executescript('create table explore_position(actor integer primary key, x integer);'
+                            'insert into explore_position values(1,10),(2,20);')
+            before=digest(c);calls=[]
+            def move(conn,actor,site,path):
+                self.assertIs(conn,c);calls.append(('walk',actor,site,path))
+                c.execute('update explore_position set x=? where actor=?',(path[-1][0],actor))
+            def native_move(conn,kind,actor,parent):
+                self.assertEqual(c.execute('select x from explore_position where actor=1').fetchone()[0],2)
+                calls.append(('native',kind,actor,parent))
+            def advance(conn,ticks):
+                self.assertEqual([tuple(r) for r in conn.execute('select * from explore_position')],[(2,20)])
+                calls.append(('advance',ticks))
+            runtime=N(move=move,api=N(ecology=N(_move_subject=native_move)),advance=advance)
+            path=[(3,0),(2,0)]
+            c.execute('begin immediate')
+            leave_interior(runtime,c,1,9,8,path,3)
+            self.assertEqual(calls,[('walk',1,9,path),('native','actor',1,8),('advance',3)])
+            c.rollback()
+            self.assertEqual(digest(c),before)
+
+    def test_need_contract_refresh_keeps_native_call_order_and_validation(self):
+        from rpg_world.economy import refresh_need_contracts
+        calls=[];world=N(tick=4);report=N(generated=[])
+        def update(w):
+            self.assertIs(w,world);calls.append('needs')
+        def generate(w,r):
+            self.assertIs(w,world);self.assertIs(r,report)
+            calls.append('generate');r.generated.append('contract')
+        board=N(generate=generate)
+        def validate(w,b):
+            self.assertIs(w,world);self.assertIs(b,board)
+            self.assertEqual(report.generated,['contract']);calls.append('validate')
+        self.assertIs(refresh_need_contracts(world,N(update=update),board,lambda:report,validate),report)
+        self.assertEqual(calls,['needs','generate','validate'])
+
+
 # Runtime boundary
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = {'__init__', '__main__', 'characters', 'economy', 'environment',

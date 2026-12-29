@@ -8,6 +8,38 @@ def digest(c): return sha('\n'.join(c.iterdump()))
 def row(c,sql,args=()): return c.execute(sql,args).fetchone()
 def val(c,sql,args=()): return row(c,sql,args)[0]
 def data(c,sql,args=()): return json.loads(val(c,sql,args))
+def actor_location(c, actor, *, required=True):
+    """Read native location; required lookups retain the missing-row failure."""
+    result = row(c, 'select current_location_id from actors where id=?', (actor,))
+    return result[0] if required or result is not None else None
+
+
+def actor_mind_payload(c, actor):
+    """Read the exact stored snapshot, including its original JSON encoding."""
+    return val(c, 'select payload from explore_minds where actor=?', (actor,))
+
+
+def actor_mind(c, actor):
+    return json.loads(actor_mind_payload(c, actor))
+
+
+def persist_actor_mind(c, actor, character):
+    """Update only the existing actor projection in the caller's transaction."""
+    c.execute('update explore_minds set payload=? where actor=?', (dump(character), actor))
+
+
+def schema_installed(c, name):
+    return row(c, 'select 1 from sqlite_master where name=?', (name,)) is not None
+
+
+def begin_layer_install(c, expected_parent, schema, *, message='Unexpected parent'):
+    """Validate the exact parent, then start the layer's transactional schema install."""
+    parent = digest(c)
+    assert parent == expected_parent, message
+    c.executescript('begin immediate;' + schema)
+    return parent
+
+
 def connect(path):
     c=sqlite3.connect(path); c.row_factory=sqlite3.Row; c.execute('pragma foreign_keys=on'); return c
 def backup(a,b):
@@ -66,7 +98,7 @@ def checkpoint_snapshot(c,actor):
     day,raw,blob,checksum=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
     payload=json.loads(raw)
     assert sha(blob)==checksum and day==payload['day']
-    assert val(c,'select current_location_id from actors where id=?',(actor,))==payload['location']
+    assert actor_location(c,actor)==payload['location']
     return dict(day=day,receipt=val(c,'select count(*) from integration_receipts'),payload_hash=sha(raw),memory_hash=checksum,integrity=val(c,'pragma integrity_check'),fk=len(c.execute('pragma foreign_key_check').fetchall()))
 
 

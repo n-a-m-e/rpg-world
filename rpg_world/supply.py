@@ -8,9 +8,10 @@ import collections,json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from .economy import (transfer_cash,create_dispatch_trade,offer_and_dispatch_trade,write_action_economy_journal,
-                      local_actor_sellers,local_market_lot,historical_need_world,historical_market_stat,project_ledger_purchase)
+                      local_actor_sellers,local_market_lot,historical_need_world,historical_market_stat,project_ledger_purchase,refresh_need_contracts)
 from .environment import RegionalNavigation
-from .state import data,digest,dump,row,val,sha
+from .state import data,dump,row,val, actor_location, actor_mind, schema_installed, begin_layer_install
+from .characters import best_scored_action
 from .story import StoryScheduler
 
 SUPPLY_PARENT='5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47'
@@ -29,13 +30,12 @@ class RegionalSupplyOperations:
         from engine import ecology,civilian,logistics
         from questless.contracts.needs import NeedTracker,NeedState
         self.ecology=ecology;self.civilian=civilian;self.logistics=logistics;self.NeedTracker=NeedTracker;self.NeedState=NeedState
-    def supply_installed(self,c):return row(c,"select 1 from sqlite_master where name='supply_config'") is not None
+    def supply_installed(self,c):return schema_installed(c,'supply_config')
     def supply_cfg(self,c):return dict(row(c,'select * from supply_config'))
     def supply_event(self,c,kind,ci,payload):c.execute('insert into supply_events(tick,kind,contract,payload) values(?,?,?,?)',(self.clock(c),kind,ci,dump(payload)))
     def install_supply(self,c):
         if self.supply_installed(c):self.verify_full(c);return
-        super().verify_full(c);h=digest(c);assert h==SUPPLY_PARENT,'Unexpected parent'
-        c.executescript('begin immediate;'+SUPPLY_SCHEMA)
+        super().verify_full(c);h=begin_layer_install(c,SUPPLY_PARENT,SUPPLY_SCHEMA)
         cfg=self.cfg(c);ent=self.civilian.create_enterprise(c,'Stillwater procurement receiving reserve','other',location_id=cfg['location'],cash=0,capital=0,metadata={'authority':'INTEGRATION_CALIBRATION','purpose':'ring-fenced purchase funds and received cargo; no new coin or stock'})
         t=self.clock(c);c.execute('insert into supply_config values(1,?,?,?,?,?)',(h,t,ent,4,t//48-1))
         c.execute('insert into supply_tracker values(1,?)',(dump({'states':[],'poverty_days':{}}),))
@@ -114,11 +114,11 @@ class RegionalSupplyOperations:
     def collect_supply(self,c):
         return reconcile_supply_shipments(self,c)
     def market_signal(self,c,a,*,account=None):
-        ch=data(c,'select payload from explore_minds where actor=?',(a,));v=self.accounts(c)[a] if account is None else account
-        need=ch['needs']['hunger']>=15 and v['food']==0 and v['location']==val(c,'select current_location_id from actors where id=?',(a,))
+        ch=actor_mind(c,a);v=self.accounts(c)[a] if account is None else account
+        need=ch['needs']['hunger']>=15 and v['food']==0 and v['location']==actor_location(c,a)
         return {'need':bool(need),'cash':v['cash'],'food':v['food'],'hunger':ch['needs']['hunger'],'unaffordable':bool(need and v['cash']<4)}
     def no_local_seller(self,c,a):
-        loc=val(c,'select current_location_id from actors where id=?',(a,));acc=self.accounts(c)
+        loc=actor_location(c,a);acc=self.accounts(c)
         if next(local_actor_sellers(c,a,loc,acc),None) is not None:return False
         return local_market_lot(c,loc,2,self.market_filter()) is None
     def delivery_offer(self,c,a):
@@ -162,21 +162,23 @@ class RegionalSupplyOperations:
         self.advance(c,1);return {'status':'completed','event':ev,'quantity':1,'work_contract':offer['contract'],'food_received':1,'duration':1,'meal_eaten':False,'wages_paid':0}
     def decide(self,c,a):
         d=super().decide(c,a);sgn=self.market_signal(c,a);d['market_signal']=sgn
+
+        def add_food_candidate(name, **payload):
+            ch=actor_mind(c,a);t=self.clock(c)
+            d['scores'][name]=self.score_action(ch,{'day':t//48,'hour':t%48//2},
+                {'name':name,'action_type':'prepare','satisfies':{'hunger':23}})
+            d.update(payload)
+            d['selected']=best_scored_action(d['scores'])
+
         if sgn['need'] and not sgn['unaffordable'] and d['meal'] is None and self.no_local_seller(c,a) and not row(c,"select 1 from sched_actions where actor=? and tick_before/48=? and json_extract(result,'$.selected')='market:bid' and json_extract(result,'$.outcome.status')='unfilled'",(a,self.clock(c)//48)):
             # A real local market-check action, never an invented historical failed bid.
-            ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['market:bid']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:bid','action_type':'prepare','satisfies':{'hunger':23}})
-            d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
+            add_food_candidate('market:bid')
         delivery=self.delivery_offer(c,a)
         if delivery:
-            ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['market:delivery']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'market:delivery','action_type':'prepare','satisfies':{'hunger':23}})
-            d['delivery']=delivery;d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
+            add_food_candidate('market:delivery', delivery=delivery)
         aid=self.aid_offer(c,a)
         if aid:
-            ch=data(c,'select payload from explore_minds where actor=?',(a,));t=self.clock(c)
-            d['scores']['aid:collect']=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':'aid:collect','action_type':'prepare','satisfies':{'hunger':23}})
-            d['aid']=aid;d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k))
+            add_food_candidate('aid:collect', aid=aid)
         return d
     def market_bid(self,c,action,a,d):
         v=self.market_signal(c,a);assert v['need'] and not v['unaffordable'] and self.no_local_seller(c,a) and self.meal_view(c,a,self.accounts(c)) is None
@@ -300,8 +302,4 @@ def historical_daily_need_projection(board,tracker,ledger,npcs,stats,balances,da
             unaffordable={Asset.FOOD:gap if balances[npc.id]['coin']<2 else 0},produced={},idle=0))
     stats.append(historical_market_stat(Asset,2))
     world=historical_need_world(npcs,stats,ledger,tracker,balances,day,2,Asset,Profession)
-    tracker.update(world)
-    report=ContractTickReport()
-    board.generate(world,report)
-    check_board(world,board)
-    return report
+    return refresh_need_contracts(world,tracker,board,ContractTickReport,check_board)
