@@ -4,15 +4,14 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch as dispatch_profiles, scenario_command, scenario_path, exploration_command
-import sys as _sys
-from pathlib import Path as _Path
+from tests.scenarios import dispatch as dispatch_profiles, scenario_command, scenario_path, exploration_command, preserve_database_path
 from rpg_world.characters import procurement_candidates
 from rpg_world.economy import (procurement_balances, council_settlement as native_council_settlement,
     post_external_procurement, present_procurement, advance_quest_projection, save_quest_projection,
     advance_procurement_projection, open_procurement_contracts, project_procurement_terminal,
     reconcile_procurement, procurement_shortfall, competitive_procurement)
 from types import SimpleNamespace as N
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup, sha, verify_checkpoint, persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
 from contextlib import closing
 import subprocess
@@ -67,7 +66,7 @@ def contract_board_replay_main():
      import subprocess
      subprocess.run([*scenario_command('contract_board_replay'),'--source-root',str(r),'--output',str(p),'--database',str(f),'--profile','reservation-restore','--restore-only'],check=True)
      with sqlite3.connect(f.resolve().as_uri()+'?mode=ro',uri=True) as c:
-      assert digest(c)==before; assert c.execute('pragma integrity_check').fetchone()[0]=='ok'; assert not c.execute('pragma foreign_key_check').fetchall()
+      assert digest(c)==before; assert_database_integrity(c)
 
     def verify_restored_reservation_probe():
      with sqlite3.connect(a.database.resolve(strict=True).as_uri()+'?mode=ro',uri=True) as c:
@@ -153,7 +152,7 @@ def contract_board_replay_main():
       s['contract_clock_test']=result;s['day']=d+1;s['current_projection']={'day':d+1,'economic_projection':balances(),'plan_status':'invalidated','memory_status':'historical; not advanced','location_status':'requires refresh'};persist_checkpoint_payload(c,s,day=d+1,default=str)
       if a.profile!="actor-results": c.execute('update world_state set updated_at=?',(f'campaign-day-{d+1}',));c.execute('update process_execution_log set created_at=? where day=?',(f'campaign-day-{d+1}',d+1));record_integration_receipt(c,'contract-replay:303',d+1,'contract')
       c.commit();assert simulation.current_day(c)==d+1
-      assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();out[str(blocked)]=result
+      assert_database_integrity(c);out[str(blocked)]=result
     (p/'results.json').write_text(json.dumps(out,default=str,indent=2));print(json.dumps(out,default=str))
 
 # Contract procurement
@@ -228,14 +227,10 @@ def contract_procurement_main():
       else:assert not board.contracts;result['after']=balances()
       if clock:
        s['contract_clock_test']=result;s['day']=d+1;s['current_projection']={'day':d+1,'economic_projection':balances(),'plan_status':'invalidated','memory_status':'historical; not advanced','location_status':'requires refresh'};persist_checkpoint_payload(c,s,day=d+1,default=str);c.commit();assert simulation.current_day(c)==d+1
-      assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();out[str(blocked)]=result
+      assert_database_integrity(c);out[str(blocked)]=result
     (p/'results.json').write_text(json.dumps(out,default=str,indent=2));print(json.dumps(out,default=str))
 
 # Quest lifecycle
-def copy_db(source, dest):
-    backup(source, dest)
-
-
 def advance(c, s, simulation, cid, ct):
     return advance_procurement_projection(c,s,simulation,cid,ct.qty)
 
@@ -265,8 +260,7 @@ def council_procurement(c,difficulty,simulation,opportunity,Simulation,quest_sou
     simulation.log_event(c,simulation.SimEvent(end,'council_procurement','Council procurement',json.dumps(result),
                                                source_actor_id=142,visibility='private'))
     persist_checkpoint_payload(c,s,day=end,checkpoint_id=1)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -275,8 +269,7 @@ def verify_council(c,simulation,result):
     assert day==result['end']
     assert sha(bytes.fromhex(s['quest_save_hex']))==result['quest_hash']
     assert s['politics']==result
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
 
 
 def run_council(args,p,r):
@@ -291,8 +284,7 @@ def run_council(args,p,r):
             if mode=='spy':cmd.extend(['--spy-profile','council'])
         return json.loads(subprocess.check_output(cmd))
     out=[]
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         for difficulty in (1,5):
             dest=p/f'{difficulty}.db';backup(source,dest)
             os.environ['CAERNESS_DB_PATH']=str(dest)
@@ -301,9 +293,6 @@ def run_council(args,p,r):
                 result=council_procurement(c,difficulty,simulation,opportunity,Simulation,quest.resolve(strict=True),p/f'{difficulty}.quest',worker)
             with closing(db.connect()) as c:verify_council(c,simulation,result)
             out.append(result);print(result,flush=True)
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     (p/'results.json').write_text(json.dumps(out,indent=2))
 
 
@@ -327,8 +316,7 @@ def council_settlement(c,approved,simulation,merchant,Ledger,Asset,vote_worker,*
                                    economic_projection=after)
     record_integration_receipt(c,key,d,'council_settlement')
     persist_checkpoint_payload(c,s)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -362,33 +350,27 @@ def run_need(args,p,r):
     source=(args.database or r/'unified_settlement/continuous.db').resolve(strict=True)
     with closing(sqlite3.connect(source.as_uri()+'?mode=ro',uri=True)) as c:
         result=need_projection(c,NeedTracker,Ledger,Asset,ContractBoard,check_board,ESCROW)
-        assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-        assert not c.execute('pragma foreign_key_check').fetchall()
+        assert_database_integrity(c)
     (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 
 
 def settlement_driver(args,p,r):
     from engine import db,simulation,merchant
     from questless.sim.ledger import Ledger,Asset
-    from tests.scenarios.replay import replay_file_digest as digest
+    from rpg_world.state import database_digest
     def vote(ids,votes):
         command=exploration_command(args.worker,'vote',*map(str,ids),*votes)
         if args.worker_source_root:command.extend(['--source-root',str(args.worker_source_root.resolve())])
         return json.loads(subprocess.check_output(command))
     def act(f,approved,crash=False):
-        previous=os.environ.get('CAERNESS_DB_PATH');os.environ['CAERNESS_DB_PATH']=str(f)
-        try:
+        with preserve_database_path(f):
             with closing(db.connect()) as c,c:
                 c.execute('begin immediate')
                 return council_settlement(c,approved,simulation,merchant,Ledger,Asset,vote,crash=crash)
-        finally:
-            if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-            else:os.environ['CAERNESS_DB_PATH']=previous
     def snap(f):
         with closing(sqlite3.connect(f.resolve().as_uri()+'?mode=ro',uri=True)) as c:
-            assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-            assert not c.execute('pragma foreign_key_check').fetchall()
-        return digest(f,trailing_newline=True)
+            assert_database_integrity(c)
+        return database_digest(f,trailing_newline=True)
     if args.settlement_child:
         act(args.settlement_child.resolve(strict=True),True,args.crash);return
     p.mkdir(parents=True,exist_ok=False)
@@ -451,7 +433,7 @@ def bridge(p, fixtures, q):
     for branch in ['fulfilled','shortfall']:
      dest=p/(branch+'.db')
      source=fixtures/('buyer_response' if branch=='fulfilled' else 'loyalty')/'loyalty.db'
-     copy_db(source, dest)
+     backup(source, dest)
      os.environ['CAERNESS_DB_PATH']=str(dest)
      with db.connect() as c:
       qty=c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=109').fetchone()[0];gap=max(0,5-qty);day=simulation.current_day(c)
@@ -473,7 +455,7 @@ def lifecycle(p, fixtures, q):
     from engine import db,simulation,opportunity
     from questless import Simulation
     s=Simulation.load(b/'shortfall.quest'); dest=p/'world.db'
-    copy_db(b/'shortfall.db', dest)
+    backup(b/'shortfall.db', dest)
     os.environ['CAERNESS_DB_PATH']=str(dest)
     rows=json.loads((b/'results.json').read_text())['shortfall']['food']; out={};
     with db.connect() as c:
@@ -506,7 +488,7 @@ def compete(p, fixtures, q):
     out={}
     for branch,needs in [('equal',{140:60,645:60}),('urgent',{140:60,645:90})]:
      dest=p/(branch+'.db')
-     copy_db(b/'shortfall.db', dest)
+     backup(b/'shortfall.db', dest)
      os.environ['CAERNESS_DB_PATH']=str(dest);s=Simulation.load(b/'shortfall.quest');rows=json.loads((b/'results.json').read_text())['shortfall']['food'];row=max([x for x in rows if str(s.contract(x['id']).status)=='open'],key=lambda x:s.quote(x['id']).profit);cid=row['id'];ct=s.contract(cid)
      with db.connect() as c:
       day=simulation.current_day(c);candidates=[]
@@ -535,7 +517,7 @@ def reconcile(p, fixtures, q):
     out={}
     for branch in ['equal','urgent']:
      dest=p/(branch+'.db')
-     copy_db(b/(branch+'.db'), dest)
+     backup(b/(branch+'.db'), dest)
      s=Simulation.load(b/(branch+'.quest'))
      with sqlite3.connect(dest) as c:
       def inspect():
@@ -583,17 +565,14 @@ def joint_procurement(c,branch,prior,simulation,merchant,civilian,agriculture,NA
 
 
 def run_joint(source,p,memory,db,simulation,merchant,civilian,agriculture,NAc,score):
- out={};previous=os.environ.get('CAERNESS_DB_PATH')
- try:
+ out={}
+ with preserve_database_path():
   for branch in ('full','partial'):
    dest=p/(branch+'.db');backup(source/(branch+'.db'),dest)
    os.environ['CAERNESS_DB_PATH']=str(dest)
    with closing(db.connect()) as c,c:
     c.execute('begin immediate')
     out[branch]=joint_procurement(c,branch,memory or source,simulation,merchant,civilian,agriculture,NAc,score)
- finally:
-  if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-  else:os.environ['CAERNESS_DB_PATH']=previous
  (p/'results.json').write_text(json.dumps(out,indent=2))
  print(json.dumps(out,indent=2))
  return out

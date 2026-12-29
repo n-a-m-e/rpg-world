@@ -4,12 +4,13 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
-import argparse, ast, json, random, re, sqlite3, subprocess
+from tests.scenarios import dispatch, scenario_command, preserve_database_path
+import argparse, json, random, re, sqlite3, subprocess
 from contextlib import closing
 from datetime import datetime,timedelta
 from types import SimpleNamespace as N
 from unittest.mock import patch
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import sha, digest, backup
 from rpg_world.upstream import load_cartography_api as load_api,seeded_cartography
 from rpg_world.environment import actors_colocated,current_actor_location
@@ -17,9 +18,7 @@ from rpg_world.information import carry_rumor,publish_rumor_claim
 from rpg_world.state import historical_aevum_snapshot
 from rpg_world.environment import visible_path_objects
 from rpg_world.information import objective_actions,infer_map_verification
-import sys as _sys
-from pathlib import Path as _Path
-from rpg_world.characters import weighted_expectation,report_preference_scores,native_decision_options,apply_native_decision,resolved_social_outcomes
+from rpg_world.characters import weighted_expectation,report_preference_scores,native_decision_options,apply_native_decision
 from rpg_world.information import observe_testimony
 import os
 
@@ -130,7 +129,7 @@ def cartography_main():
   if a.verify:
    with closing(sqlite3.connect(f)) as c,c:
     c.execute('begin immediate');before=digest(c);assert len(apply_reports(c,belief,Rumor))==2;assert digest(c)==before
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
    print('fresh process duplicate unchanged');return
   a.output.mkdir(parents=True,exist_ok=False);backup(a.database,f)
   run_reports(f,belief,Rumor)
@@ -269,8 +268,7 @@ def initial_rumor_action(c,simulation,mg,n,score_action):
 def run_action(p,root,db,simulation,mg,NAc,score_action):
     prior=root/'rumor_branch'
     out={}
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         for branch in ('correction','no_correction'):
             dest=p/(branch+'.db'); backup(prior/(branch+'.db'),dest)
             os.environ['CAERNESS_DB_PATH']=str(dest)
@@ -279,9 +277,6 @@ def run_action(p,root,db,simulation,mg,NAc,score_action):
                 n=NAc(); n.load(str(prior/(branch+'-140.json')),apply_decay=False)
                 out[branch]=initial_rumor_action(c,simulation,mg,n,score_action)
             print(branch,out[branch],flush=True)
-    finally:
-        if previous is None: os.environ.pop('CAERNESS_DB_PATH',None)
-        else: os.environ['CAERNESS_DB_PATH']=previous
     (p/'results.json').write_text(json.dumps(out,indent=2))
 
 

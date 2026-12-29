@@ -1,7 +1,9 @@
 """Routine state verification."""
 import json
 import sqlite3
+import os
 import unittest
+from unittest.mock import patch
 from rpg_world.state import persist_checkpoint_payload, sha
 from rpg_world.state import has_integration_receipt, record_integration_receipt, digest
 from rpg_world.state import advance_native_day
@@ -11,7 +13,8 @@ from pathlib import Path
 from rpg_world.state import backup
 from rpg_world.state import verify_checkpoint
 import hashlib
-from rpg_world.state import verify_projection_registry
+from rpg_world.state import verify_projection_registry, assert_database_integrity, database_integrity_report, integrity
+from tests.scenarios import preserve_database_path
 
 # Checkpoint persist
 class CheckpointPersistTests(unittest.TestCase):
@@ -182,6 +185,70 @@ class StateHashes(unittest.TestCase):
                 verify_projection_registry(c, {'p': {'a': 2}})
             with self.assertRaises(KeyError):
                 verify_projection_registry(c, {})
+
+class SharedIntegrityTests(unittest.TestCase):
+    def setUp(self):
+        self.c = sqlite3.connect(':memory:')
+        self.addCleanup(self.c.close)
+        self.c.executescript('create table parent(id primary key);'
+                             'create table child(parent references parent(id));')
+
+    def test_schema_independent_read_only(self):
+        digest_before = digest(self.c)
+        assert_database_integrity(self.c)
+        self.assertEqual(database_integrity_report(self.c), {'integrity': 'ok', 'fk': 0})
+        self.assertEqual(digest(self.c), digest_before)
+
+    def test_foreign_key_violation_rejected(self):
+        self.c.execute('insert into child values(7)')
+        digest_before = digest(self.c)
+        with self.assertRaises(AssertionError):
+            assert_database_integrity(self.c)
+        with self.assertRaises(ValueError):
+            database_integrity_report(self.c)
+        self.assertEqual(digest(self.c), digest_before)
+
+    def test_integrity_failure_rejected(self):
+        class CorruptDatabase:
+            def execute(self, sql, args=()):
+                if sql == 'pragma integrity_check':
+                    return self
+                raise RuntimeError('Must stop on failed integrity check')
+            def fetchone(self):
+                return ('corrupt',)
+        with self.assertRaises(AssertionError):
+            assert_database_integrity(CorruptDatabase())
+
+    def test_campaign_specific_invariant_retained(self):
+        self.c.execute('create table explore_position(actor)')
+        integrity(self.c)
+        self.c.execute('insert into explore_position values(1)')
+        assert_database_integrity(self.c)
+        with self.assertRaises(AssertionError):
+            integrity(self.c)
+
+
+class DatabasePathScopeTests(unittest.TestCase):
+    def test_nested_scopes_restore_exact_value(self):
+        key = 'CAERNESS_DB_PATH'
+        with patch.dict(os.environ, {key: 'initial.db'}):
+            with preserve_database_path(Path('temporary.db')):
+                self.assertEqual(os.environ[key], 'temporary.db')
+                with preserve_database_path():
+                    os.environ[key] = 'another.db'
+                self.assertEqual(os.environ[key], 'temporary.db')
+            self.assertEqual(os.environ[key], 'initial.db')
+
+    def test_missing_path_restored_on_exception(self):
+        key = 'CAERNESS_DB_PATH'
+        with patch.dict(os.environ):
+            os.environ.pop(key, None)
+            with self.assertRaisesRegex(RuntimeError, 'failed'):
+                with preserve_database_path('temporary.db'):
+                    self.assertEqual(os.environ[key], 'temporary.db')
+                    raise RuntimeError('failed')
+            self.assertNotIn(key, os.environ)
+
 
 if __name__ == "__main__":
     unittest.main()

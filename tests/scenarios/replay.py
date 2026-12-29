@@ -4,9 +4,8 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
-import sys as _sys
-from pathlib import Path as _Path
+from tests.scenarios import dispatch, scenario_command
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup, sha, checkpoint_snapshot, record_integration_receipt, persist_checkpoint_payload, verify_checkpoint, database_digest
 from rpg_world.characters import restore_memory,observe_result
 from rpg_world.economy import dispatch_trade
@@ -14,7 +13,6 @@ from contextlib import closing
 import os
 import time
 import argparse
-import hashlib
 import json
 import sqlite3
 import subprocess
@@ -26,14 +24,6 @@ from rpg_world.runtime import Scheduler
 from rpg_world.state import connect, digest, gameplay_digest, integrity, val, row
 
 # Verify recovery
-def replay_file_digest(path, trailing_newline=False):
-    return database_digest(path,trailing_newline=trailing_newline)
-
-
-def copy_db(source, target):
-    backup(source, target)
-
-
 def verify(args):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -41,7 +31,7 @@ def verify(args):
     legacy_init = args.profile in ('feed', 'feedback')
     reserve = args.profile == 'reserve'
     def hash_db(path):
-        return replay_file_digest(path, reserve)
+        return database_digest(path, trailing_newline=reserve)
     def run(path, *extra, expected=0):
         result = subprocess.run([sys.executable, str(args.runner.resolve()), str(path), *extra], cwd=out)
         if result.returncode != expected:
@@ -54,7 +44,7 @@ def verify(args):
         raise ValueError('Reference database required for this profile')
     before = hash_db(args.base)
     if not legacy_init:
-        copy_db(args.base, db)
+        backup(args.base, db)
     run(db, *(['init', 'crash'] if legacy_init else ['crash']), expected=76 if reserve else 77)
     rollback = hash_db(db) == before
     assert rollback, 'rollback differs from base'
@@ -474,7 +464,7 @@ def goal_replay_main():
 
     def inspect(dest):
      with sqlite3.connect(dest) as c:
-      d,raw,b,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone();assert sha(b)==h;assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall();s=json.loads(raw);seller,buyer,_=s['trade_fixture'];return dict(day=d,result=s.get('goal_execution'),stock=c.execute('select enterprise_id,quantity from commercial_stock where enterprise_id in (?,?) and good_id=2 order by enterprise_id',(seller,buyer)).fetchall(),receipts=c.execute('select * from integration_receipts order by 1').fetchall(),memory_hash=h)
+      d,raw,b,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone();assert sha(b)==h;assert_database_integrity(c);s=json.loads(raw);seller,buyer,_=s['trade_fixture'];return dict(day=d,result=s.get('goal_execution'),stock=c.execute('select enterprise_id,quantity from commercial_stock where enterprise_id in (?,?) and good_id=2 order by enterprise_id',(seller,buyer)).fetchall(),receipts=c.execute('select * from integration_receipts order by 1').fetchall(),memory_hash=h)
     if a.child is not None:cycle(a.child,a.crash);sys.exit(0)
     out={}
     for mode in ['continuous','recovered']:

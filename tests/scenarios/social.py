@@ -4,13 +4,14 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
+from tests.scenarios import dispatch, scenario_path, exploration_command
 import argparse
 from contextlib import closing
 import json
 import os
 import random
 import subprocess
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup
 from rpg_world.characters import historical_drama_recognition,social_character,social_tradeoff,observe_result
 from rpg_world.story import (manor_report_projection,manor_policy_snapshot,apply_manor_policy,
@@ -19,8 +20,6 @@ from rpg_world.information import observe_testimony,carry_rumor
 from rpg_world.runtime import perceived_state,selected_recipe_names
 from rpg_world.environment import advance_travel_until_terminal,current_actor_location
 from rpg_world.upstream import load_story_recognizer
-import sys as _sys
-from pathlib import Path as _Path
 from rpg_world.characters import historical_social_scores, observe_historical_social_response,apply_native_decision,resolved_social_outcomes,native_social_request
 import sqlite3
 from types import SimpleNamespace as N
@@ -649,7 +648,7 @@ def run(profile,source,dest,restore,NAc,Valence):
             except ValueError: pass
             else: raise AssertionError('accepted missing receipt')
             assert digest(c)==after; print('clock',c.execute('select * from integration_clock').fetchall())
-        print('learning',c.execute('select * from integration_learning').fetchall()); assert c.execute('pragma integrity_check').fetchone()[0]=='ok'; assert not c.execute('pragma foreign_key_check').fetchall()
+        print('learning',c.execute('select * from integration_learning').fetchall()); assert_database_integrity(c)
     subprocess.run([sys.executable,str(restore),str(dest)],check=True)
 
 def outcome_learning_main():

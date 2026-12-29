@@ -4,19 +4,17 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, scenario_path, exploration_command
-import sys as _sys
-from pathlib import Path as _Path
+from tests.scenarios import dispatch, scenario_command, preserve_database_path
+from rpg_world.state import assert_database_integrity
 from rpg_world.state import (record_integration_receipt,persist_checkpoint_payload,backup,sha,verify_projection_registry,
     advance_historical_subday,historical_aevum_snapshot,persist_historical_aevum,database_integrity_report)
 from rpg_world.environment import current_actor_location,note_local_actor
 from rpg_world.runtime import perceived_state
-from rpg_world.information import (anonymous_native_account,note_anonymous_observation,identity_reliability as reliability,
+from rpg_world.information import (anonymous_native_account,note_anonymous_observation,
     publish_identity_allegation,claim_belief_envelopes,unverified_policy_vote,completed_anonymous_mission,
     mission_identity_review,anonymous_report_inference,observed_anonymous_report,infer_known_facts,observe_testimony)
 from rpg_world.upstream import compare_identity_accounts,identity_transmission_series
-import argparse, os, json, sqlite3, hashlib, subprocess
-from datetime import datetime,timedelta
+import argparse, os, json, sqlite3, subprocess
 from types import SimpleNamespace as N
 from rpg_world.characters import (observe_historical_search as learn,social_character,social_tradeoff,
     social_option_scores,local_informant_scores,observe_result)
@@ -54,17 +52,14 @@ def run_revisit(args,p):
     with sqlite3.connect(args.prior_database.resolve().as_uri()+'?mode=ro',uri=True) as old:
         rows=dict(old.execute('select id,current_location_id from actors where id in (142,645)'))
         if rows[142]!=rows[645]: raise ValueError('historical co-location not established')
-    out={}; previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    out={}
+    with preserve_database_path():
         for branch in ('visit','remote'):
             dest=p/(branch+'.db');backup(args.database,dest)
             os.environ['CAERNESS_DB_PATH']=str(dest)
             with db.connect() as c:
                 out[branch]=revisit(c,rows[645],branch,simulation,ecology,note_perception,stale_belief)
                 if out[branch]['integrity']!='ok' or out[branch]['fk']: raise ValueError('database integrity failure')
-    finally:
-        if previous is None: os.environ.pop('CAERNESS_DB_PATH',None)
-        else: os.environ['CAERNESS_DB_PATH']=previous
     (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
 
 
@@ -95,8 +90,7 @@ def investigation_attempt(c, BoundedPlanner, PerceivedState, expand, initial, re
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'investigate:{actor}:{tick}',day,'observe')
     verify_projection_registry(c,s)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -130,8 +124,7 @@ def record_native_witness(c,build_witness_subject_account,transmitted_subject_ac
     verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,'native-witness:306:142:14689',day,'witness')
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -155,8 +148,7 @@ def close_observation(c,build_witness_subject_account,CreatureIdentity,awake_dri
     verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'followup:142:{tick}',day,'witness')
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -197,8 +189,7 @@ def policy_gate(c,vote_worker):
     verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'policy-evidence:{tick}',day,'policy_evidence_gate')
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -219,8 +210,7 @@ def mission_policy(c,simulation,build_demo_world,Fact,FactInferenceRule,MysteryG
     verify_projection_registry(c,s)
     record_integration_receipt(c,'mission-policy:1',day,'mission_policy')
     persist_checkpoint_payload(c,s,sort_keys=True)
-    assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-    assert not c.execute('pragma foreign_key_check').fetchall()
+    assert_database_integrity(c)
     return result
 
 
@@ -339,8 +329,8 @@ def run_legacy_evidence(args,p):
         from emergent_rpg.engine.mystery import MysteryGraph
         branches=('testimony_only','medical_record')
     else:branches=('witness',)
-    out={};previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    out={}
+    with preserve_database_path():
         for branch in branches:
             f=p/(branch+'.db');backup(args.database,f)
             os.environ['CAERNESS_DB_PATH']=str(f.resolve())
@@ -357,9 +347,6 @@ def run_legacy_evidence(args,p):
                     assert simulation.current_day(c)==result['day']
                     assert list(c.execute('select id,label,onset_day,severity from health_conditions where actor_id=645').fetchone())==result['injury']
             out[branch]=result
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     result=out['witness'] if args.profile=='witness-chain' else out
     (p/'results.json').write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
@@ -419,7 +406,7 @@ def witness_inference_main():
      inferred=anonymous_report_inference(api,rumor.content,tick,historical_unused_culprit_rule=True)
      result=dict(day=day,tick=tick,anonymous_key=key,prior_named_belief_unchanged=True,rumor_confidence=rumor.confidence_level,claim=cid,belief=stance,inferred=inferred,identity_verified=False,action_executed=False);cp['witness_inference' if args.profile=='native' else 'followup_inference']=result;persist_checkpoint_payload(c,s,sort_keys=True);record_integration_receipt(c,key if args.profile=='native' else 'inference:'+key,day,'witness_inference');c.commit()
     with sqlite3.connect(f) as c:
-     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;verify_projection_registry(c,s);assert c.execute('pragma integrity_check').fetchone()[0]=='ok';assert not c.execute('pragma foreign_key_check').fetchall()
+     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;verify_projection_registry(c,s);assert_database_integrity(c)
     result['restore']=json.loads(subprocess.check_output([sys.executable,str(args.restore_worker),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 
 # Informant search
@@ -559,8 +546,7 @@ def run_followups(args,r,p):
         from aevum.character.decision import score_self_directed_action
     if profile=='confront':
         from engine import relationships
-    previous=os.environ.get('CAERNESS_DB_PATH')
-    try:
+    with preserve_database_path():
         if profile=='lead':
             source=args.database or r/'witness_revisit/remote.db'
             prior=args.prior_results or r/'witness_revisit/results.json'
@@ -603,9 +589,6 @@ def run_followups(args,r,p):
                     Valence,build_demo_world,Fact,FactInferenceRule,MysteryGraph,p/'memory.json')
             with closing(db.connect()) as c:
                 out=reload_unified_search(c,start,simulation,NAc,p/'restored.json')
-    finally:
-        if previous is None:os.environ.pop('CAERNESS_DB_PATH',None)
-        else:os.environ['CAERNESS_DB_PATH']=previous
     (p/'results.json').write_text(json.dumps(out,indent=2))
     print(json.dumps(out,indent=2))
 
