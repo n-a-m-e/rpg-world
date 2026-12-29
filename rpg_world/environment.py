@@ -11,7 +11,7 @@ from types import SimpleNamespace as N
 from .characters import CharacterOperations, advance_actor_minds
 from .world import register_site_layout
 from .upstream import source, run_worker,load_cartography_api,seeded_cartography,object_codes_from_source
-from .state import dump, sha, digest, row, val, data, connect, backup, integrity
+from .state import dump, sha, digest, row, val, data, connect, backup, integrity, actor_location, actor_mind, schema_installed
 
 def navigation_mask(layout, denied_rooms):
     """Build the historical x/y walkability grid, excluding denied room indices."""
@@ -96,6 +96,14 @@ def exploration_trace(c,run,source,recipient,site,request,tick,clock):
     return stage,finish
 
 
+def leave_interior(runtime,c,actor,site,parent,path,ticks):
+    """Walk back, move to the native parent, clear interior state and advance time."""
+    runtime.move(c,actor,site,path)
+    runtime.api.ecology._move_subject(c,'actor',actor,parent)
+    c.execute('delete from explore_position where actor=?',(actor,))
+    runtime.advance(c,ticks)
+
+
 class Loop:
     def __init__(self,sources):
         self.sources=Path(sources).resolve()
@@ -130,12 +138,12 @@ class Loop:
         return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):
         # Refuse old unified snapshots instead of silently creating a competing clock.
-        if row(c,"select 1 from sqlite_master where name='integration_clock'"):
+        if schema_installed(c,'integration_clock'):
             raise ValueError('Legacy unified campaign requires shared-clock migration; do not create a second clock.')
         c.executescript(SCHEMA)
         if row(c,'select 1 from explore_clock'): return val(c,'select site from explore_sites')
-        parent=val(c,'select current_location_id from actors where id=?',(source,))
-        assert val(c,'select current_location_id from actors where id=?',(recipient,))==parent
+        parent=actor_location(c,source)
+        assert actor_location(c,recipient)==parent
         day=val(c,'select current_day from world_state') if 'current_day' in [r[1] for r in c.execute('pragma table_info(world_state)')] else row(c,'select * from world_state')[2]
         layout=self.worker('layout',{'name':'Mornlight inn (reconstruction)','seed':42})
         raw=dump(layout)
@@ -182,7 +190,7 @@ class Loop:
         paths=[p for q in cells if (p:=self.path(mask,start,q)) is not None]
         return min(paths,key=lambda p:(len(p),p)) if paths else None
     def move(self,c,actor,site,path):
-        if val(c,'select current_location_id from actors where id=?',(actor,))!=site:
+        if actor_location(c,actor)!=site:
             raise ValueError('Cannot walk inside site before arrival')
         for x,y in path:
             c.execute('insert into explore_position values(?,?,?,?) on conflict(actor) do update set site=excluded.site,x=excluded.x,y=excluded.y',(actor,site,x,y))
@@ -225,7 +233,7 @@ class Loop:
         tick=self.clock(c);day=tick//48
         stage,finish=exploration_trace(c,run,source,recipient,site,req,tick,self.clock)
         parent=val(c,'select parent_location_id from locations where id=?',(site,))
-        assert source!=recipient and all(val(c,'select current_location_id from actors where id=?',(a,))==parent for a in (source,recipient))
+        assert source!=recipient and all(actor_location(c,a)==parent for a in (source,recipient))
         layout=self.layout(c,site);stage('Autonomous World: persisted environment',dict(site=site,hash=val(c,'select layout_hash from explore_sites where site=?',(site,))))
         mask,permissions=self.mask(c,site,source,layout);stage('BAKERRRR: source access',permissions)
         path=self.find_room(mask,layout,target)
@@ -238,7 +246,7 @@ class Loop:
         mid,xy=self.map(run,source,target,observed[target]['coords'],skill,'firsthand')
         c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(mid,run,source,site,target,'firsthand',dump(xy),skill,None))
         stage('Adventure: firsthand cartography',dict(map=mid,coordinates=xy))
-        self.move(c,source,site,back);self.api.ecology._move_subject(c,'actor',source,parent);c.execute('delete from explore_position where actor=?',(source,));self.advance(c,2)
+        leave_interior(self,c,source,site,parent,back,2)
         from .information import transmit_map_report,reconstruct_received_map
         rid,claim,br,confidence,prev=transmit_map_report(self,c,run,mid,source,recipient)
         stage('Age of Scribes: transmission',dict(report=rid,confidence=confidence,previous_learning=prev))
@@ -265,14 +273,14 @@ class Loop:
             return finish('belief_no_longer_accepts',objective=oid)
         prev=self.memory(c,recipient,source)
         parent=val(c,'select parent_location_id from locations where id=?',(site,))
-        if val(c,'select current_location_id from actors where id=?',(recipient,))!=parent:
+        if actor_location(c,recipient)!=parent:
             return finish('investigator_not_at_origin',objective=oid)
         layout=self.layout(c,site)
         # The scheduler already persisted and scored its wider decision.
         # Standalone exploration alone needs its own four-action competition.
         decision=getattr(self,'_scheduled_decision',None)
         if decision is None:
-            mind=data(c,'select payload from explore_minds where actor=?',(recipient,))
+            mind=actor_mind(c,recipient)
             if rest:mind['needs']['fatigue']=100
             decision=objective_decision(self,c,recipient,mind,[dict(map=oid,actor=recipient,claim=claim,status='pending')],
                                         name=lambda o:o['map'],objective_first=True)
@@ -299,7 +307,7 @@ class Loop:
             self.advance(c,return_trip[0]);return finish('access_blocked',objective=oid)
         back2=self.path(mask2,path2[-1],path2[0]);assert back2
         self.api.ecology._move_subject(c,'actor',recipient,site);self.move(c,recipient,site,path2);stage('Brileta/Caerness: investigator movement',dict(path=path2,site=site,return_path=back2))
-        assert val(c,'select current_location_id from actors where id=?',(recipient,))==site
+        assert actor_location(c,recipient)==site
         seed=int(sha(dump(dict(run=run,actor=recipient,tick=self.clock(c),objective=oid,site=site)))[:8],16)
         from .characters import capacity_check
         outcome=capacity_check(self.api,recipient,3,dc,seed,epoch=self.clock(c),world_seed=seed);passed=outcome['degree']=='success'
@@ -315,7 +323,7 @@ class Loop:
             c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(m2,run,recipient,site,target,'firsthand_verified',dump(coords2),100,rid))
             v=self.memory(c,recipient,source,correct)
             c.execute('insert into explore_learning values(?,?,?,?,?,?,?)',(run,recipient,source,oid,v,int(correct),eid));stage('Maxim: source reliability feedback',dict(previous=prev,value=v,correct=correct))
-        self.move(c,recipient,site,back2);self.api.ecology._move_subject(c,'actor',recipient,parent);c.execute('delete from explore_position where actor=?',(recipient,));self.advance(c,return_trip[0])
+        leave_interior(self,c,recipient,site,parent,back2,return_trip[0])
         if not passed:return finish('challenge_failed',objective=oid,check=ck)
         return finish('confirmed' if correct else 'contradicted',objective=oid,claim=claim,reported=coords,actual=actual,belief=br2,source_value=v,previous_source_value=prev,report_confidence=confidence,check=ck)
 
@@ -341,7 +349,7 @@ def main():
     a=p.parse_args();L=Loop(a.sources)
     if a.cmd!='init' and Path(a.db).exists():
         with connect(a.db) as c:
-            if row(c,"select 1 from sqlite_master where name='sched_config'"):
+            if schema_installed(c,'sched_config'):
                 p.error('Use the current scheduler CLI for this campaign; direct loop CLI is disabled.')
     if a.cmd=='init':
         backup(a.base,a.db)
@@ -363,7 +371,7 @@ def start_expedition(c,ecology,actors,target,metadata):
     if not c.in_transaction:raise ValueError('Expedition requires an active transaction')
     if not actors or len(set(actors))!=len(actors):raise ValueError('Invalid expedition roster')
     for actor in actors:
-        origin=val(c,'select current_location_id from actors where id=?',(actor,))
+        origin=actor_location(c,actor)
         if not ecology.find_route_path(c,origin,target):raise ValueError('No expedition route')
     return {actor:ecology.start_travel(c,'actor',actor,target,metadata=metadata) for actor in actors}
 
@@ -444,8 +452,7 @@ def register_environmental_condition(c, ecology, location, kind, label, start_da
 
 def current_actor_location(c,actor):
     """Read a native actor location; missing actors have no known location."""
-    result=row(c,'select current_location_id from actors where id=?',(actor,))
-    return result[0] if result else None
+    return actor_location(c,actor,required=False)
 
 
 def actors_colocated(c,first,second):

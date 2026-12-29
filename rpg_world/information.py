@@ -36,9 +36,9 @@ import json,sys
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from unittest.mock import patch
-from .state import data,digest,dump,row,val,sha
+from .state import dump,row,val,sha, actor_location, actor_mind, schema_installed, begin_layer_install
 from .story import attitude
-from .characters import local_contact_responses
+from .characters import local_contact_responses, best_scored_action
 PARENT='66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c'
 KIND='completed_paid_work'
 SCHEMA='''
@@ -54,11 +54,10 @@ class NewsScheduler(SupplyScheduler):
         sys.path.insert(0,str(source(self.sources,'The-Playing-God-*')/'src'))
         from playing_god.core import information,perception
         self.info=information;self.perception=perception
-    def installed_news(self,c):return row(c,"select 1 from sqlite_master where name='news_config'") is not None
+    def installed_news(self,c):return schema_installed(c,'news_config')
     def install_news(self,c):
         if self.installed_news(c):self.verify_full(c);return
-        super().verify_full(c);h=digest(c);assert h==PARENT,'Unexpected parent'
-        c.executescript('begin immediate;'+SCHEMA)
+        super().verify_full(c);h=begin_layer_install(c,PARENT,SCHEMA)
         c.execute('insert into news_config values(1,?,?)',(h,self.clock(c)))
         self.origins(c);self.verify_full(c);c.commit()
     def origins(self,c):
@@ -96,7 +95,7 @@ class NewsScheduler(SupplyScheduler):
     def news_candidates(self,c,a):
         if not self.fresh_reports(c,a):return {}
         if row(c,"select 1 from news_contacts n join interactions i on i.id=n.interaction where n.actor=? and i.status='pending'",(a,)):return {}
-        loc=val(c,'select current_location_id from actors where id=?',(a,));out={}
+        loc=actor_location(c,a);out={}
         if not loc or val(c,'select status from actors where id=?',(a,))!='active':return out
         for r in c.execute("""select r.*,b.name from relationships r join actors b on b.id=r.actor_b_id
           where r.actor_a_id=? and b.status='active' and b.actor_type='character' and b.current_location_id=?
@@ -110,7 +109,7 @@ class NewsScheduler(SupplyScheduler):
         return self.memory_bias(c,a,'news:exchange',40)
 
     def decide(self,c,a):
-        d=super().decide(c,a);t=self.clock(c);ch=data(c,'select payload from explore_minds where actor=?',(a,))
+        d=super().decide(c,a);t=self.clock(c);ch=actor_mind(c,a)
         info=[r for r in self.known(c,a) if r['hop']>0 and r['origin']!=a and 0<=t//48-r['origin_tick']//48<=7]
         # Evidence of historic work motivates only already eligible, funded work; not a new offer.
         bias=self.exchange_bias(c,a);d['news_context']={'learned_exchange_bias':bias,'candidates':{},'work_reports':[{'claim':r['claim'],'evidence':r['evidence'],'confidence':r['confidence']} for r in info],'work_bonus':0}
@@ -124,7 +123,7 @@ class NewsScheduler(SupplyScheduler):
                 # Personal willingness, avoid persistent solicitation of the same contact.
                 d['scores'][k]=score+(v['own_stance']+v['own_trust'])/20-12*v['prior_contacts']+bias
                 d['news_context']['candidates'][k]=v
-        d['selected']=max(d['scores'],key=lambda k:(d['scores'][k],k));return d
+        d['selected']=best_scored_action(d['scores']);return d
     def news_action(self,c,action,a,d):
         b=int(d['selected'].split(':')[-1]);v=self.news_candidates(c,a).get(b)
         assert v and v==d['news_context']['candidates'][d['selected']]
@@ -166,7 +165,7 @@ class NewsScheduler(SupplyScheduler):
         if reliability<=0:return None
         day=self.clock(c)//48;hop=report['hop']+1
         meta={'information_id':'work_info:'+report['contract'],'origin_actor':report['origin'],'origin_tick':report['origin_tick'],'parent_evidence':report['evidence'],'hop_count':hop,'source_confidence':report['confidence'],'relationship':normalized,'interaction':interaction}
-        eid,_=self.publish_evidence(c,claim,dict(evidence_kind='provenance_testimony',summary=report['proposition_text'],source_id=proof,source_actor_id=source,reliability=reliability,salience=.7,domain_key='work',location_id=val(c,'select current_location_id from actors where id=?',(target,)),available_from_day=day,metadata=meta),target,
+        eid,_=self.publish_evidence(c,claim,dict(evidence_kind='provenance_testimony',summary=report['proposition_text'],source_id=proof,source_actor_id=source,reliability=reliability,salience=.7,domain_key='work',location_id=actor_location(c,target),available_from_day=day,metadata=meta),target,
             dict(received_day=day,access_kind='local_testimony',reason='accepted local exchange; original provenance retained'))
         c.execute('insert into news_access values(?,?,?,?,?,?,?,?)',(claim,target,eid,source,report['evidence'],hop,self.clock(c),interaction))
         return eid

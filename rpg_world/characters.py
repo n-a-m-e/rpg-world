@@ -3,7 +3,7 @@ import tempfile
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from unittest.mock import patch
-from .state import data, dump, row, sha, val
+from .state import row, sha, val, actor_location, actor_mind, persist_actor_mind
 
 @contextmanager
 def learning_clock(clock, *, nanoseconds=False):
@@ -73,6 +73,11 @@ def supplier_allocation_feedback(memory,valence,supplier,actual,expected):
 def score_named_actions(score, character, world_factory, actions):
     """Score named actions in input order with a fresh world context per action."""
     return {action['name']: score(character, world_factory(), action)['score'] for action in actions}
+
+
+def best_scored_action(scores):
+    """Choose the highest score with the scheduler's stable lexical tie break."""
+    return max(scores, key=lambda name: (scores[name], name))
 
 
 def historical_procurement_scores(score, day):
@@ -150,10 +155,10 @@ class CharacterOperations:
         c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,signature,v,h));return v
 
     def reward_need(self,c,actor,need,amount,activity,duration=0.5):
-        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
+        ch=actor_mind(c,actor)
         ch['needs'][need]=round(max(0,ch['needs'][need]-amount),2)
         t=self.clock(c);self.recent(ch,{'day':t//48,'hour':t%48/2},activity,duration)
-        c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor))
+        persist_actor_mind(c,actor,ch)
 
     def memory(self,c,actor,source,correct=None):
         key=f'information-source:{source}'
@@ -176,7 +181,7 @@ class CharacterOperations:
         return self.api.score_self_directed_action(character,world,action)['score']
 
     def planning_person(self,c,actor):
-        ch=data(c,'select payload from explore_minds where actor=?',(actor,))
+        ch=actor_mind(c,actor)
         person=self.new_person(str(actor))
         person['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue'])
         return person
@@ -529,7 +534,7 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
         if actor==skip_actor:continue
         character=json.loads(raw)
         (sleep if sleep is not None and actor==sleep_actor else awake)(character,ticks/2)
-        c.execute('update explore_minds set payload=? where actor=?',(dump(character),actor))
+        persist_actor_mind(c,actor,character)
 
 
 def apply_daily_need_cycle(character,awake,sleep,*,awake_hours,sleep_hours):
@@ -596,7 +601,7 @@ def local_informant_scores(c,score,world_factory,observer,sources,memory,*,conne
 
 def colocated_kin(c,actor,*,active_only=True,include_names=False):
     """Return only extant kinship links physically present with the actor."""
-    loc=val(c,'select current_location_id from actors where id=?',(actor,))
+    loc=actor_location(c,actor)
     columns='a.id,a.name' if include_names else 'a.id'
     restriction=" and a.status='active' order by a.id" if active_only else ''
     return c.execute(f"""select distinct {columns} from kinship_links k join actors a on a.id=k.actor_b_id
@@ -622,8 +627,7 @@ def preparation_scores(score,character,day,hour,*,names=('prepare',)):
 
 def learn_historical_activity(memory,path,*,signature,outcome,valence,clock=None,delay=1.,stamp_link=False):
     """Save observed outcome in legacy time policy without altering load semantics."""
-    from contextlib import nullcontext
-    with learning_clock(clock) if clock is not None else nullcontext():
+    with learning_clock(clock):
         link=observe_result(memory,signature,outcome,valence,delay=delay)
         if stamp_link:memory.get_links_for_event(signature)[0].last_observed=clock
         memory.save(str(path),overwrite=True)

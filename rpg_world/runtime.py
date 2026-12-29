@@ -6,10 +6,10 @@ from __future__ import annotations
 import argparse,contextlib,copy,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
-from .characters import CharacterOperations, advance_actor_minds, read_actor_memory
+from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop
 from .upstream import source
-from .state import advance_native_day,backup,connect,data,digest,dump,integrity,row,sha,val
+from .state import advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -39,14 +39,14 @@ class Scheduler(Loop):
         self.planner=BoundedPlanner();self.View=PerceivedState;self.initial=initial;self.expand=expand;self.Economy=Economy;self.available=available
         self.sleep=apply_sleep_need_recovery;self.resolve_action=resolve_self_directed_action;self.recent=record_recent_action;self.note=note_perception
     def install(self,c):
-        if row(c,"select 1 from sqlite_master where name='sched_config'"):
+        if schema_installed(c,'sched_config'):
             self.check(c);return
         parent=digest(c)
         assert self.clock(c)//48==self.sim.current_day(c)
         c.executescript(SCHEMA)
         c.execute('begin immediate')
         for actor,cash,food in [(142,4,8),(645,12,0)]:
-            loc=val(c,'select current_location_id from actors where id=?',(actor,))
+            loc=actor_location(c,actor)
             name=val(c,'select name from actors where id=?',(actor,))
             day=self.sim.current_day(c)
             # Explicit calibration, not a fictitious restoration of day-313 enterprises.
@@ -88,7 +88,7 @@ class Scheduler(Loop):
     memory_bias = CharacterOperations.memory_bias
     def market_filter(self):return ''
     def decide(self,c,actor):
-        ch=data(c,'select payload from explore_minds where actor=?',(actor,));loc=val(c,'select current_location_id from actors where id=?',(actor,))
+        ch=actor_mind(c,actor);loc=actor_location(c,actor)
         actions=[dict(name='idle',action_type='rest',satisfies={})]
         if ch['needs']['fatigue']>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
         from .information import pending_map_objectives
@@ -102,7 +102,7 @@ class Scheduler(Loop):
         for site,room in c.execute('select distinct site,room from explore_visits where actor=? order by site,room',(actor,)):
             if loc!=val(c,'select parent_location_id from locations where id=?',(site,)):continue
             for peer, in c.execute('select actor from sched_roster where actor<>? order by actor',(actor,)):
-                if val(c,'select current_location_id from actors where id=?',(peer,))!=loc:continue
+                if actor_location(c,peer)!=loc:continue
                 if row(c,'select 1 from explore_reports r join explore_maps m on m.id=r.map_id where r.source=? and r.recipient=? and m.site=? and m.room=?',(actor,peer,site,room)):continue
                 name=f'survey:{site}:{room}:{peer}';survey[name]={'site':site,'room':room,'peer':peer}
                 actions.append(dict(name=name,action_type='train',satisfies={'training_drive':30}))
@@ -121,8 +121,8 @@ class Scheduler(Loop):
         scores={a['name']:self.score_action(ch,world,a) for a in actions}
         # Idle is a fallback, not a scored rest action with phantom rewards.
         scores['idle']=-100
-        selected=max(scores,key=lambda k:(scores[k],k))
-        return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(val(c,'select payload from explore_minds where actor=?',(actor,))),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
+        selected=best_scored_action(scores)
+        return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
     def meal(self,c,action,actor,decision):
@@ -137,14 +137,14 @@ class Scheduler(Loop):
         seller_key=(str(seller['actor']) if seller and seller['actor'] is not None else market_key)
         ledger.seal();start_coin=ledger.total(A.COIN);start_food=ledger.total(A.FOOD);state=self.initial(view);before=copy.deepcopy(acc);line=[]
         for step in plan['steps']:
-            if val(c,'select current_location_id from actors where id=?',(actor,))!=loc:raise ValueError('Actor moved; invalidate plan')
+            if actor_location(c,actor)!=loc:raise ValueError('Actor moved; invalidate plan')
             state,error=self.expand(view,state,step,3)
             if not state:raise ValueError(error)
             kind=step['recipe'];tick=self.clock(c);day=tick//48;contract=None
             if kind=='purchase':
                 assert seller and seller_key and seller['food']>=2
                 if seller['actor'] is not None:
-                    assert self.accounts(c)[seller['actor']]['food']>=2 and val(c,'select current_location_id from actors where id=?',(seller['actor'],))==loc
+                    assert self.accounts(c)[seller['actor']]['food']>=2 and actor_location(c,seller['actor'])==loc
                 other=seller
                 sid=val(c,'select id from commercial_stock where enterprise_id=? and location_id=? and good_id=?',(other['enterprise'],loc,other['good']))
                 assert val(c,'select quantity from commercial_stock where id=?',(sid,))>=2
@@ -186,14 +186,14 @@ class Scheduler(Loop):
     def family(self,c,action,actor,decision):
         kin=self.partners(c,actor)
         if not kin:return dict(status='invalidated',reason='kin no longer colocated')
-        tick=self.clock(c);ch=data(c,'select payload from explore_minds where actor=?',(actor,));ch['name']=val(c,'select name from actors where id=?',(actor,))
+        tick=self.clock(c);ch=actor_mind(c,actor);ch['name']=val(c,'select name from actors where id=?',(actor,))
         from .characters import resolve_family_activity
         with contextlib.redirect_stdout(io.StringIO()):
             outcome,n=resolve_family_activity(self.resolve_action,self.recent,ch,tick//48,tick)
-        c.execute('update explore_minds set payload=? where actor=?',(dump(ch),actor));self.advance(c,n,skip_actor=actor)
-        loc=val(c,'select current_location_id from actors where id=?',(actor,));name=val(c,'select name from locations where id=?',(loc,))
+        persist_actor_mind(c,actor,ch);self.advance(c,n,skip_actor=actor)
+        loc=actor_location(c,actor);name=val(c,'select name from locations where id=?',(loc,))
         for target in kin:
-            if val(c,'select current_location_id from actors where id=?',(target,))!=loc:continue
+            if actor_location(c,target)!=loc:continue
             mem={};self.note(mem,str(target),val(c,'select name from actors where id=?',(target,)),str(loc),name,'unknown','co-location',self.clock(c)//48,self.clock(c)//48)
             c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,self.clock(c),dump(mem)))
         event=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'family_duty','Family duty completed',dump({'actor':actor,'kin':kin,'duration_ticks':n}),source_actor_id=actor,location_id=loc,visibility='private'))
@@ -252,7 +252,7 @@ class Scheduler(Loop):
         else:self.advance(c,1);out=dict(status='completed',duration=1)
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
-        result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=data(c,'select payload from explore_minds where actor=?',(actor,))['needs'])
+        result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=actor_mind(c,actor)['needs'])
         self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
 
 # Ordered by increasing integration depth. Install/verification names are
@@ -269,7 +269,7 @@ _SCHEDULER_LAYERS={
 def _later_layer_command(c):
     """Return the highest installed layer above the base scheduler."""
     for layer,(table,command,*_) in reversed(_SCHEDULER_LAYERS.items()):
-        if layer!='scheduler' and row(c,'select 1 from sqlite_master where name=?',(table,)):
+        if layer!='scheduler' and schema_installed(c,table):
             return command
     return None
 
@@ -284,7 +284,7 @@ def daily_meal_probe(scheduler, base, db, actor):
     if not Path(base).is_file():raise FileNotFoundError(base)
     backup(base,db)
     with connect(db) as c:
-        if not row(c,"select 1 from sqlite_master where name='sched_config'"):
+        if not schema_installed(c,'sched_config'):
             raise ValueError('Daily meal probe requires an installed scheduler checkpoint')
         if _later_layer_command(c):
             raise ValueError('Daily meal probe requires a scheduler-only checkpoint')

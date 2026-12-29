@@ -15,6 +15,9 @@ from rpg_world.state import verify_checkpoint
 import hashlib
 from rpg_world.state import verify_projection_registry, assert_database_integrity, database_integrity_report, integrity
 from tests.scenarios import preserve_database_path
+from rpg_world.state import (actor_location, actor_mind, actor_mind_payload,
+    persist_actor_mind, schema_installed, begin_layer_install)
+from rpg_world.environment import current_actor_location
 
 # Checkpoint persist
 class CheckpointPersistTests(unittest.TestCase):
@@ -248,6 +251,59 @@ class DatabasePathScopeTests(unittest.TestCase):
                     self.assertEqual(os.environ[key], 'temporary.db')
                     raise RuntimeError('failed')
             self.assertNotIn(key, os.environ)
+
+
+class CanonicalProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.c = sqlite3.connect(':memory:')
+        self.addCleanup(self.c.close)
+        self.c.executescript('create table actors(id integer primary key, current_location_id integer);'
+                             'insert into actors values(1,7),(2,null);'
+                             'create table explore_minds(actor integer primary key, payload text);')
+        self.raw = '{"z": 1, "a": "café"}'
+        self.c.executemany('insert into explore_minds values(?,?)', [(1,self.raw),(2,'{}')])
+        self.c.commit()
+
+    def test_location_required_optional_and_null(self):
+        self.assertEqual(actor_location(self.c,1),7)
+        self.assertIsNone(actor_location(self.c,2))
+        self.assertIsNone(actor_location(self.c,3,required=False))
+        self.assertIsNone(current_actor_location(self.c,3))
+        with self.assertRaises(TypeError):
+            actor_location(self.c,3)
+
+    def test_mind_read_and_write_preserve_exact_storage_and_transaction(self):
+        before = digest(self.c)
+        self.assertEqual(actor_mind_payload(self.c,1),self.raw)
+        self.assertEqual(actor_mind(self.c,1),{'z':1,'a':'café'})
+        persist_actor_mind(self.c,1,{'z':2,'a':'café'})
+        self.assertEqual(actor_mind_payload(self.c,1),json.dumps({'a':'café','z':2},sort_keys=True,separators=(',',':')))
+        self.assertEqual(actor_mind(self.c,2),{})
+        persist_actor_mind(self.c,3,{'z':3})
+        self.assertEqual(self.c.execute('select count(*) from explore_minds').fetchone()[0],2)
+        self.assertTrue(self.c.in_transaction)
+        self.c.rollback()
+        self.assertEqual(digest(self.c),before)
+
+    def test_layer_install_refuses_wrong_parent_without_mutation(self):
+        before=digest(self.c)
+        with self.assertRaisesRegex(AssertionError,'custom parent error'):
+            begin_layer_install(self.c,'wrong','create table layer_config(id);',message='custom parent error')
+        self.assertFalse(schema_installed(self.c,'layer_config'))
+        self.assertFalse(self.c.in_transaction)
+        self.assertEqual(digest(self.c),before)
+
+    def test_layer_install_is_transactional_and_schema_lookup_is_literal(self):
+        before=digest(self.c)
+        self.assertTrue(schema_installed(self.c,'actors'))
+        self.assertFalse(schema_installed(self.c,"actors' or 1=1 --"))
+        self.assertEqual(begin_layer_install(self.c,before,'create table layer_config(id);'),before)
+        self.assertTrue(schema_installed(self.c,'layer_config'))
+        self.assertTrue(self.c.in_transaction)
+        self.c.execute('insert into layer_config values(1)')
+        self.c.rollback()
+        self.assertFalse(schema_installed(self.c,'layer_config'))
+        self.assertEqual(digest(self.c),before)
 
 
 if __name__ == "__main__":
