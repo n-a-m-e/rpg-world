@@ -373,6 +373,39 @@ def feed_execution_subsets(states,portions,recover):
     return merge_execution_subsets(result)
 
 
+def reconcile_execution_subsets(states,births,deaths,newborn_state):
+    """Apply native demographic deltas without losing survivor execution state."""
+    states=merge_execution_subsets(states)
+    if any(type(n) is not int or n<0 for n in (births,deaths)):
+        raise ValueError('Nonnegative integer demographic deltas required')
+    total=sum(n for n,_ in states)
+    if deaths>total:raise ValueError('Deaths exceed anonymous population')
+    allocations=[divmod(n*deaths,total) for n,_ in states] if total else []
+    removed=[q for q,_ in allocations]
+    remaining=deaths-sum(removed)
+    for i in sorted(range(len(states)),key=lambda i:(-allocations[i][1],dump(states[i][1])))[:remaining]:
+        removed[i]+=1
+    result=[(n-removed[i],state) for i,(n,state) in enumerate(states) if n>removed[i]]
+    if births:result.append((births,newborn_state))
+    return merge_execution_subsets(result)
+
+
+def extract_execution_member(states,ordinal=1):
+    """Transfer a complete execution record without duplicating a member."""
+    states=merge_execution_subsets(states)
+    if type(ordinal) is not int or not 1<=ordinal<=sum(n for n,_ in states):
+        raise ValueError('Invalid anonymous execution ordinal')
+    result=[]
+    selected=None
+    for count,state in states:
+        if selected is None and ordinal<=count:
+            selected=json.loads(dump(state))
+            count-=1
+        elif selected is None:ordinal-=count
+        if count:result.append((count,state))
+    return selected,result
+
+
 def merge_execution_subsets(states):
     """Canonical counted execution states; merge only complete equivalence.
 
