@@ -146,6 +146,8 @@ jobs:
               c.executescript(SCHEMA+"""
                   create table world_state(id integer primary key,current_day integer);
                   insert into world_state values(1,0);
+                  create table cohorts(id integer primary key);
+                  create table possessions(id integer primary key);
                   create table actors(id integer primary key,actor_type text,status text);
                   create table decisions(id integer primary key);
                   create table goals(id integer primary key);

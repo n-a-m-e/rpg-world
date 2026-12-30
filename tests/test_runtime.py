@@ -101,6 +101,7 @@ class SharedCLITests(unittest.TestCase):
     def test_instruction_cli_does_not_load_specialist_sources(self):
         with connect(self.db) as c:
             c.executescript(runtime.SCHEMA+"""
+                create table cohorts(id integer primary key);
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active');
                 create table decisions(id integer primary key);
@@ -119,6 +120,7 @@ class SharedCLITests(unittest.TestCase):
     def test_resume_autonomy_cancels_pending_instructions_without_loading_engines(self):
         with connect(self.db) as c:
             c.executescript(runtime.SCHEMA+"""
+                create table cohorts(id integer primary key);
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active');
                 create table decisions(id integer primary key);
@@ -1357,6 +1359,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+"""
+                create table cohorts(id integer primary key);
                 create table actors(id integer primary key,actor_type text,status text,current_location_id integer,name text);
                 insert into actors values(1,'character','active',7,'one'),(2,'character','active',7,'two');
                 create table explore_clock(tick integer);

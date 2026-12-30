@@ -1151,7 +1151,7 @@ class Scheduler(Loop,InstructionOperations):
 
     def start_collective_activities(self,c,tick):
         """Schedule supported anonymous actions on the common frontier."""
-        if not schema_installed(c,'sched_activities'):return
+        if not schema_installed(c,'sched_population_groups'):return
         for cohort,model,scale,threshold in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold
             from sched_population_groups g join sched_biology b on b.id=g.model
             join cohorts x on x.id=g.cohort
