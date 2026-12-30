@@ -346,6 +346,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     """
     p=argparse.ArgumentParser()
     p.add_argument('--sources',required=True);p.add_argument('--db',required=True)
+    p.add_argument('--timeline',help='Explicit DoltLite branch for this invocation')
     p.add_argument('--checkpoint-actions',action='store_true',help='Save each completed action in DoltLite history')
     if len(factories)>1:
         p.add_argument('--layer',choices=tuple(factories),default=default_layer,
@@ -364,25 +365,37 @@ def scheduler_cli(argv, factories, *, default_layer):
     adv=s.add_parser('advance');adv.add_argument('ticks',type=int)
     rb=s.add_parser('rollback');rb.add_argument('tick',type=int);rb.add_argument('--branch',required=True)
     a=p.parse_args(argv)
+    def open_campaign():
+        c=connect(a.db)
+        if a.timeline:
+            try:
+                c.execute("SELECT dolt_checkout(?)",(a.timeline,)).fetchone()
+                from .state import exploration_time,restore_sequence_allocators
+                restore_sequence_allocators(c)
+                install_world_clock(c,exploration_time(c)[1])
+            except BaseException:
+                c.close()
+                raise
+        return c
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
     if a.cmd not in ('install','daily-meal-probe') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
-        with contextlib.closing(connect(a.db)) as c:
+        with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
             message=('Use the news layer for this campaign; supply CLI is disabled.' if layer=='supply'
                      else f'Use {later} for this campaign; {layer} CLI is disabled.')
             p.error(message)
     if a.cmd in ('checkpoint','rollback'):
-        with contextlib.closing(connect(a.db)) as c:
+        with contextlib.closing(open_campaign()) as c:
             result=({'commit':commit_world_tick(c)} if a.cmd=='checkpoint' else
                     {'tick':rollback_world_tick(c,a.tick,a.branch),'branch':a.branch})
             print(dump(result))
         return
     w=factories[layer](a.sources)
     if a.cmd=='advance':
-        with contextlib.closing(connect(a.db)) as c:
+        with contextlib.closing(open_campaign()) as c:
             print(dump({'commits':w.advance_checkpointed(c,a.ticks),'tick':w.clock(c)}))
         return
     if a.cmd=='daily-meal-probe':
@@ -392,23 +405,23 @@ def scheduler_cli(argv, factories, *, default_layer):
         return scheduler_summary(w,c) if layer=='scheduler' else getattr(w,summary_name)(c)
     if a.cmd=='install':
         backup(a.base,a.db)
-        with contextlib.closing(connect(a.db)) as c, c:
+        with contextlib.closing(open_campaign()) as c, c:
             getattr(w,install_name)(c)
             result={'tick':w.clock(c),'parent':val(c,'select parent_checksum from sched_config')} if layer=='scheduler' else summary(c)
             print(dump(result))
     elif a.cmd=='verify':
-        with contextlib.closing(connect(a.db)) as c, c:
+        with contextlib.closing(open_campaign()) as c, c:
             getattr(w,verify_name)(c)
             print(dump(summary(c)))
     elif a.cmd=='view':
-        with contextlib.closing(connect(a.db)) as c, c:
+        with contextlib.closing(open_campaign()) as c, c:
             print(dump(w.scene(c,a.actor)))
     else:
         # Print only after the same step has completed; earlier run receipts
         # remain durable if a subsequent independent transaction fails.
         actions=[a.id] if a.cmd=='step' else (f'{a.prefix}:{i}' for i in range(a.count))
         for action in actions:
-            with contextlib.closing(connect(a.db)) as c:
+            with contextlib.closing(open_campaign()) as c:
                 if a.checkpoint_actions:
                     c.execute('SELECT * FROM dolt_log LIMIT 1').fetchone()
                 with c:

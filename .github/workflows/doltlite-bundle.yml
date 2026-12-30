@@ -90,8 +90,8 @@ jobs:
               env=dict(os.environ,LD_PRELOAD=str(doltlite.libdoltlite_path()))
               def cli(*args):
                   return json.loads(subprocess.check_output(command+list(args),env=env,text=True))
-              assert cli("checkpoint")["commit"]==replayed
-              assert cli("rollback","0","--branch","cli_replay")=={"tick":0,"branch":"cli_replay"}
+              assert cli("--timeline","replay","checkpoint")["commit"]==replayed
+              assert cli("--timeline","replay","rollback","0","--branch","cli_replay")=={"tick":0,"branch":"cli_replay"}
               c=sqlite3.connect(pathlib.Path(tmp)/"world.db",isolation_level=None)
               print("Reopened CLI branch state",c.execute("SELECT * FROM actor").fetchall(),c.execute("SELECT * FROM explore_clock").fetchall(),flush=True)
               print("Reopened CLI history",c.execute("SELECT commit_hash,message FROM dolt_log LIMIT 3").fetchall(),flush=True)
