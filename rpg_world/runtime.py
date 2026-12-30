@@ -1122,7 +1122,19 @@ class Scheduler(Loop,InstructionOperations):
     def schedule_subset_sleep(self,c,cohort,tick,model,scale,threshold):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
-        updated=[(count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)) for count,state in states]
+        updated=[]
+        for count,state in states:
+            activity=state.get('activity')
+            if activity:
+                instruction=activity.get('instruction')
+                cancelled=instruction is not None and row(c,"""select 1 from sched_instructions
+                    where id=? and (cancelled_tick<=? or interrupted_tick<=?)""",(instruction,tick,tick))
+                urgent=activity['kind']=='sleep' and state['needs'].get('hunger',0)>=100 and bool(self.collective_food_candidates(c,cohort))
+                if cancelled or urgent:
+                    # Elapsed physiology is already persisted. No completion
+                    # receipt or meal debit is earned by an interrupted action.
+                    state.pop('activity')
+            updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
         store_execution_subsets(c,cohort,updated,tick)
         return any(state.get('activity') is not None for _,state in updated)
 
