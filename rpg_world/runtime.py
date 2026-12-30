@@ -155,7 +155,7 @@ def select_instruction(candidates, requests):
     return allowed,None
 
 
-def instruction_selection(c, actor, tick, candidates):
+def instruction_selection(c, actor, tick, candidates, *, subset_receipts=None):
     """Resolve either target against the same feasible-action and timing policy."""
     cohort=None
     if isinstance(actor,dict):
@@ -170,7 +170,9 @@ def instruction_selection(c, actor, tick, candidates):
             and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
                  or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
             order by priority desc,issued_tick,id""",(actor,cohort,tick,tick,tick,tick,tick,tick)).fetchall()
-    if cohort is not None:
+    if cohort is not None and subset_receipts is not None:
+        requests=[(id,choice,kind) for id,choice,kind in requests if kind!='once' or id not in subset_receipts]
+    elif cohort is not None:
         requests=[(id,choice,kind) for id,choice,kind in requests
             if kind!='once' or not row(c,"select 1 from sched_activities where instruction=? and status in ('running','completed')",(id,))]
     return select_instruction(candidates,requests)
@@ -1051,13 +1053,13 @@ class Scheduler(Loop,InstructionOperations):
         if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
             actions=[a for a in actions if a['name']!='sleep']
         scores=self.score_activity_candidates(c,mind,actions,threshold)
-        allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores)
-        instruction=None
+        allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores,subset_receipts=state.get('completed_instructions',[]))
+        instruction=None;mode=None
         if request is not None:instruction,kind,mode=request
         else:kind=best_scored_action({key:scores[key] for key in allowed})
         if kind!='sleep':return state
         duration=self.activity_duration(c,mind,kind,scale)
-        return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction))
+        return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction,instruction_kind=mode))
 
     def schedule_subset_sleep(self,c,cohort,tick,model,scale,threshold):
         states,frontier=load_execution_subsets(c,cohort)
@@ -1065,7 +1067,9 @@ class Scheduler(Loop,InstructionOperations):
         updated=[]
         for count,state in states:
             if state.get('activity') is not None and state['activity']['due_tick']<=tick:
-                state.pop('activity')
+                completed=state.pop('activity')
+                if completed.get('instruction_kind')=='once':
+                    state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
             updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
         store_execution_subsets(c,cohort,updated,tick)
         return any(state.get('activity') is not None for _,state in updated)
