@@ -165,7 +165,7 @@ class CharacterOperations:
     def planning_person(self,c,actor):
         ch=actor_mind(c,actor)
         person=self.new_person(str(actor))
-        person['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue'])
+        person['condition'].update(nourishment=100-ch['needs'].get('hunger',0),rest=100-ch['needs'].get('fatigue',0))
         return person
 
     def load_memory(self,prior,path):
@@ -495,8 +495,12 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
         if actor==skip_actor:continue
         character=json.loads(raw)
         sleeping=sleep is not None and actor in sleepers
+        configured=actor in (rates or {})
         scale=(rates or {}).get(actor,(1,1))[int(sleeping)]
+        enabled=set(character['needs'])
         (sleep if sleeping else awake)(character,ticks/2*scale)
+        if configured:
+            character['needs']={k:v for k,v in character['needs'].items() if k in enabled}
         persist_actor_mind(c,actor,character)
 
 

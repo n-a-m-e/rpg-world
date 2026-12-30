@@ -145,7 +145,7 @@ instructions, including delayed requests; personal goals remain untouched.
 ### Explicit character biology and capabilities
 
 A native actor may be bound to a relational model with configurable waking and
-sleep-recovery rates, sleep duration multiplier, and allowed activity families.
+sleep-recovery rates, sleep duration multiplier, enabled needs, and allowed activity families.
 The same Aevum need update and duration providers operate on all configured
 characters; model names never select special controllers. An existing mind
 cannot be overwritten during binding, and binding creates no cash, food,

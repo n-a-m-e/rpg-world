@@ -17,6 +17,8 @@ create table if not exists sched_biology(
     sleep_scale real not null check(sleep_scale>0), sleep_duration_scale real not null check(sleep_duration_scale>0));
 create table if not exists sched_biology_capabilities(
     model text references sched_biology(id), activity text not null, primary key(model,activity));
+create table if not exists sched_biology_needs(
+    model text references sched_biology(id), need text not null, primary key(model,need));
 create table if not exists sched_actor_biology(
     actor integer primary key references actors(id), model text not null references sched_biology(id));
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -74,7 +76,7 @@ def capability_decision(c,actor,decision):
     if 'scores' not in decision:return decision
     scores={key:score for key,score in decision['scores'].items() if allowed_activity(c,actor,key)}
     if not scores:raise ValueError('No feasible activity, including the safe fallback')
-    selected=decision['selected'] if decision['selected'] in scores else best_scored_action(scores)
+    selected=decision.get('selected') if decision.get('selected') in scores else best_scored_action(scores)
     return {**decision,'scores':scores,'selected':selected}
 
 
@@ -412,16 +414,19 @@ class Scheduler(Loop,InstructionOperations):
             and not exists(select 1 from sched_roster r where r.actor=m.actor)
             order by m.actor""",(self.clock(c),))
 
-    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,capabilities=()):
+    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive')):
         """Configure a species or individual biology; no actor ownership distinction."""
         import math
         rates=(awake_scale,sleep_scale,sleep_duration_scale)
         if not isinstance(id,str) or not id or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in rates):
             raise ValueError('Biology rates must be finite and positive')
-        caps=sorted(set(capabilities))
-        if any(not isinstance(x,str) or not x for x in caps):raise ValueError('Invalid activity capability')
+        if any(not isinstance(x,str) or not x for x in capabilities):raise ValueError('Invalid activity capability')
+        caps=sorted(set(capabilities));active=sorted(set(needs))
+        if not set(active).issubset({'hunger','fatigue','social','family_responsibility','training_drive'}):
+            raise ValueError('Need has no pinned Aevum provider')
         c.execute('insert into sched_biology values(?,?,?,?)',(id,*rates))
         c.executemany('insert into sched_biology_capabilities values(?,?)',[(id,x) for x in caps])
+        c.executemany('insert into sched_biology_needs values(?,?)',[(id,x) for x in active])
 
     def bind_biology(self,c,actor,model,*,initial_needs=None):
         """Bind a native identity to configurable needs without granting possessions."""
@@ -429,11 +434,12 @@ class Scheduler(Loop,InstructionOperations):
         if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
             raise ValueError('Unknown or inactive character')
         if not row(c,'select 1 from sched_biology where id=?',(model,)):raise ValueError('Unknown biology')
+        required={x for x, in c.execute('select need from sched_biology_needs where model=? order by need',(model,))}
         if row(c,'select 1 from explore_minds where actor=?',(actor,)):
             if initial_needs is not None:raise ValueError('Cannot overwrite existing character needs')
+            if set(actor_mind(c,actor)['needs'])!=required:raise ValueError('Existing needs differ from configured biology')
         else:
-            required={'hunger','fatigue','social','family_responsibility','training_drive'}
-            if not isinstance(initial_needs,dict) or not required.issubset(initial_needs) or any(
+            if not isinstance(initial_needs,dict) or set(initial_needs)!=required or any(
                     type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values()):
                 raise ValueError('New mind requires explicit bounded initial needs')
             c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':initial_needs,
@@ -615,7 +621,7 @@ class Scheduler(Loop,InstructionOperations):
     def decide(self,c,actor):
         ch=actor_mind(c,actor);loc=actor_location(c,actor)
         actions=[dict(name='idle',action_type='rest',satisfies={})]
-        if ch['needs']['fatigue']>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
+        if ch['needs'].get('fatigue',0)>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
         from .information import pending_map_objectives
         for oid,p,claim in pending_map_objectives(c,actor):
             o=json.loads(p)
@@ -632,9 +638,9 @@ class Scheduler(Loop,InstructionOperations):
                 name=f'survey:{site}:{room}:{peer}';survey[name]={'site':site,'room':room,'peer':peer}
                 actions.append(dict(name=name,action_type='train',satisfies={'training_drive':30}))
         family=self.partners(c,actor)
-        if family and ch['needs']['family_responsibility']>=10:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
+        if family and ch['needs'].get('family_responsibility',0)>=10:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
         acc=self.accounts(c);meal=self.meal_view(c,actor,acc)
-        if meal and ch['needs']['hunger']>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
+        if meal and ch['needs'].get('hunger',0)>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
         if ch['needs']['hunger']>=15:
             for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
                     and item_type='food' and quantity>=1 order by id""",(actor,)):

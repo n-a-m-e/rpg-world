@@ -183,9 +183,11 @@ def qualify(sources,opening,destination):
             c.execute("""insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day)
                 values(?,'ACTIVE',1,?)""",(actor,day+1))
             scheduler.define_biology(c,model,awake_scale=awake,sleep_scale=recovery,sleep_duration_scale=duration,
-                capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'])
-            scheduler.bind_biology(c,actor,model,initial_needs={'hunger':20,'fatigue':80,'social':0,
-                'training_drive':0,'family_responsibility':0})
+                capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'],
+                needs=['hunger','fatigue'] if model!='human' else ['hunger','fatigue','social','training_drive','family_responsibility'])
+            initial_needs={'hunger':20,'fatigue':80}
+            if model=='human':initial_needs.update(social=0,training_drive=0,family_responsibility=0)
+            scheduler.bind_biology(c,actor,model,initial_needs=initial_needs)
             scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
             creatures[model]=actor
         c.commit()
@@ -199,6 +201,8 @@ def qualify(sources,opening,destination):
         assert actor_mind(c,creatures['human'])['needs']['fatigue']==40
         assert actor_mind(c,creatures['wolf'])['needs']['fatigue']==40
         assert actor_mind(c,creatures['ogre'])['needs']['fatigue']==60
+        assert set(actor_mind(c,creatures['wolf'])['needs'])=={'hunger','fatigue'}
+        assert set(actor_mind(c,creatures['ogre'])['needs'])=={'hunger','fatigue'}
         assert_database_integrity(c)
         print('PASS one scheduler, instructions and native identity for differently configured human, animal and monster')
 
