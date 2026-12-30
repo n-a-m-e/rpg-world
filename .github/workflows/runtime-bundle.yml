@@ -88,6 +88,58 @@ jobs:
           find "$src" -name '*.so' -print | tee /tmp/brileta-native.txt
           test -s /tmp/brileta-native.txt
           rm -rf "$src/build"
+      - name: Resolve upstream runtime dependencies
+        run: |
+          python - <<'PY'
+          import json, pathlib, subprocess, sys, tomllib
+          root=pathlib.Path("bundle").resolve()
+          sources=json.loads((root/"engines/reviewed-sources.json").read_text())
+          registry=json.loads((root/"configuration/engines.json").read_text())
+          report=[]
+          for folder, provenance in sorted(sources.items()):
+              engine=next(e for e in registry["engines"] if e["repository"]==provenance["repository"])
+              name=engine["id"]
+              if name=="brileta":
+                  continue
+              src=root/"engines"/folder
+              meta=src/"pyproject.toml"
+              if meta.exists():
+                  project=tomllib.loads(meta.read_text()).get("project",{})
+                  if "dependencies" in project.get("dynamic",[]):
+                      report.append(f"{name}: dynamic dependencies require review")
+                      continue
+                  if not project:
+                      report.append(f"{name}: non-PEP621 metadata requires review")
+                      continue
+                  deps=project.get("dependencies",[])
+              elif name=="bakerrrr":
+                  deps=["pygame-ce"]
+              elif name=="voidnodes":
+                  deps=[]
+              else:
+                  report.append(f"{name}: no reviewed dependency metadata")
+                  continue
+              target=root/"engine-dependencies"/name
+              target.mkdir(parents=True,exist_ok=True)
+              req=target/"requirements.in"
+              req.write_text("\n".join(deps)+"\n")
+              wheels=target/"wheelhouse"
+              wheels.mkdir(exist_ok=True)
+              try:
+                  subprocess.run([sys.executable,"-m","pip","download","--only-binary=:all:","-r",str(req),"-d",str(wheels)],check=True,timeout=180)
+                  import tempfile
+                  with tempfile.TemporaryDirectory() as tmp:
+                      subprocess.run([sys.executable,"-m","venv",tmp],check=True)
+                      py=str(pathlib.Path(tmp)/"bin/python")
+                      subprocess.run([py,"-m","pip","install","--no-index","--find-links",str(wheels),"-r",str(req)],check=True,timeout=180)
+                      subprocess.run([py,"-m","pip","check"],check=True)
+                      (target/"resolved.txt").write_text(subprocess.check_output([py,"-m","pip","freeze"],text=True))
+                  report.append(f"{name}: declared dependencies installed offline; adapter not qualified")
+              except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+                  report.append(f"{name}: dependency resolution FAILED {exc}")
+          (root/"dependency-status.txt").write_text("\n".join(report)+"\n")
+          print("\n".join(report))
+          PY
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
