@@ -7,7 +7,7 @@ def source(root, pattern):
     if len(matches)!=1:raise ValueError(f'Expected one upstream checkout for {pattern}, found {len(matches)}')
     return matches[0]
 
-def run_worker(root, mode, value):
+def run_worker(root, mode, value, *, timeout=120):
     import subprocess
     from .state import dump
     import os
@@ -20,7 +20,19 @@ def run_worker(root, mode, value):
         executable=str(Path(os.environ['RPG_WORLD_ENGINE_ENVS']).resolve()/engine/'bin/python')
         if not Path(executable).is_file():
             raise RuntimeError(f'Offline environment unavailable for {engine}: {executable}')
-    return json.loads(subprocess.check_output([executable, str(Path(__file__).resolve()), str(Path(root).resolve()), mode], input=dump(value), text=True,env=env))
+    import signal
+    command=[executable,str(Path(__file__).resolve()),str(Path(root).resolve()),mode]
+    with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                          text=True,env=env,start_new_session=True) as proc:
+        try:
+            stdout,stderr=proc.communicate(dump(value),timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid,signal.SIGKILL)
+            proc.communicate()
+            raise
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode,command,output=stdout,stderr=stderr)
+    return json.loads(stdout)
 
 
 WORKER_ENGINES={
