@@ -892,7 +892,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}
         with sqlite3.connect(':memory:') as c:
-            c.executescript(runtime.SCHEMA+"create table explore_clock(tick integer);insert into explore_clock values(40);insert into sched_roster values(645,40);insert into sched_roster values(142,40);insert into sched_config values(1,645,'fixture');")
+            c.executescript(runtime.SCHEMA+"create table actors(id integer primary key,actor_type text,status text);insert into actors values(142,'character','active'),(645,'character','active');create table explore_clock(tick integer);insert into explore_clock values(40);insert into sched_roster values(645,40);insert into sched_roster values(142,40);insert into sched_config values(1,645,'fixture');")
             scheduler.instruct(c,'one',645,'idle',5)
             scheduler.instruct(c,'two',142,'idle',1)
             before=digest(c)
@@ -907,6 +907,37 @@ class SchedulerMigrationTest(unittest.TestCase):
             scheduler.register_action(c,'a',645,12);scheduler.register_action(c,'b',645,12)
             c.execute('update explore_clock set tick=41');scheduler.register_action(c,'c',142,12)
             self.assertEqual(digest(c),after)
+
+    def test_instruction_lifecycle_and_universal_native_identity(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','dead'),(4,'institution','active');
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+            """)
+            # No entries in the integrated specialist roster are needed.
+            candidates=('native:walk','native:rest','native:hold:current_commitments')
+            scheduler.instruct(c,'low',1,'native:walk',kind='prefer')
+            scheduler.instruct(c,'block',1,'native:walk',5,kind='avoid',priority=10)
+            scheduler.instruct(c,'later',1,'native:rest',2,kind='once',priority=20,delay=2)
+            scheduler.instruct(c,'other',2,'native:walk',kind='prefer')
+            self.assertEqual(runtime.instruction_selection(c,1,40,candidates),({candidates[1],candidates[2]},None))
+            self.assertEqual(runtime.instruction_selection(c,2,40,candidates)[1],('other','native:walk','prefer'))
+            self.assertEqual(runtime.instruction_selection(c,1,42,candidates)[1],('later','native:rest','once'))
+            self.assertIsNone(runtime.instruction_selection(c,1,44,candidates)[1])
+            self.assertEqual(runtime.instruction_selection(c,1,45,candidates)[1],('low','native:walk','prefer'))
+            before=digest(c)
+            self.assertEqual(scheduler.instruct(c,'low',1,'native:walk',kind='prefer')['activates_tick'],40)
+            self.assertEqual(digest(c),before)
+            with self.assertRaises(ValueError):scheduler.instruct(c,'low',1,'native:rest',kind='prefer')
+            with self.assertRaises(ValueError):scheduler.instruct(c,'dead',3,'native:walk')
+            with self.assertRaises(ValueError):scheduler.instruct(c,'institution',4,'native:walk')
+            with self.assertRaises(ValueError):scheduler.instruct(c,'fallback',1,'native:hold:current_commitments',kind='avoid')
+            scheduler.cancel_instruction(c,'block',1)
+            self.assertEqual(runtime.instruction_selection(c,1,40,candidates)[1],('low','native:walk','prefer'))
+            self.assertEqual(scheduler.cancel_instruction(c,'block',1)['cancelled_tick'],40)
 
     def test_player_choice_replay_and_conflicts(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)

@@ -16,12 +16,98 @@ create table if not exists sched_roster(actor integer primary key references act
 create table if not exists sched_config(id integer primary key check(id=1),next_actor integer references actors(id),parent_checksum text not null);
 create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
 create table if not exists sched_actions(id text primary key,actor integer references actors(id),tick_before integer,decision text not null,result text);
-create table if not exists sched_instructions(id text primary key,actor integer not null references sched_roster(actor),choice text not null,issued_tick integer not null,expires_tick integer not null,consumed_action text references sched_actions(id),check(expires_tick>issued_tick));
+create table if not exists sched_instructions(
+    id text primary key, actor integer not null references actors(id),
+    choice text not null, kind text not null check(kind in ('once','prefer','avoid')),
+    priority integer not null, issued_tick integer not null, activates_tick integer not null,
+    expires_tick integer, cancelled_tick integer,
+    consumed_action text references sched_actions(id), consumed_decision integer references decisions(id),
+    check(activates_tick>=issued_tick),
+    check(expires_tick is null or expires_tick>activates_tick),
+    check(cancelled_tick is null or cancelled_tick>=issued_tick),
+    check(consumed_action is null or consumed_decision is null));
+create index if not exists sched_instruction_actor on sched_instructions(actor,priority desc,issued_tick,id);
 create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
 """
+def instruction_selection(c, actor, tick, candidates):
+    """Resolve instructions against feasible candidates, never synthesize an action.
+
+    Higher priority wins, then submission tick, then lexical ID. An avoidance
+    filters lower-priority requests; it cannot override higher-priority choices.
+    The caller supplies its own capability/knowledge-bounded candidates.
+    """
+    allowed=set(candidates)
+    for id,choice,kind in c.execute("""select id,choice,kind from sched_instructions
+            where actor=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
+            and cancelled_tick is null and consumed_action is null and consumed_decision is null
+            order by priority desc,issued_tick,id""",(actor,tick,tick)):
+        if choice not in allowed:
+            continue
+        if kind=='avoid':
+            allowed.remove(choice)
+        else:
+            return allowed,(id,choice,kind)
+    return allowed,None
+
+
+def release_native_camera(c):
+    """Caerness excludes a configured camera actor from autonomous reviews.
+    Keep the native camera unset: focus belongs to the external interface.
+    """
+    c.execute('update player_state set player_actor_id=null,current_location_id=null where id=1')
+
+
+def native_decision_candidates(c, actor, tier, day):
+    from engine import decisions, decision_runtime
+    envelope=decisions.build_actor_context(c,actor,day)
+    candidates=decision_runtime.generate_candidates(c,actor,tier,day,envelope)
+    return envelope,candidates
+
+
+def native_instruction_decision(c, actor, tier, day, original):
+    """Use the native review's clock, candidate audit and action execution.
+    No extra decision is produced and no specialist state is authoritative here.
+    """
+    if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+        return original(c,actor,tier,day)
+    if not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
+            and activates_tick<=? and (expires_tick is null or expires_tick>?)
+            and cancelled_tick is null and consumed_action is null and consumed_decision is null""",(actor,day*48,day*48)):
+        return original(c,actor,tier,day)
+    from engine import decisions, decision_runtime
+    envelope,candidates=native_decision_candidates(c,actor,tier,day)
+    keys={'native:'+x.key:x for x in candidates}
+    allowed,request=instruction_selection(c,actor,day*48,keys)
+    feasible=[candidate for key,candidate in keys.items() if key in allowed]
+    if request:
+        id,choice,kind=request
+        candidate=keys[choice]
+        evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
+    elif len(feasible)!=len(candidates):
+        # Retain the upstream weighted choice and audit, restricting only its
+        # feasible candidate set for this synchronous review.
+        with patch.object(decision_runtime,'generate_candidates',return_value=feasible):
+            candidate,evaluation=decision_runtime.choose_candidate(c,actor,tier,day,envelope)
+    else:
+        return original(c,actor,tier,day)
+    decision=decisions.apply_decision(c,actor,tier,day,decisions.candidate_to_proposal(candidate,evaluation))
+    if request and kind=='once':
+        c.execute('update sched_instructions set consumed_decision=? where id=?',(decision,id))
+    return decision
+
+
+def advance_native_with_instructions(simulation,c,day):
+    """Scope the selector to one native call, preserving the original on failure."""
+    original=simulation.decide_actor
+    def select(db,actor,tier,date):
+        return native_instruction_decision(db,actor,tier,date,original)
+    with patch.object(simulation,'decide_actor',new=select):
+        return advance_native_day(simulation,c,day)
+
+
 class Scheduler(Loop):
     def __init__(self,sources):
         super().__init__(sources)
@@ -46,6 +132,7 @@ class Scheduler(Loop):
             integrity(c)
             assert self.clock(c)//48==self.sim.current_day(c)
         parent=begin_layer_install(c,SCHEMA,verify_parent)
+        release_native_camera(c)
         for actor,cash,food in [(142,4,8),(645,12,0)]:
             loc=actor_location(c,actor)
             name=val(c,'select name from actors where id=?',(actor,))
@@ -81,7 +168,9 @@ class Scheduler(Loop):
         # Every crossing invokes the native full-world day scheduler once. No shadow calendar.
         for day in range(old//48+1,new//48+1):
             if row(c,'select 1 from explore_position'):raise ValueError('Midnight while interior movement active; split activity at boundary')
-            events=advance_native_day(self.sim,c,day)
+            # Domain processes and native actor reviews still run on the same connection.
+            # Only native review candidate selection is influenced by instructions.
+            events=advance_native_with_instructions(self.sim,c,day)
             c.execute('insert into sched_clock_events values(?,?,?)',(day*48,day,len(events)))
         install_world_clock(c,new)
         c.execute('update explore_clock set tick=?',(new,))
@@ -133,7 +222,7 @@ class Scheduler(Loop):
         scores={a['name']:self.score_action(ch,world,a) for a in actions}
         # Idle is a fallback, not a scored rest action with phantom rewards.
         scores['idle']=-100
-        # Cancellation is player-controlled; it must not alter autonomous preferences.
+        # Travel cancellation is externally requested; it does not alter autonomous preferences.
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
@@ -225,30 +314,69 @@ class Scheduler(Loop):
             return json.loads(old[2])
         return None
 
-    def instruct(self,c,id,actor,choice,ticks):
-        """Queue a character instruction without advancing time or replacing autonomy."""
-        if type(ticks) is not int or ticks<1:raise ValueError('Positive instruction lifetime required')
-        if not row(c,'select 1 from sched_roster where actor=?',(actor,)):raise ValueError('Unknown scheduled character')
-        tick=self.clock(c)
-        old=row(c,'select actor,choice,issued_tick,expires_tick from sched_instructions where id=?',(id,))
+    def instruct(self,c,id,actor,choice,ticks=None,*,kind='once',priority=0,delay=0):
+        """Persist an instruction for any living native character, not a camera actor."""
+        if not isinstance(id,str) or not id or not isinstance(choice,str) or not choice:
+            raise ValueError('Instruction ID and action key required')
+        if kind not in ('once','prefer','avoid'):
+            raise ValueError('Unknown instruction kind')
+        if type(priority) is not int or type(delay) is not int or delay<0:
+            raise ValueError('Integer priority and nonnegative activation delay required')
+        if ticks is not None and (type(ticks) is not int or ticks<1):
+            raise ValueError('Positive instruction lifetime required')
+        if kind=='avoid' and choice in ('idle','native:hold:current_commitments'):
+            raise ValueError('Cannot exclude the safe fallback')
+        old=row(c,'select actor,choice,kind,priority,issued_tick,activates_tick,expires_tick from sched_instructions where id=?',(id,))
         if old:
-            if (old[0],old[1],old[3]-old[2])!=(actor,choice,ticks):raise ValueError('Conflicting instruction ID')
-            return dict(id=id,actor=actor,choice=choice,expires_tick=old[3])
-        c.execute('insert into sched_instructions values(?,?,?,?,?,null)',(id,actor,choice,tick,tick+ticks))
-        return dict(id=id,actor=actor,choice=choice,expires_tick=tick+ticks)
+            lifetime=None if old[6] is None else old[6]-old[5]
+            if (old[0],old[1],old[2],old[3],old[5]-old[4],lifetime)!=(actor,choice,kind,priority,delay,ticks):
+                raise ValueError('Conflicting instruction ID')
+            return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=old[5],expires_tick=old[6])
+        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+            raise ValueError('Unknown or inactive character')
+        tick=self.clock(c);activation=tick+delay;expiry=None if ticks is None else activation+ticks
+        c.execute("""insert into sched_instructions
+            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick)
+            values(?,?,?,?,?,?,?,?)""",(id,actor,choice,kind,priority,tick,activation,expiry))
+        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry)
+
+    def cancel_instruction(self,c,id,actor):
+        instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
+        if instruction is None or instruction[0]!=actor:
+            raise ValueError('Unknown instruction for character')
+        tick=instruction[1] if instruction[1] is not None else self.clock(c)
+        c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
+        return dict(id=id,actor=actor,cancelled_tick=tick)
+
+    def native_choices(self,c,actor):
+        profile=row(c,"""select p.tier,p.forced_tier,p.forced_until_day from simulation_profiles p
+            join actors a on a.id=p.actor_id where p.actor_id=? and a.actor_type='character'
+            and a.status not in ('dead','deceased')""",(actor,))
+        if profile is None:raise ValueError('No native review profile for living character')
+        day,tick=divmod(self.clock(c),48)
+        tier=profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0]
+        _,candidates=native_decision_candidates(c,actor,tier,day)
+        return {'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates)}
 
     def register_action(self,c,action,actor,dc,*,choice=None):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
         instruction=None
-        if choice is None:
-            for candidate in c.execute('select id,choice from sched_instructions where actor=? and consumed_action is null and expires_tick>? order by issued_tick,id',(actor,tick)):
-                if candidate[1] in d['scores']:
-                    instruction=candidate[0];d['instruction']=instruction;d['selected']=selected=candidate[1];break
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
-            d['requested_choice']=choice;d['selected']=selected=choice
+            d['requested_choice']=choice
+        if 'scores' in d:
+            allowed,request=instruction_selection(c,actor,tick,d['scores'])
+            if request:
+                id,selected,kind=request
+                d['instruction']=id
+                if kind=='once':instruction=id
+            elif choice is not None and choice in allowed:
+                selected=choice
+            elif selected not in allowed:
+                selected=best_scored_action({key:d['scores'][key] for key in allowed})
+            d['selected']=selected
         if selected not in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel') and not selected.startswith(('verify:','survey:','work:','social:','news:exchange:')):
             raise ValueError(f'No action handler for {selected}')
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
@@ -257,6 +385,8 @@ class Scheduler(Loop):
 
     def complete_action(self,c,action,result):
         c.execute('update sched_actions set result=? where id=?',(dump(result),action))
+        if result.get('outcome',{}).get('status') in ('replan_next_day','invalidated'):
+            c.execute('update sched_instructions set consumed_action=null where consumed_action=?',(action,))
 
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         receipt=self.action_receipt(c,action,actor,dc,choice=choice)
@@ -394,7 +524,10 @@ def scheduler_cli(argv, factories, *, default_layer):
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
-    ins=s.add_parser('instruct');ins.add_argument('id');ins.add_argument('--actor',type=int,required=True);ins.add_argument('--choice',required=True);ins.add_argument('--ticks',type=int,required=True)
+    ins=s.add_parser('instruct');ins.add_argument('id');ins.add_argument('--actor',type=int,required=True);ins.add_argument('--choice',required=True);ins.add_argument('--ticks',type=int)
+    ins.add_argument('--kind',choices=('once','prefer','avoid'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0)
+    cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
+    native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -436,12 +569,22 @@ def scheduler_cli(argv, factories, *, default_layer):
             print(dump(result))
         return
     w=factories[layer](a.sources)
-    if a.cmd=='instruct':
+    if a.cmd in ('instruct','cancel-instruction'):
         with contextlib.closing(open_campaign()) as c, c:
             c.execute('begin immediate')
-            result=w.instruct(c,a.id,a.actor,a.choice,a.ticks)
+            result=(w.instruct(c,a.id,a.actor,a.choice,a.ticks,kind=a.kind,priority=a.priority,delay=a.delay)
+                    if a.cmd=='instruct' else w.cancel_instruction(c,a.id,a.actor))
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
+    if a.cmd=='native-choices':
+        with contextlib.closing(open_campaign()) as c:
+            c.execute('PRAGMA query_only=ON')
+            c.execute('begin')
+            state=digest(c)
+            result=w.native_choices(c,a.actor)
+            if digest(c)!=state:raise ValueError('Native choice discovery modified world state')
+            print(dump(result))
+        return
     if a.cmd=='choices':
         with contextlib.closing(open_campaign()) as c:
             if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):
