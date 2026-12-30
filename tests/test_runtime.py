@@ -841,6 +841,42 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(next_receipt['tick_after'], 48)
                 handler.assert_called_once()
 
+    def test_player_choice_replay_and_conflicts(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.sim=Mock()
+        scheduler.sim.current_day.side_effect=lambda db:scheduler.clock(db)//48
+        scheduler.decide=lambda db,actor:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}
+        scheduler.check=Mock()
+        scheduler.advance=lambda db,n:db.execute('update explore_clock set tick=tick+?',(n,))
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+                create table explore_minds(actor integer,payload text);
+                insert into explore_minds values(645,'{"needs":{}}');
+                insert into sched_roster values(645,40);
+                insert into sched_config values(1,645,'fixture');
+            """)
+            before=digest(c)
+            with self.assertRaisesRegex(ValueError,'not currently eligible'):
+                scheduler.step(c,'invalid',645,choice='teleport')
+            self.assertEqual(digest(c),before)
+            c.execute('SAVEPOINT replay')
+            receipt=scheduler.step(c,'player:1',645,choice='idle')
+            self.assertEqual(receipt['selected'],'idle')
+            self.assertEqual(receipt['tick_after'],41)
+            after=digest(c)
+            self.assertEqual(scheduler.step(c,'player:1',645,choice='idle'),receipt)
+            with self.assertRaisesRegex(ValueError,'conflicting duplicate choice'):
+                scheduler.step(c,'player:1',645,choice='sleep')
+            self.assertEqual(digest(c),after)
+            c.execute('ROLLBACK TO replay')
+            self.assertEqual(digest(c),before)
+            self.assertEqual(scheduler.step(c,'player:1',645,choice='idle'),receipt)
+            self.assertEqual(digest(c),after)
+            c.execute('RELEASE replay')
+
     def test_duplicate_receipt_rejects_conflicting_request_without_mutation(self):
         scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
