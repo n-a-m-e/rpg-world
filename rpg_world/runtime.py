@@ -494,6 +494,10 @@ class InstructionOperations:
         self.refresh_roster(c)
 
     def set_detail(self,c,actor,policy):
+        if isinstance(actor,dict):
+            if set(actor)=={'cohort'}:return self.set_collective_detail(c,actor['cohort'],policy)
+            if set(actor)=={'actor'}:actor=actor['actor']
+            else:raise ValueError('Unknown detail target')
         if policy not in ('aggregate','detailed','auto'):raise ValueError('Unknown detail policy')
         if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
         c.execute('savepoint set_detail_policy')
@@ -506,6 +510,25 @@ class InstructionOperations:
             c.execute('release set_detail_policy')
             raise
         c.execute('release set_detail_policy')
+        return result
+
+    def set_collective_detail(self,c,cohort,policy):
+        """Change identified members' detail without allocating anonymous identities."""
+        if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
+        if policy not in ('aggregate','detailed','auto'):raise ValueError('Unknown detail policy')
+        view=group_view(c,cohort)
+        c.execute('savepoint collective_detail')
+        try:
+            members=[a for a, in c.execute("""select m.actor_id from cohort_memberships m
+                join actors a on a.id=m.actor_id where m.cohort_id=? and m.membership_status='member'
+                and a.status not in ('dead','deceased','historical') order by m.actor_id""",(cohort,))]
+            results=[self.set_detail(c,actor,policy) for actor in members]
+            result=dict(target={'cohort':cohort},policy=policy,anonymous=view['anonymous'],members=results)
+        except BaseException:
+            c.execute('rollback to collective_detail')
+            c.execute('release collective_detail')
+            raise
+        c.execute('release collective_detail')
         return result
 
     def _set_resolved_detail(self,c,resolve,policy):
