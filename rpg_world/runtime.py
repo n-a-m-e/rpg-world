@@ -870,7 +870,7 @@ class Scheduler(Loop,InstructionOperations):
         for start,due,kind,instruction,execution in c.execute("""select a.started_tick,a.due_tick,a.kind,a.instruction,m.execution
             from sched_activities a join sched_collective_members m on m.instruction=a.instruction
             join sched_instructions i on i.id=m.execution
-            where a.cohort=? and m.actor=? and a.due_tick<=? and i.kind='once'
+            where a.cohort=? and m.actor=? and a.due_tick<=? and a.status='completed' and i.kind='once'
             and i.consumed_action is null order by a.started_tick,a.instruction""",(cohort,actor,tick)).fetchall():
             action=f'cohort-completed:{cohort}:{start}:{actor}'
             decision=dict(selected=kind,instruction=execution,collective_origin=instruction,
@@ -885,7 +885,7 @@ class Scheduler(Loop,InstructionOperations):
         if not schema_installed(c,'sched_activities'):return
         tick=self.clock(c)
         activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_activities
-            where cohort=? and started_tick<=? and due_tick>? order by started_tick desc limit 1""",(cohort,tick,tick))
+            where cohort=? and status='running' and kind='sleep' and started_tick<=? and due_tick>? order by started_tick desc limit 1""",(cohort,tick,tick))
         if activity is None:return
         start,due,kind,instruction=activity
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
