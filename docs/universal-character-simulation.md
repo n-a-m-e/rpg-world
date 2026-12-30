@@ -161,3 +161,10 @@ by ID, and no species is inferred from a profession or unrecognized subtype.
 Existing native actors with no biological mapping or mind retain native
 reviews; configuring the opening world's missing biological taxonomy and
 resource access is still required for universal subday participation.
+
+Active native actor travel now occupies the character without creating per-tick
+specialist idle receipts. Caerness owns the route, segment due date and arrival;
+the shared frontier keeps needs progressing and schedules other characters.
+Explicit travel cancellation remains a feasible instruction. Local activities
+are interrupted if native travel starts while they are running. Stalled travel
+is not treated as moving; residents at a stop may satisfy available local needs.

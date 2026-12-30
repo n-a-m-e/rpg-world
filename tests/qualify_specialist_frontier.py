@@ -58,6 +58,7 @@ def qualify(sources,opening,destination):
         opening_commit=commit_world_tick(c)
         initial=digest(c)
         def run():
+            native_before=val(c,'select count(*) from decisions where actor_id not in (?,?)',actors)
             c.execute('begin immediate')
             for actor in actors:scheduler.instruct(c,f'stay:{actor}',actor,ticks=336,kind='stay',location=location)
             # Eight hours sleeping concurrently with ordinary autonomous
@@ -72,6 +73,8 @@ def qualify(sources,opening,destination):
                     assert within_location(c,val(c,'select current_location_id from actors where id=?',(actor,)),location)
                 if (offset+1)%48==0:commit_world_tick(c)
                 else:c.commit()
+            assert val(c,'select count(*) from decisions where actor_id not in (?,?)',actors)>native_before
+            assert val(c,'select count(*) from sched_clock_events')==7
             for actor in actors:
                 counts=dict(c.execute("select kind,count(*) from sched_activities where actor=? and status='completed' group by kind",(actor,)))
                 assert counts.get('sleep',0)>0 and counts.get('meal',0)>0,(actor,counts)
@@ -207,6 +210,31 @@ def qualify(sources,opening,destination):
         assert set(actor_mind(c,creatures['ogre'])['needs'])=={'hunger','fatigue'}
         assert_database_integrity(c)
         print('PASS one scheduler, instructions and native identity for differently configured human, animal and monster')
+        commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'specialist_native_travel')==tick
+        c.execute('begin immediate')
+        traveler,sleeper=actors
+        from engine import ecology
+        destination=None
+        for target, in c.execute("""select case when from_location_id=? then to_location_id else from_location_id end
+                from travel_routes where (from_location_id=? or (bidirectional=1 and to_location_id=?))
+                and status in ('open','restricted') order by id""",(location,location,location)):
+            if ecology.find_route_path(c,location,target,day=day):
+                destination=target;break
+        assert destination is not None
+        plan=ecology.start_travel(c,'actor',traveler,destination)
+        scheduler.instruct(c,'simultaneous-sleep',sleeper,'sleep',16,priority=100)
+        c.commit()
+        for _ in range(16):
+            c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        assert scheduler.clock(c)==tick+16
+        assert val(c,'select status from travel_plans where id=?',(plan,))=='active'
+        assert val(c,'select count(*) from sched_activities where actor=?',(traveler,))==0
+        assert actor_mind(c,traveler)['needs']['hunger']>40
+        assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='completed'",(sleeper,))==1
+        assert_database_integrity(c)
+        print('PASS native travel occupies one character concurrently with another sleeping on the shared clock')
+
 
 
 

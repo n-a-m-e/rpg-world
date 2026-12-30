@@ -66,7 +66,7 @@ def allowed_activity(c,actor,activity):
     hold/idle are always available; capability entries may name an exact
     candidate or its activity family (the prefix before the first colon).
     """
-    if activity in ('idle','native:hold:current_commitments'):return True
+    if activity in ('idle','native:hold:current_commitments','travel:cancel'):return True
     if not schema_installed(c,'sched_actor_biology'):return True
     model=row(c,'select model from sched_actor_biology where actor=?',(actor,))
     if model is None:return True
@@ -80,6 +80,13 @@ def capability_decision(c,actor,decision):
     if not scores:raise ValueError('No feasible activity, including the safe fallback')
     selected=decision.get('selected') if decision.get('selected') in scores else best_scored_action(scores)
     return {**decision,'scores':scores,'selected':selected}
+
+
+def active_native_travel(c,actor):
+    """Native travel is already a persistent activity, not a second clock."""
+    if not schema_installed(c,'travel_plans'):return None
+    return row(c,"""select id from travel_plans where subject_kind='actor'
+        and subject_id=? and status='active' order by id limit 1""",(actor,))
 
 
 def same_meal_intention(start, current):
@@ -352,6 +359,9 @@ class InstructionOperations:
                 own=envelope['actor']
                 result['self_state']={k:own.get(k) for k in ('id','name','subtype','current_location_id','current_name','home_name','status')}
                 result['resources']=envelope['resources']
+                result['travel']=[dict(r) for r in c.execute("""select id,status,origin_location_id,destination_location_id,
+                    current_location_id,segment_due_day,next_review_day from travel_plans where subject_kind='actor' and subject_id=?
+                    and status in ('active','stalled') order by id""",(actor,))]
                 result['possessions']=[dict(r) for r in c.execute("""select id,name,item_type,quantity from possessions
                     where holder_actor_id=? and status='held' order by id""",(actor,))]
                 result['goals']=[{k:g.get(k) for k in ('id','description','priority','progress','status','target_day')} for g in envelope['goals']]
@@ -526,18 +536,31 @@ class Scheduler(Loop,InstructionOperations):
         if not c.in_transaction:raise ValueError('Simulation tick requires a transaction')
         tick=self.clock(c)
         self.refresh_roster(c)
+        if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
+            enforce_stay_constraints(c,tick)
         self.prepare_frontier(c)
-        for action,actor,start in c.execute("""select action,actor,started_tick from sched_activities
-                where status='running' and kind='sleep' order by actor""").fetchall():
-            if row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)) and urgent_choice(capability_decision(c,actor,self.decide(c,actor))):
+        for action,actor,start,kind in c.execute("""select action,actor,started_tick,kind from sched_activities
+                where status='running' order by actor""").fetchall():
+            reason=None
+            if kind!='travel:cancel' and active_native_travel(c,actor):
+                reason='native travel occupied character'
+            elif kind=='sleep' and row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)) and urgent_choice(capability_decision(c,actor,self.decide(c,actor))):
+                reason='urgent feasible food action'
+            if reason:
                 c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
-                self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected='sleep',tick_before=start,tick_after=tick,
-                    native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':'urgent feasible food action','duration':tick-start},
+                self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=tick,
+                    native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':reason,'duration':tick-start},
                     needs=actor_mind(c,actor)['needs']))
         for actor, in c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
                 where a.status not in ('dead','deceased') and not exists
                 (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
                 order by r.actor""").fetchall():
+            if active_native_travel(c,actor):
+                # Native ecology owns direction, duration and progress. Do not
+                # create one idle receipt per transit tick. A cancellation
+                # instruction can still use the common activity entry point.
+                _,request=instruction_selection(c,actor,tick,{'travel:cancel'})
+                if request is None:continue
             action=f'frontier:{tick}:{actor}'
             actor,d,_,selected=self.register_action(c,action,actor,12)
             if selected in ('sleep','family'):duration=self.waking_duration(c,actor,selected)
@@ -556,8 +579,8 @@ class Scheduler(Loop,InstructionOperations):
             action,actor,kind,start,due,location=activity
             current=actor_location(c,actor)
             alive=row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,))
-            if not alive or current!=location:
-                outcome={'status':'interrupted','reason':'death or native location changed'}
+            if not alive or current!=location or (kind!='travel:cancel' and active_native_travel(c,actor)):
+                outcome={'status':'interrupted','reason':'death, native travel or native location changed'}
             elif now<due:
                 continue
             elif kind in ('sleep','idle'):
@@ -676,6 +699,9 @@ class Scheduler(Loop,InstructionOperations):
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
+        if active_native_travel(c,actor):
+            scores={k:v for k,v in scores.items() if k in ('idle','travel:cancel')}
+            selected='idle'
         return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
