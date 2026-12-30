@@ -98,7 +98,11 @@ jobs:
               c.execute("SELECT dolt_checkout('cli_replay')").fetchone()
               assert digest(c)==initial
               c.close()
+              assert cli("--timeline","cli_replay","checkpoint")["commit"]==first
+              assert cli("--timeline","replay","checkpoint")["commit"]==replayed
+              assert cli("--timeline","main","checkpoint")["commit"]==second
               print("Independent CLI checkpoint and rollback PASS")
+              print("Independent timeline isolation PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
