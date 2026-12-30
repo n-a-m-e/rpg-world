@@ -189,6 +189,20 @@ def commit_world_tick(c):
     return commit
 
 
+def restore_sequence_allocators(c):
+    """Rebind DoltLite allocators to the checked-out SQLite sequence state."""
+    if not schema_installed(c,'sqlite_sequence'):
+        return
+    tables=c.execute("SELECT name FROM sqlite_master WHERE type='table' AND upper(sql) LIKE '%AUTOINCREMENT%' ORDER BY name").fetchall()
+    for (name,) in tables:
+        saved=row(c,"SELECT seq FROM sqlite_sequence WHERE name=?",(name,))
+        if saved is None:
+            c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES(?,0)",(name,))
+        else:
+            c.execute("UPDATE sqlite_sequence SET seq=? WHERE name=?",(saved[0],name))
+    c.commit()
+
+
 def branch_world_tick(c, commit, branch):
     """Restore a committed tick on a new branch, preserving the original timeline."""
     if c.in_transaction:
@@ -197,6 +211,7 @@ def branch_world_tick(c, commit, branch):
         raise ValueError("Commit and branch are required")
     val(c,"SELECT dolt_branch(?,?)",(branch,commit))
     val(c,"SELECT dolt_checkout(?)",(branch,))
+    restore_sequence_allocators(c)
     day,tick=exploration_time(c)
     if val(c,"SELECT current_day FROM world_state WHERE id=1") != day:
         raise ValueError("Restored clocks disagree")

@@ -347,7 +347,7 @@ jobs:
           import doltlite
           import sqlite3,os,pathlib,hashlib,sys
           sys.path.insert(0,os.environ['GITHUB_WORKSPACE'])
-          from rpg_world.state import install_world_clock
+          from rpg_world.state import install_world_clock,restore_sequence_allocators
           db=sqlite3.connect(os.environ["CAERNESS_DB_PATH"])
           db.executescript(pathlib.Path(os.environ["CAERNESS_IMPORT_SQL"]).read_text())
           db.close()
@@ -398,6 +398,7 @@ jobs:
               restored=table_digests()
               print("Rollback changed tables",sorted(k for k in initial_tables.keys()|restored.keys() if initial_tables.get(k)!=restored.get(k)),flush=True)
               assert logical_digest()==initial,"Opening state differs after checkout"
+              restore_sequence_allocators(c)
               advance_world_day()
               c.commit()
               assert current_day(c)==start+1
