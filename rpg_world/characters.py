@@ -486,7 +486,7 @@ def observe_result(memory,signature,outcome,valence,*,delay=1.,event_type='socia
                           outcome_signature=outcome,outcome_valence=valence,delta_seconds=delay)
 
 
-def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=()):
+def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None):
     """Advance integrated actors' need projections once for elapsed native ticks."""
     import json
     sleepers=set(sleep_actors)
@@ -494,7 +494,9 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     for actor,raw in c.execute('select actor,payload from explore_minds order by actor').fetchall():
         if actor==skip_actor:continue
         character=json.loads(raw)
-        (sleep if sleep is not None and actor in sleepers else awake)(character,ticks/2)
+        sleeping=sleep is not None and actor in sleepers
+        scale=(rates or {}).get(actor,(1,1))[int(sleeping)]
+        (sleep if sleeping else awake)(character,ticks/2*scale)
         persist_actor_mind(c,actor,character)
 
 

@@ -171,6 +171,37 @@ def qualify(sources,opening,destination):
                        (actor,f'eat:{apples[actor]}'))==1
         assert_database_integrity(c)
         print('PASS two equivalent characters eat only their own native possessions autonomously or by instruction')
+        commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'specialist_biology')==tick
+        c.execute('begin immediate')
+        creatures={}
+        # These are illustrative configured parameters, not claims about
+        # real-world biology. The implementation never branches on species.
+        for model,awake,recovery,duration in [('human',1,1,1),('wolf',2,1,.5),('ogre',.5,.5,1.5)]:
+            actor=c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
+                values(?,'character',?,?,'active')""",(f'Qualification {model}',model,location)).lastrowid
+            c.execute("""insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day)
+                values(?,'ACTIVE',1,?)""",(actor,day+1))
+            scheduler.define_biology(c,model,awake_scale=awake,sleep_scale=recovery,sleep_duration_scale=duration,
+                capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'])
+            scheduler.bind_biology(c,actor,model,initial_needs={'hunger':20,'fatigue':80,'social':0,
+                'training_drive':0,'family_responsibility':0})
+            scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
+            creatures[model]=actor
+        c.commit()
+        for _ in range(8):
+            c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        for model,duration in [('human',16),('wolf',8),('ogre',24)]:
+            actor=creatures[model]
+            activity=c.execute("select kind,started_tick,due_tick,status from sched_activities where actor=?",(actor,)).fetchone()
+            assert tuple(activity)==('sleep',tick,tick+duration,'completed' if duration==8 else 'running'),(model,tuple(activity))
+            assert scheduler.accounts(c).get(actor) is None
+        assert actor_mind(c,creatures['human'])['needs']['fatigue']==40
+        assert actor_mind(c,creatures['wolf'])['needs']['fatigue']==40
+        assert actor_mind(c,creatures['ogre'])['needs']['fatigue']==60
+        assert_database_integrity(c)
+        print('PASS one scheduler, instructions and native identity for differently configured human, animal and monster')
+
 
 
 

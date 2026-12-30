@@ -12,6 +12,13 @@ from .upstream import source
 from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
+create table if not exists sched_biology(
+    id text primary key, awake_scale real not null check(awake_scale>0),
+    sleep_scale real not null check(sleep_scale>0), sleep_duration_scale real not null check(sleep_duration_scale>0));
+create table if not exists sched_biology_capabilities(
+    model text references sched_biology(id), activity text not null, primary key(model,activity));
+create table if not exists sched_actor_biology(
+    actor integer primary key references actors(id), model text not null references sched_biology(id));
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
 create table if not exists sched_config(id integer primary key check(id=1),next_actor integer references actors(id),parent_checksum text not null);
 create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
@@ -48,6 +55,29 @@ create table if not exists sched_economy_journal(action text references sched_ac
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
 """
+def allowed_activity(c,actor,activity):
+    """Only an explicit capability can limit a configured biology model.
+
+    Unconfigured native actors retain their native candidate providers. Safe
+    hold/idle are always available; capability entries may name an exact
+    candidate or its activity family (the prefix before the first colon).
+    """
+    if activity in ('idle','native:hold:current_commitments'):return True
+    if not schema_installed(c,'sched_actor_biology'):return True
+    model=row(c,'select model from sched_actor_biology where actor=?',(actor,))
+    if model is None:return True
+    return row(c,'select 1 from sched_biology_capabilities where model=? and activity in (?,?)',
+               (model[0],activity,activity.split(':',1)[0])) is not None
+
+
+def capability_decision(c,actor,decision):
+    if 'scores' not in decision:return decision
+    scores={key:score for key,score in decision['scores'].items() if allowed_activity(c,actor,key)}
+    if not scores:raise ValueError('No feasible activity, including the safe fallback')
+    selected=decision['selected'] if decision['selected'] in scores else best_scored_action(scores)
+    return {**decision,'scores':scores,'selected':selected}
+
+
 def same_meal_intention(start, current):
     """Compare executable recipe steps, not forecasts of changing conditions.
 
@@ -181,13 +211,14 @@ def native_instruction_decision(c, actor, tier, day, original):
         return original(c,actor,tier,day)
     busy=row(c,"""select 1 from sched_activities where actor=? and status='running'
         and kind<>'idle' and started_tick<? and due_tick>=?""",(actor,day*48,day*48))
-    if not busy and not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
+    modelled=row(c,'select 1 from sched_actor_biology where actor=?',(actor,))
+    if not busy and not modelled and not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and consumed_action is null and consumed_decision is null""",(actor,day*48,day*48)):
         return original(c,actor,tier,day)
     from engine import decisions, decision_runtime
     envelope,candidates=native_decision_candidates(c,actor,tier,day)
-    keys={'native:'+x.key:x for x in candidates}
+    keys={'native:'+x.key:x for x in candidates if allowed_activity(c,actor,'native:'+x.key)}
     allowed,request=instruction_selection(c,actor,day*48,keys)
     feasible=[candidate for key,candidate in keys.items() if key in allowed]
     if busy:
@@ -218,7 +249,7 @@ def advance_native_with_instructions(simulation,c,day):
             and cancelled_tick is null and consumed_action is null and consumed_decision is null limit 1""",(day*48,day*48))
     occupied=row(c,"""select 1 from sched_activities where status='running' and kind<>'idle'
         and started_tick<? and due_tick>=? limit 1""",(day*48,day*48))
-    if pending or occupied:
+    if pending or occupied or row(c,'select 1 from sched_actor_biology limit 1'):
         original=simulation.decide_actor
         def select(db,actor,tier,date):
             return native_instruction_decision(db,actor,tier,date,original)
@@ -312,7 +343,7 @@ class InstructionOperations:
         c.execute('savepoint native_choice_projection')
         try:
             envelope,candidates=native_decision_candidates(c,actor,tier,day)
-            result={'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates)}
+            result={'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates if allowed_activity(c,actor,'native:'+x.key))}
             if view:
                 own=envelope['actor']
                 result['self_state']={k:own.get(k) for k in ('id','name','subtype','current_location_id','current_name','home_name','status')}
@@ -381,6 +412,34 @@ class Scheduler(Loop,InstructionOperations):
             and not exists(select 1 from sched_roster r where r.actor=m.actor)
             order by m.actor""",(self.clock(c),))
 
+    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,capabilities=()):
+        """Configure a species or individual biology; no actor ownership distinction."""
+        import math
+        rates=(awake_scale,sleep_scale,sleep_duration_scale)
+        if not isinstance(id,str) or not id or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in rates):
+            raise ValueError('Biology rates must be finite and positive')
+        caps=sorted(set(capabilities))
+        if any(not isinstance(x,str) or not x for x in caps):raise ValueError('Invalid activity capability')
+        c.execute('insert into sched_biology values(?,?,?,?)',(id,*rates))
+        c.executemany('insert into sched_biology_capabilities values(?,?)',[(id,x) for x in caps])
+
+    def bind_biology(self,c,actor,model,*,initial_needs=None):
+        """Bind a native identity to configurable needs without granting possessions."""
+        import math
+        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+            raise ValueError('Unknown or inactive character')
+        if not row(c,'select 1 from sched_biology where id=?',(model,)):raise ValueError('Unknown biology')
+        if row(c,'select 1 from explore_minds where actor=?',(actor,)):
+            if initial_needs is not None:raise ValueError('Cannot overwrite existing character needs')
+        else:
+            required={'hunger','fatigue','social','family_responsibility','training_drive'}
+            if not isinstance(initial_needs,dict) or not required.issubset(initial_needs) or any(
+                    type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values()):
+                raise ValueError('New mind requires explicit bounded initial needs')
+            c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':initial_needs,
+                'traits':{},'activity_preferences':{},'recent_actions':[]})))
+        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
+
     def bind_account(self,c,actor,enterprise,food_good):
         """Link an existing native account without granting cash or inventory."""
         if not row(c,'select 1 from sched_roster where actor=?',(actor,)):
@@ -427,7 +486,11 @@ class Scheduler(Loop,InstructionOperations):
         with contextlib.redirect_stdout(io.StringIO()):
              # Aevum accepts whole hours; only its duration is projected.
             result=self.resolve_action({'day':tick//48,'hour':tick%48//2},mind,request)
-        duration=result['duration_hours']*2
+        scale=1
+        if kind=='sleep':
+            model=row(c,'select b.sleep_duration_scale from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
+            if model is not None:scale=model[0]
+        duration=result['duration_hours']*2*scale
         if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
         return int(duration)
 
@@ -444,7 +507,7 @@ class Scheduler(Loop,InstructionOperations):
         self.prepare_frontier(c)
         for action,actor,start in c.execute("""select action,actor,started_tick from sched_activities
                 where status='running' and kind='sleep' order by actor""").fetchall():
-            if row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)) and urgent_choice(self.decide(c,actor)):
+            if row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)) and urgent_choice(capability_decision(c,actor,self.decide(c,actor))):
                 c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
                 self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected='sleep',tick_before=start,tick_after=tick,
                     native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':'urgent feasible food action','duration':tick-start},
@@ -481,7 +544,7 @@ class Scheduler(Loop,InstructionOperations):
                 # Revalidate at completion; earlier actors' committed allocations
                 # take precedence in deterministic actor order.
                 d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
-                fresh=self.decide(c,actor)
+                fresh=capability_decision(c,actor,self.decide(c,actor))
                 fresh['selected']=kind
                 if kind not in fresh['scores']:
                     outcome={'status':'invalidated','reason':'activity no longer feasible'}
@@ -532,7 +595,8 @@ class Scheduler(Loop,InstructionOperations):
         c.execute('update explore_clock set tick=?',(new,))
         sleep_actors={a for a, in c.execute("""select actor from sched_activities
             where status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
-        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors)
+        rates={a:(awake,sleep) for a,awake,sleep in c.execute('select a.actor,b.awake_scale,b.sleep_scale from sched_actor_biology a join sched_biology b on b.id=a.model order by a.actor')}
+        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates)
         c.execute('update sched_roster set observed_tick=?',(new,))
         synchronize_native_goals(c,new)
         enforce_stay_constraints(c,new)
@@ -590,7 +654,7 @@ class Scheduler(Loop,InstructionOperations):
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
-        return dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
+        return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
     def consume_possession(self,c,action,actor,item,duration):
@@ -699,7 +763,7 @@ class Scheduler(Loop,InstructionOperations):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         if actor is None:actor=val(c,'select min(actor) from sched_roster')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
-        d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
+        d=capability_decision(c,actor,self.decide(c,actor));d['dc']=dc;tick=self.clock(c);selected=d['selected']
         def supported(key):
             return (key in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel')
                     or key.startswith(('eat:','verify:','survey:','work:','social:','news:exchange:')))
@@ -963,7 +1027,7 @@ def scheduler_cli(argv, factories, *, default_layer):
                     p.error(f'Use {later} for this campaign; {layer} CLI is disabled.')
                 w=factories[layer](a.sources)
                 c.execute('PRAGMA query_only=ON')
-                decision=w.decide(c,a.actor)
+                decision=capability_decision(c,a.actor,w.decide(c,a.actor))
                 result={'actor':a.actor,'tick':decision['tick'],'state':state,
                     'actions':sorted(set(decision['scores'])|set(native['actions'] if native else ()))}
                 if a.scene:
