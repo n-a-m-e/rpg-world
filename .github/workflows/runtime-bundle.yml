@@ -218,6 +218,36 @@ jobs:
           (root/"dependency-status.txt").write_text("\n".join(report)+"\n")
           print("\n".join(report))
           PY
+      - name: Consolidate identical offline wheels
+        run: |
+          python - <<'PY'
+          import hashlib,pathlib
+          root=pathlib.Path("bundle")
+          shared=root/"wheelhouse"
+          count=0
+          saved=0
+          for wheel in sorted((root/"engine-dependencies").glob("*/wheelhouse/*.whl")):
+              dest=shared/wheel.name
+              if dest.exists():
+                  assert hashlib.file_digest(wheel.open("rb"),"sha256").digest()==hashlib.file_digest(dest.open("rb"),"sha256").digest(), wheel.name
+                  saved+=wheel.stat().st_size
+              else:
+                  wheel.replace(dest)
+              wheel.unlink(missing_ok=True)
+              count+=1
+          print("Consolidated wheels:",count,"duplicate bytes removed:",saved)
+          PY
+          python - <<'PY'
+          import pathlib,subprocess,sys,tempfile
+          root=pathlib.Path("bundle").resolve()
+          for lock in sorted((root/"engine-dependencies").glob("*/resolved.txt")):
+              with tempfile.TemporaryDirectory() as tmp:
+                  subprocess.run([sys.executable,"-m","venv",tmp],check=True)
+                  py=str(pathlib.Path(tmp)/"bin/python")
+                  subprocess.run([py,"-m","pip","install","--no-index","--find-links",str(root/"wheelhouse"),"-r",str(lock)],check=True)
+                  subprocess.run([py,"-m","pip","check"],check=True)
+                  print("Shared wheelhouse verified:",lock.parent.name,flush=True)
+          PY
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
