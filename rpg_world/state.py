@@ -120,8 +120,21 @@ def gameplay_digest(c, *, audit_tables=AUDIT_TABLES):
 
 
 
+def install_world_clock(c, tick):
+    """Bind SQL CURRENT_TIMESTAMP to an explicit half-hour simulation tick."""
+    from datetime import datetime, timedelta
+    if type(tick) is not int or tick < 0:
+        raise ValueError("World tick must be a nonnegative integer")
+    stamp = (datetime(2000, 1, 1) + timedelta(minutes=30*tick)).strftime("%Y-%m-%d %H:%M:%S")
+    c.create_function("current_timestamp", 0, lambda: stamp, deterministic=True)
+    if val(c, "SELECT CURRENT_TIMESTAMP") != stamp:
+        raise RuntimeError("SQLite world clock override failed")
+    return stamp
+
+
 def advance_native_day(simulation, c, expected_day):
     """Advance Caerness once and verify its calendar; caller owns the transaction."""
+    install_world_clock(c, expected_day * 48)
     events = simulation.advance_connection(c, 1)
     assert simulation.current_day(c) == expected_day
     return events
