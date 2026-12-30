@@ -209,6 +209,8 @@ def branch_world_tick(c, commit, branch):
         raise ValueError("Finish the simulation transaction before branching")
     if not isinstance(commit,str) or not commit or not isinstance(branch,str) or not branch:
         raise ValueError("Commit and branch are required")
+    if row(c,"SELECT table_name FROM dolt_status LIMIT 1") is not None:
+        raise ValueError("Checkpoint pending world changes before branching")
     val(c,"SELECT dolt_branch(?,?)",(branch,commit))
     val(c,"SELECT dolt_checkout(?)",(branch,))
     restore_sequence_allocators(c)

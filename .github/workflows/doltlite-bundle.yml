@@ -67,6 +67,15 @@ jobs:
               assert first != second
               assert world_tick_commit(c,0)==first
               assert world_tick_commit(c,1)==second
+              c.execute("UPDATE actor SET health=79")
+              try:
+                  rollback_world_tick(c,0,"dirty")
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Dirty working state was allowed to branch")
+              assert c.execute("SELECT health FROM actor").fetchone()[0]==79
+              c.execute("UPDATE actor SET health=80")
               assert rollback_world_tick(c,0,"replay")==0
               assert digest(c)==initial
               _,replayed=checkpointed_tick(c,advance)
