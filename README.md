@@ -2,6 +2,15 @@
 
 Python-only integration of Caerness and specialist RPG engines using a shared headless runtime. The objective is the smallest maintainable repository that delivers the fullest possible simulation.
 
+## Primary goals
+
+- APSW-first SQLite persistence and reversible changesets.
+- Relational state with as little JSON as practical.
+- Deterministic simulation and independently verifiable replay.
+- Complete per-tick rollback, forward restoration and branching.
+
+These are architectural targets, not claims of completed implementation. See [development policy](AGENTS.md) for acceptance requirements.
+
 - `rpg_world/`: 12 canonical runtime Python files.
 - `configuration/`: engine registry and dependency locks.
 - `tests/`: routine tests and opt-in native verification scenarios.
