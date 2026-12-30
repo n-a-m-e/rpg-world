@@ -16,6 +16,7 @@ create table if not exists sched_roster(actor integer primary key references act
 create table if not exists sched_config(id integer primary key check(id=1),next_actor integer references actors(id),parent_checksum text not null);
 create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
 create table if not exists sched_actions(id text primary key,actor integer references actors(id),tick_before integer,decision text not null,result text);
+create table if not exists sched_instructions(id text primary key,actor integer not null references sched_roster(actor),choice text not null,issued_tick integer not null,expires_tick integer not null,consumed_action text references sched_actions(id),check(expires_tick>issued_tick));
 create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
@@ -224,16 +225,34 @@ class Scheduler(Loop):
             return json.loads(old[2])
         return None
 
+    def instruct(self,c,id,actor,choice,ticks):
+        """Queue a character instruction without advancing time or replacing autonomy."""
+        if type(ticks) is not int or ticks<1:raise ValueError('Positive instruction lifetime required')
+        if not row(c,'select 1 from sched_roster where actor=?',(actor,)):raise ValueError('Unknown scheduled character')
+        tick=self.clock(c)
+        old=row(c,'select actor,choice,issued_tick,expires_tick from sched_instructions where id=?',(id,))
+        if old:
+            if (old[0],old[1],old[3]-old[2])!=(actor,choice,ticks):raise ValueError('Conflicting instruction ID')
+            return dict(id=id,actor=actor,choice=choice,expires_tick=old[3])
+        c.execute('insert into sched_instructions values(?,?,?,?,?,null)',(id,actor,choice,tick,tick+ticks))
+        return dict(id=id,actor=actor,choice=choice,expires_tick=tick+ticks)
+
     def register_action(self,c,action,actor,dc,*,choice=None):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
+        instruction=None
+        if choice is None:
+            for candidate in c.execute('select id,choice from sched_instructions where actor=? and consumed_action is null and expires_tick>? order by issued_tick,id',(actor,tick)):
+                if candidate[1] in d['scores']:
+                    instruction=candidate[0];d['instruction']=instruction;d['selected']=selected=candidate[1];break
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
             d['requested_choice']=choice;d['selected']=selected=choice
         if selected not in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel') and not selected.startswith(('verify:','survey:','work:','social:','news:exchange:')):
             raise ValueError(f'No action handler for {selected}')
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
+        if instruction is not None:c.execute('update sched_instructions set consumed_action=? where id=?',(action,instruction))
         return actor,d,tick,selected
 
     def complete_action(self,c,action,result):
@@ -375,6 +394,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
+    ins=s.add_parser('instruct');ins.add_argument('id');ins.add_argument('--actor',type=int,required=True);ins.add_argument('--choice',required=True);ins.add_argument('--ticks',type=int,required=True)
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -416,6 +436,12 @@ def scheduler_cli(argv, factories, *, default_layer):
             print(dump(result))
         return
     w=factories[layer](a.sources)
+    if a.cmd=='instruct':
+        with contextlib.closing(open_campaign()) as c, c:
+            c.execute('begin immediate')
+            result=w.instruct(c,a.id,a.actor,a.choice,a.ticks)
+            if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
+        print(dump(result));return
     if a.cmd=='choices':
         with contextlib.closing(open_campaign()) as c:
             if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):

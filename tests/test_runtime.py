@@ -888,6 +888,26 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(next_receipt['tick_after'], 48)
                 handler.assert_called_once()
 
+    def test_character_instruction_replay_and_expiry(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"create table explore_clock(tick integer);insert into explore_clock values(40);insert into sched_roster values(645,40);insert into sched_roster values(142,40);insert into sched_config values(1,645,'fixture');")
+            scheduler.instruct(c,'one',645,'idle',5)
+            scheduler.instruct(c,'two',142,'idle',1)
+            before=digest(c)
+            c.execute('savepoint replay')
+            self.assertEqual(scheduler.register_action(c,'a',645,12)[3],'idle')
+            self.assertEqual(scheduler.register_action(c,'b',645,12)[3],'sleep')
+            c.execute('update explore_clock set tick=41')
+            self.assertEqual(scheduler.register_action(c,'c',142,12)[3],'sleep')
+            after=digest(c)
+            c.execute('rollback to replay')
+            self.assertEqual(digest(c),before)
+            scheduler.register_action(c,'a',645,12);scheduler.register_action(c,'b',645,12)
+            c.execute('update explore_clock set tick=41');scheduler.register_action(c,'c',142,12)
+            self.assertEqual(digest(c),after)
+
     def test_player_choice_replay_and_conflicts(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.sim=Mock()
