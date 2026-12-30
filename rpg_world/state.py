@@ -203,6 +203,7 @@ def restore_sequence_allocators(c):
         saved=row(c,"SELECT seq FROM sqlite_sequence WHERE name=?",(name,))
         if saved is None:
             c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES(?,0)",(name,))
+            c.execute("DELETE FROM sqlite_sequence WHERE name=?",(name,))
         else:
             c.execute("UPDATE sqlite_sequence SET seq=? WHERE name=?",(saved[0],name))
     c.commit()
