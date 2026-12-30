@@ -1025,6 +1025,21 @@ class Scheduler(Loop,InstructionOperations):
         if cache is not None and len(cache)<4096:cache[key]=dict(scores)
         return scores
 
+    def finish_collective_activities(self,c,tick):
+        for action,cohort,kind,due in c.execute("""select action,cohort,kind,due_tick from sched_activities
+            where cohort is not null and status='running' and due_tick<=? order by due_tick,cohort""",(tick,)).fetchall():
+            status='completed'
+            if kind.startswith('eat:'):
+                item=int(kind.split(':',1)[1])
+                food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
+                if food is None or self.debit_food_possession(c,item,food['owner'],food['portions']) is None:
+                    status='invalidated'
+                else:
+                    needs=json.loads(val(c,'select payload from sched_group_needs where cohort=?',(cohort,)))
+                    if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
+                    c.execute('update sched_group_needs set payload=? where cohort=?',(dump(needs),cohort))
+            c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,due,action))
+
     def start_collective_activities(self,c,tick):
         """Schedule supported anonymous actions on the common frontier."""
         if not schema_installed(c,'sched_activities'):return
@@ -1039,13 +1054,18 @@ class Scheduler(Loop,InstructionOperations):
             actions=self.basic_activity_candidates(needs)
             if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
                 actions=[a for a in actions if a['name']!='sleep']
+            food=self.collective_food_candidates(c,cohort) if needs.get('hunger',0)>=15 else []
+            if food and row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('eat','*')",(model,)):
+                actions.extend(dict(name=f"eat:{f['item']}",action_type='eat',
+                    satisfies={'hunger':self.recovery['consume'][1]}) for f in food)
             scores=self.score_activity_candidates(c,mind,actions,threshold)
             allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores)
             id=None
             if request is not None:id,kind,mode=request
             else:kind=best_scored_action({key:scores[key] for key in allowed})
-            if kind!='sleep':continue
-            duration=self.activity_duration(c,mind,kind,scale)
+            if kind=='sleep':duration=self.activity_duration(c,mind,kind,scale)
+            elif kind.startswith('eat:'):duration=self.activity_duration(c,mind,'eat')
+            else:continue
             action=f'cohort:{cohort}:{tick}'
             c.execute("""insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,start_location,status)
                 values(?,?,?,?,?,?,?,'running')""",(action,cohort,id,kind,tick,tick+duration,group_view(c,cohort)['location_id']))
@@ -1208,7 +1228,7 @@ class Scheduler(Loop,InstructionOperations):
         if n:
             advance_group_needs(c,old,new,self.api.apply_awake_need_drift,self.sleep)
             advance_groups(c,new)
-            c.execute("update sched_activities set status='completed',finished_tick=due_tick where cohort is not null and status='running' and due_tick<=?",(new,))
+            self.finish_collective_activities(c,new)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
