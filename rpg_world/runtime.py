@@ -1220,7 +1220,10 @@ class Scheduler(Loop,InstructionOperations):
                 from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
                 where x.status='running' order by x.actor""").fetchall():
-            reason=activity_interruption(kind,alive=bool(alive),travel=bool(travel),hunger=hunger,
+            cancelled=row(c,"""select 1 from sched_actions a join sched_instructions i
+                on i.id=json_extract(a.decision,'$.instruction')
+                where a.id=? and (i.cancelled_tick<=? or i.interrupted_tick<=?)""",(action,tick,tick))
+            reason=activity_interruption(kind,alive=bool(alive),cancelled=bool(cancelled),travel=bool(travel),hunger=hunger,
                 food_feasible=lambda:actor in urgent_food and urgent_choice(capability_decision(c,actor,self.decide(c,actor))))
             if reason:
                 c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
