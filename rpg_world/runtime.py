@@ -830,6 +830,12 @@ class InstructionOperations:
             c.execute('release native_choice_projection')
 
 
+BASIC_ACTIVITY_CANDIDATES={
+    False:(('idle','rest',()),),
+    True:(('idle','rest',()),('sleep','sleep',(('fatigue',40),))),
+}
+
+
 class Scheduler(Loop,InstructionOperations):
     def __init__(self,sources):
         super().__init__(sources,exploration=False)
@@ -994,10 +1000,11 @@ class Scheduler(Loop,InstructionOperations):
         return int(duration)
 
     def basic_activity_candidates(self,needs):
-        actions=[dict(name='idle',action_type='rest',satisfies={})]
-        if needs.get('fatigue',0)>=10:
-            actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
-        return actions
+        # The basic candidate set depends only on this feasibility predicate.
+        # Construct fresh mutable records from shared immutable descriptions.
+        can_sleep=needs.get('fatigue',0)>=10
+        return [dict(name=name,action_type=kind,satisfies=dict(recovery))
+            for name,kind,recovery in BASIC_ACTIVITY_CANDIDATES[can_sleep]]
 
     def score_activity_candidates(self,c,mind,actions,threshold):
         tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
