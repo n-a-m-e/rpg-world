@@ -427,6 +427,27 @@ jobs:
               c.execute("SELECT dolt_commit('-A','-m','replayed day')").fetchone()
               c.commit()
               print("PASS: rollback and exact logical replay")
+              midpoint=c.execute("SELECT commit_hash FROM dolt_log LIMIT 1").fetchone()[0]
+              expected=[]
+              for day in range(2,4):
+                  advance_world_day()
+                  assert current_day(c)==start+day
+                  expected.append(logical_digest())
+                  c.execute("SELECT dolt_commit('-A','-m',?)",(f"day {day}",)).fetchone()
+                  c.commit()
+              c.execute("SELECT dolt_branch(?,?)",("multi_day_replay",midpoint)).fetchone()
+              c.execute("SELECT dolt_checkout(?)",("multi_day_replay",)).fetchone()
+              restore_sequence_allocators(c)
+              assert logical_digest()==second
+              for day,checksum in enumerate(expected,2):
+                  advance_world_day()
+                  assert current_day(c)==start+day
+                  assert logical_digest()==checksum,f"Exact replay differs on day {day}"
+                  assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+                  assert not c.execute("PRAGMA foreign_key_check").fetchall()
+                  c.execute("SELECT dolt_commit('-A','-m',?)",(f"replay day {day}",)).fetchone()
+                  c.commit()
+              print("PASS: multi-day exact logical replay")
           finally:
               c.close()
           PY
