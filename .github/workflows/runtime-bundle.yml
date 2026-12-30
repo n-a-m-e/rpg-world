@@ -391,7 +391,7 @@ jobs:
           set +e
           /tmp/rpg-offline/bin/python - <<'PY' > "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt" 2>&1
           import doltlite
-          import sqlite3,os,pathlib
+          import sqlite3,os,pathlib,hashlib
           db=sqlite3.connect(os.environ["CAERNESS_DB_PATH"])
           db.executescript(pathlib.Path(os.environ["CAERNESS_IMPORT_SQL"]).read_text())
           db.close()
@@ -403,16 +403,32 @@ jobs:
               print("Opening day",start,flush=True)
               assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
               assert not c.execute("PRAGMA foreign_key_check").fetchall()
-              c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()
+              opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
               c.commit()
+              def logical_digest():
+                  return hashlib.sha256("\n".join(c.iterdump()).encode()).hexdigest()
+              initial=logical_digest()
               advance_connection(c,1)
               c.commit()
               assert current_day(c)==start+1
               assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
               assert not c.execute("PRAGMA foreign_key_check").fetchall()
+              first=logical_digest()
               print("Tick commit",c.execute("SELECT dolt_commit('-A','-m','day')").fetchone())
               c.commit()
-              print("PASS")
+              c.execute("SELECT dolt_branch(?,?)",("replay",opening)).fetchone()
+              c.execute("SELECT dolt_checkout(?)",("replay",)).fetchone()
+              assert current_day(c)==start
+              assert logical_digest()==initial,"Opening state differs after checkout"
+              advance_connection(c,1)
+              c.commit()
+              assert current_day(c)==start+1
+              second=logical_digest()
+              print("Replay digests",first,second)
+              assert first==second,"Raw logical replay differs"
+              c.execute("SELECT dolt_commit('-A','-m','replayed day')").fetchone()
+              c.commit()
+              print("PASS: rollback and exact logical replay")
           finally:
               c.close()
           PY
