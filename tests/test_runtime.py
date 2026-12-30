@@ -959,6 +959,46 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_collective_sleep_handoff_preserves_due_tick(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key);
+                create table cohorts(id integer primary key);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(12);
+                insert into actors values(1);
+                insert into cohorts values(7);
+                insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick)
+                    values('pack',7,'sleep','once',4,0,0);
+                insert into sched_instructions(id,actor,choice,kind,priority,issued_tick,activates_tick)
+                    values('member',1,'sleep','once',4,0,0);
+                insert into sched_collective_members values('pack',1,'member');
+                insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,status)
+                    values('group-sleep',7,'pack','sleep',10,18,'running');
+            """)
+            with patch.object(runtime,'actor_location',return_value=5):
+                c.execute('savepoint handoff')
+                def execute():
+                    scheduler.inherit_collective_activity(c,7,1)
+                    self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(12,18,'sleep','running'))
+                    self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-handoff:7:10:1')
+                    self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
+                    self.assertEqual(val(c,"select due_tick from sched_activities where cohort=7"),18)
+                    return digest(c)
+                expected=execute()
+                c.execute('rollback to handoff')
+                self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),0)
+                self.assertEqual(execute(),expected)
+                c.execute("update sched_activities set status='completed',finished_tick=18 where cohort=7")
+                c.execute("update sched_activities set status='completed',finished_tick=18 where actor=1")
+                c.execute("update explore_clock set tick=18")
+                c.execute("update sched_instructions set consumed_action=null where id='member'")
+                scheduler.inherit_completed_collective_instructions(c,7,1)
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-completed:7:10:1')
+                self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),1)
+
     def test_anonymous_sleep_physiology_frontier_replay(self):
         from rpg_world.population import GROUP_SCHEMA,advance_group_needs
         with sqlite3.connect(':memory:') as c:
