@@ -25,6 +25,34 @@ def write(root,name,body):
     f=root/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_text(body)
 
 
+
+class ProductionWorkerTests(unittest.TestCase):
+    def test_worker_timeout_and_failure(self):
+        from unittest.mock import patch
+        from rpg_world import upstream
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{"RPG_WORLD_ENGINE_ENVS":""}):
+            root=Path(d)
+            script=root/"worker.py"
+            with patch.object(upstream,"__file__",str(script)):
+                script.write_text("import json,sys; print(json.dumps(json.load(sys.stdin)))")
+                self.assertEqual(upstream.run_worker(root,"layout",{"seed":7}),{"seed":7})
+                script.write_text("import sys; print('native failure',file=sys.stderr); sys.exit(3)")
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    upstream.run_worker(root,"layout",{})
+                self.assertEqual(failure.exception.returncode,3)
+                self.assertIn("native failure",failure.exception.stderr)
+                script.write_text("import time; time.sleep(60)")
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    upstream.run_worker(root,"layout",{},timeout=0.2)
+
+    def test_missing_isolated_environment_fails_closed(self):
+        from unittest.mock import patch
+        from rpg_world.upstream import run_worker
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{"RPG_WORLD_ENGINE_ENVS":d}):
+            with self.assertRaisesRegex(RuntimeError,"Offline environment unavailable"):
+                run_worker(d,"layout",{})
+
+
 class BenchmarkProfiles(unittest.TestCase):
     def test_historical_grid_completeness_and_failed_validation(self):
         factors=(1,.7,.4)
