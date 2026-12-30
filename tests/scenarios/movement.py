@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command, preserve_database_path
 import argparse, dataclasses, json, os, sqlite3, subprocess, zipfile
 from contextlib import closing
+from rpg_world.characters import actor_memory_record
 from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, sha
 from rpg_world.environment import (navigation_mask,actor_navigation_mask,validated_rooms,rooms_containing,layout_objects,property_projection,room_navigation_preview,validate_navigation_path)
@@ -14,7 +15,7 @@ from rpg_world.upstream import object_codes_from_source,property_access_matrix
 from rpg_world.world import register_site_layout
 import hashlib
 from rpg_world.state import digest
-from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
+from tests.scenarios import checkpoint_payload, persist_checkpoint_payload, record_integration_receipt
 from tests.scenarios.expedition import historical_check, role_checks
 from rpg_world.environment import public_room_mask, verified_public_room_mask, move_actor_verified, start_expedition, expedition_progress
 from rpg_world.information import read_espionage_state, advance_espionage
@@ -331,13 +332,13 @@ def roundtrip(f,args,ecology,_astar,apply_awake_need_drift):
          assert not result['results']
          return result
      advance_espionage(c,progress,nt,7)
-     result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert_database_integrity(c);c.commit();print(json.dumps(result,indent=2))
+     result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=checkpoint_payload(c);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert_database_integrity(c);c.commit();print(json.dumps(result,indent=2))
     subprocess.run([sys.executable,str(args.restore_worker),str(f)],check=True)
 
-def persistent(f,args,db,ecology,_astar):
+def persistent(f,args,db,simulation,ecology,_astar):
     os.environ['CAERNESS_DB_PATH']=str(f)
     with closing(db.connect()) as c, c:
-     c.execute('begin immediate');d,raw=c.execute('select day,payload from integration_checkpoint').fetchone();s=json.loads(raw);e=s['exploration'];site=e['site'];parent=e['parent'];actor=e['actor'];layout=c.execute('select notes from locations where id=?',(site,)).fetchone()[0];assert hashlib.sha256(layout.encode()).hexdigest()==e['layout_hash'];l=json.loads(layout)
+     c.execute('begin immediate');d=simulation.current_day(c);s=checkpoint_payload(c);e=s['exploration'];site=e['site'];parent=e['parent'];actor=e['actor'];layout=c.execute('select notes from locations where id=?',(site,)).fetchone()[0];assert hashlib.sha256(layout.encode()).hexdigest()==e['layout_hash'];l=json.loads(layout)
      mask=public_room_mask(l)
      loc=lambda:c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]
      assert loc()==parent;path=_astar(mask,(19,28),(19,20));assert len(path)==8
@@ -351,13 +352,13 @@ def persistent(f,args,db,ecology,_astar):
       c.execute('begin immediate');old=c.execute('select site_id,x,y from integration_position where actor_id=?',(actor,)).fetchone();assert c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]==old[0]==site;validate_navigation_path(mask,old[1:],[q])
       c.execute('update integration_position set x=?,y=? where actor_id=?',(*q,actor));s['current_projection']['locations'][0]=site;s['current_projection']['interior_position']=list(q);s['current_projection']['plan_status']='invalidated: location changed';s['location']=site;persist_checkpoint_payload(c,s);c.commit();steps.append(list(q))
     with closing(db.connect()) as c, c:
-     assert list(c.execute('select x,y from integration_position').fetchone())==steps[-1];assert_database_integrity(c);assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['current_projection']['interior_position']==steps[-1]
+     assert list(c.execute('select x,y from integration_position').fetchone())==steps[-1];assert_database_integrity(c);assert checkpoint_payload(c)['current_projection']['interior_position']==steps[-1]
     result=dict(day=d,actor=actor,parent=parent,site=site,steps=steps,integrity='ok',foreign_keys=0);(args.output/'results.json').write_text(json.dumps(result,indent=2));print(result)
 
 def explore(c, layout, mapping, simulation, astar, evaluate_action, make_context):
     """Historical map-gated exploration; caller owns the transaction."""
     raw = json.dumps(layout, sort_keys=True)
-    d, s, blob = verify_checkpoint(c, simulation.current_day(c))
+    d = simulation.current_day(c); s = checkpoint_payload(c); blob,h = actor_memory_record(c,142)
     loc = c.execute('select current_location_id from actors where id=142').fetchone()[0]
     assert loc == s['location']
     site=register_site_layout(c,loc,'Mornlight inn',raw)
@@ -374,8 +375,8 @@ def explore(c, layout, mapping, simulation, astar, evaluate_action, make_context
     result['event'] = simulation.log_event(c,simulation.SimEvent(d,'interior_exploration','Interior exploration',json.dumps(result),source_actor_id=142,location_id=loc,visibility='private'))
     s['exploration'] = result
     record_integration_receipt(c,f'exploration:{d}',d,'exploration')
-    persist_checkpoint_payload(c,s,checkpoint_id=1)
-    return result, s, sha(blob)
+    persist_checkpoint_payload(c,s)
+    return result, s, h
 
 
 def exploration_profile(args, db, simulation, astar, evaluate_action, make_context):
@@ -391,9 +392,9 @@ def exploration_profile(args, db, simulation, astar, evaluate_action, make_conte
             result,s,h = explore(c,layout,mapping,simulation,astar,evaluate_action,make_context)
         with closing(db.connect()) as c:
             assert_database_integrity(c)
-            assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])==s
+            assert checkpoint_payload(c)==s
             assert c.execute('select notes from locations where id=?',(result['site'],)).fetchone()[0]==json.dumps(layout,sort_keys=True)
-            assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==h
+            assert actor_memory_record(c,142)[1]==h
             assert c.execute('select current_location_id from actors where id=142').fetchone()[0]==result['parent']
         result['reload']=True
         results.append(result)
@@ -401,10 +402,10 @@ def exploration_profile(args, db, simulation, astar, evaluate_action, make_conte
     print(json.dumps(results,indent=2))
 
 
-def exit_site(c,ecology,astar,*,crash=False):
+def exit_site(c,ecology,astar,current_day,*,crash=False):
     """Historical exit is atomic with removing transient indoor position."""
-    d,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
-    s=json.loads(raw);e=s['exploration'];actor=e['actor'];site=e['site'];parent=e['parent']
+    d=current_day(c)
+    s=checkpoint_payload(c);e=s['exploration'];actor=e['actor'];site=e['site'];parent=e['parent']
     pos=c.execute('select x,y from integration_position where actor_id=?',(actor,)).fetchone()
     loc=c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]
     if pos is None:
@@ -429,13 +430,13 @@ def exit_site(c,ecology,astar,*,crash=False):
     return result
 
 
-def exit_profile(args,db,ecology,astar):
+def exit_profile(args,db,simulation,ecology,astar):
     p=args.output.resolve()
     def act(f,crash=False):
         with preserve_database_path(f):
             with closing(db.connect()) as c,c:
                 c.execute('begin immediate')
-                return exit_site(c,ecology,astar,crash=crash)
+                return exit_site(c,ecology,astar,simulation.current_day,crash=crash)
     if args.exit_child:
         act(args.exit_child.resolve(strict=True),args.crash);return
     p.mkdir(parents=True,exist_ok=False)
@@ -450,7 +451,7 @@ def exit_profile(args,db,ecology,astar):
     subprocess.run(cmd,check=True);after=snap(files[1]);assert snap(files[0])==after
     act(files[1]);assert snap(files[1])==after
     with closing(sqlite3.connect(files[1].as_uri()+'?mode=ro',uri=True)) as c:
-        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+        s=checkpoint_payload(c)
         assert c.execute('select current_location_id from actors where id=142').fetchone()[0]==5
         assert not c.execute('select * from integration_position').fetchall()
     result=dict(exit=s['exit'],rollback=True,full_sql_dump_equal=True,duplicate_noop=True,integrity='ok',foreign_keys=0,sha256=after)
@@ -520,16 +521,14 @@ def movement_profiles_main():
     if args.profile=='physical-expedition' and not args.loom_source:p.error('--loom-source required')
     if args.profile!='physical-expedition' and not args.brileta_source:p.error('--brileta-source required')
     sys.path[:0]=[str(x.resolve()) for x in (args.caerness_source,args.brileta_source,args.aevum_source,args.loom_source) if x]
-    from engine import db,ecology
+    from engine import db,ecology,simulation
     if args.profile=='physical-expedition':
-        from engine import simulation
         from loom_engine.ruleset_ast import evaluate_action,make_context
         return physical_expedition_profile(args,db,simulation,ecology,evaluate_action,make_context)
     from brileta.util.pathfinding import _astar
-    if args.profile=='exit':return exit_profile(args,db,ecology,_astar)
+    if args.profile=='exit':return exit_profile(args,db,simulation,ecology,_astar)
     args.output.mkdir(parents=True,exist_ok=False)
     if args.profile=='exploration':
-        from engine import simulation
         from loom_engine.ruleset_ast import evaluate_action,make_context
         exploration_profile(args,db,simulation,_astar,evaluate_action,make_context)
         return
@@ -539,7 +538,7 @@ def movement_profiles_main():
         from aevum.axiom.resolution import apply_awake_need_drift
         roundtrip(f,args,ecology,_astar,apply_awake_need_drift)
     else:
-        persistent(f,args,db,ecology,_astar)
+        persistent(f,args,db,simulation,ecology,_astar)
 
 # Site transition
 def snap(f):
@@ -549,14 +548,12 @@ def snap(f):
 
 
 def apply(c, profile, current_day, move, astar, note=None, crash=None):
-    d,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
-    s=json.loads(raw); e=s['exploration']; v=s['current_projection']
+    d=current_day(c)
+    s=checkpoint_payload(c); e=s['exploration']; v=s['current_projection']
     a,site,parent=(e[k] for k in ('actor','site','parent'))
     entry=profile=='entry'
     key=f'entry:{d}:{a}:{site}' if entry else f'rejoin:{d}:142:645'
-    if entry: assert d==current_day(c)
     if has_integration_receipt(c,key): return
-    if not entry: assert d==current_day(c)
     start=(19,28) if entry else tuple(c.execute('select x,y from integration_position where actor_id=?',(a,)).fetchone())
     assert c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]==(parent if entry else site)
     mask=layout_mask(c.execute('select notes from locations where id=?',(site,)).fetchone()[0],e['layout_hash'])
@@ -614,7 +611,7 @@ def site_transition_main():
     subprocess.run(cmd,check=True); after=snap(recovered); assert snap(continuous)==after
     act(recovered); assert snap(recovered)==after
     with closing(sqlite3.connect(recovered)) as c:
-        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+        s=checkpoint_payload(c)
         assert_database_integrity(c)
         loc=c.execute('select current_location_id from actors where id=142').fetchone()[0]
         pos=c.execute('select site_id,x,y from integration_position where actor_id=142').fetchone()

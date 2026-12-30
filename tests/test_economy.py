@@ -1,4 +1,5 @@
 """Routine economy verification."""
+from rpg_world.characters import actor_memory_record, persist_memory
 from tests.scenarios import scenario_command
 import json
 import sqlite3
@@ -670,16 +671,38 @@ def fixture(c):
     create table merchant_trade_offers(id primary key,seller,unit_price);insert into merchant_trade_offers values(1,113,2);
     create table merchant_trade_contracts(id integer primary key,buyer,offer,quantity,status,metadata);
     create table enterprise_accounts(source_kind,source_id,created_at);
-    create table integration_checkpoint(id integer primary key,day,payload,memory,sha256);
+    create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
     create table integration_receipts(event_key primary key,day,result);
     """)
     b=b'{"purchase:294":0.57}'
     s=dict(day=302,location=5,trade_fixture=[113,114,1],current_projection={'plan_status':'ready'})
-    c.execute('insert into integration_checkpoint values(1,302,?,?,?)',(json.dumps(s),b,sha(b)));c.commit()
+    c.execute('insert into integration_checkpoint values(?)',(json.dumps(s),));persist_memory(c,142,b);c.commit()
 
 class EconomyProfiles(unittest.TestCase):
     def setUp(self):
         self.c=sqlite3.connect(':memory:');self.addCleanup(self.c.close);fixture(self.c)
+
+    def test_procurement_learning_updates_only_the_seller(self):
+        from tests.scenarios.procurement import procurement_learning
+        c=self.c
+        class SupplierMemory(Memory):
+            def __init__(self):self.data={}
+        before=digest(c);investigator=actor_memory_record(c,142)
+        c.execute('begin immediate')
+        result=procurement_learning(c,113,302,'C-0001',SupplierMemory,VAL)
+        self.assertEqual(result,{'learning':.72,'memory_owner':645})
+        self.assertEqual(json.loads(actor_memory_record(c,645)[0]),{'procurement:C-0001':.72})
+        self.assertEqual(actor_memory_record(c,142),investigator)
+        c.rollback();self.assertEqual(digest(c),before)
+        self.assertIsNone(actor_memory_record(c,645,required=False))
+        with self.assertRaisesRegex(ValueError,'Missing memory for actor 645'):
+            actor_memory_record(c,645)
+        persist_memory(c,645,b'{"prior":0.4}')
+        c.commit();before=digest(c)
+        with self.assertRaises(AssertionError),c:
+            c.execute('update explore_memory set sha256="bad" where actor=645')
+            procurement_learning(c,113,302,'C-0001',SupplierMemory,VAL)
+        self.assertEqual(digest(c),before)
 
     def test_plan_purchase_then_prepare_and_unavailable(self):
         c=self.c
@@ -715,7 +738,7 @@ class EconomyProfiles(unittest.TestCase):
 
     def test_motivation_is_projection_not_persistent_drift(self):
         c=self.c
-        with c:initialize_motivation(c)
+        with c:initialize_motivation(c,SIM.current_day)
         before=digest(c)
         def awake(ch,h):self.assertEqual(h,4);ch['needs'].update(hunger=88,fatigue=65)
         def sleep(ch,h):self.assertEqual(h,8);ch['needs'].update(hunger=96,fatigue=0)
@@ -741,7 +764,7 @@ class EconomyProfiles(unittest.TestCase):
                     observed.append(r.unmet[Asset.FOOD])
                     assert w.ledger.balance('114',Asset.FOOD)==(5 if approved else 2)
                 def persistent(self,w):return []
-            x=need_projection(c,Tracker,Ledger,Asset,object,lambda w,b:None,'escrow')
+            x=need_projection(c,Tracker,Ledger,Asset,object,lambda w,b:None,'escrow',SIM.current_day)
             self.assertEqual(x['gap'],0 if approved else 3);self.assertEqual(observed,[x['gap']])
             self.assertEqual(digest(c),before);c.rollback()
 
@@ -783,6 +806,8 @@ class EconomyProfiles(unittest.TestCase):
             (p/'aevum/axiom/resolution.py').write_text(
                 'def apply_awake_need_drift(ch,h):assert h==4;ch["needs"].update(hunger=88,fatigue=65)\n'
                 'def apply_sleep_need_recovery(ch,h):assert h==8;ch["needs"].update(hunger=96,fatigue=0)\n')
+            (p/'engine').mkdir();(p/'engine/__init__.py').touch()
+            (p/'engine/simulation.py').write_text('def current_day(c):return c.execute("select day from calendar").fetchone()[0]\n')
             dest=p/'out'
             r=subprocess.run([sys.executable,str(SCENARIO_ROOT/'meal_execution.py'),'--profile','motivation','--database',str(source),
                 '--output',str(dest),'--source',str(p)],capture_output=True,text=True)
@@ -809,15 +834,16 @@ class EconomyProfiles(unittest.TestCase):
 def exit_fixture(c):
     c.executescript("""
     create table actors(id primary key,current_location_id);insert into actors values(142,134);
+    create table calendar(day);insert into calendar values(302);
     create table locations(id primary key,notes);
     create table integration_position(actor_id primary key,site_id,x,y,day);insert into integration_position values(142,134,19,20,302);
-    create table integration_checkpoint(day,payload);
+    create table integration_checkpoint(payload text not null);
     """)
     layout=json.dumps({'tiles':[[8]*30 for _ in range(30)],'rooms':[]})
     c.execute('insert into locations values(134,?)',(layout,))
     s=dict(location=134,exploration=dict(actor=142,site=134,parent=5,layout_hash=sha(layout)),
            current_projection=dict(locations=[134],interior_position=[19,20]))
-    c.execute('insert into integration_checkpoint values(302,?)',(json.dumps(s),));c.commit()
+    c.execute('insert into integration_checkpoint values(?)',(json.dumps(s),));c.commit()
 
 class ExitProfiles(unittest.TestCase):
     def test_exit_path_invalid_rollback(self):
@@ -826,7 +852,7 @@ class ExitProfiles(unittest.TestCase):
             ecology=N(_move_subject=lambda c,k,a,l:c.execute('update actors set current_location_id=? where id=?',(l,a)))
             with self.assertRaises(AssertionError),c:
                 c.execute('begin immediate')
-                exit_site(c,ecology,lambda *a:[(19,21)]*7+[(19,28)])
+                exit_site(c,ecology,lambda *a:[(19,21)]*7+[(19,28)],lambda c:302)
             self.assertEqual(digest(c),before)
 
     def test_actual_exit_process_crash_and_recovery(self):
@@ -837,6 +863,7 @@ class ExitProfiles(unittest.TestCase):
             for name in ('engine','brileta','brileta/util'):
                 d=p/name;d.mkdir(parents=True,exist_ok=True);(d/'__init__.py').touch()
             (p/'engine/db.py').write_text('import sqlite3,os\ndef connect():return sqlite3.connect(os.environ["CAERNESS_DB_PATH"])\n')
+            (p/'engine/simulation.py').write_text('def current_day(c):return c.execute("select day from calendar").fetchone()[0]\n')
             (p/'engine/ecology.py').write_text('def _move_subject(c,k,a,l):c.execute("update actors set current_location_id=? where id=?",(l,a))\n')
             (p/'brileta/util/pathfinding.py').write_text('def _astar(m,a,b):return [(19,y) for y in range(21,29)]\n')
             dest=p/'out'

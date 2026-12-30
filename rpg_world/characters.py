@@ -26,6 +26,18 @@ def restore_memory(factory, prior, path):
         n.load(str(path), apply_decay=False)
     return n
 
+def actor_memory_record(c, actor, *, required=True):
+    """Read one actor's verified specialist snapshot without modifying state."""
+    prior = row(c, 'select memory,sha256 from explore_memory where actor=?', (actor,))
+    if prior is None:
+        if required:
+            raise ValueError(f'Missing memory for actor {actor}')
+        return None
+    blob, checksum = prior
+    assert sha(blob) == checksum, f'Invalid memory checksum for actor {actor}'
+    return blob, checksum
+
+
 def persist_memory(c, actor, blob):
     """Persist exact native actor memory; caller owns the transaction."""
     h = sha(blob)
@@ -135,7 +147,7 @@ class CharacterOperations:
         if correct is not None:
             link,_=record_actor_outcome(self,c,actor,event_type='tool',signature=key,outcome='report_accuracy',positive=correct,delay=0.)
             return link.predicted_value
-        prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+        prior=actor_memory_record(c,actor,required=False)
         with tempfile.TemporaryDirectory() as d:
             n=self.load_memory(prior,Path(d)/'memory.json')
             links=n.get_links_for_event(key)
@@ -306,7 +318,7 @@ def disclosure_scores(score,character,world,known_lead,alternative_lead):
 
 def read_actor_memory(runtime,c,actor):
     """Load the actor's existing verified memory without decay or writes."""
-    prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+    prior=actor_memory_record(c,actor,required=False)
     if prior is None:return None
     with tempfile.TemporaryDirectory() as tmp:
         return runtime.load_memory(prior,Path(tmp)/'memory.json')
@@ -314,7 +326,7 @@ def read_actor_memory(runtime,c,actor):
 
 def record_actor_outcome(runtime,c,actor,*,event_type,signature,outcome,positive,delay,clock=None,first_link=True):
     """Restore, observe, and persist one actor's memory in the caller's transaction."""
-    prior=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+    prior=actor_memory_record(c,actor,required=False)
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'memory.json'
         memory=runtime.load_memory(prior,path)

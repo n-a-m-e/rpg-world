@@ -13,7 +13,8 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 from rpg_world.state import backup
-from tests.scenarios import verify_checkpoint
+from tests.scenarios import checkpoint_payload
+from rpg_world.characters import actor_memory_record, persist_memory
 import hashlib
 from rpg_world.state import assert_database_integrity, database_integrity_report, integrity
 from tests.scenarios import preserve_database_path
@@ -21,30 +22,39 @@ from rpg_world.state import (actor_location, actor_mind, actor_mind_payload,
     persist_actor_mind, schema_installed, begin_layer_install)
 from rpg_world.environment import current_actor_location
 
-# Checkpoint persist
-class CheckpointPersistTests(unittest.TestCase):
+# Scenario reports
+class ScenarioReportTests(unittest.TestCase):
     def setUp(self):
         self.c = sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
-        self.c.execute('create table integration_checkpoint(id integer, day integer, payload text, memory blob, sha256 text)')
-        self.c.executemany('insert into integration_checkpoint values (?,?,?,?,?)', [(i, 1, '{}', b'old', sha(b'old')) for i in (1,2)])
+        self.c.executescript('create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob,sha256 text);')
+        self.c.execute('insert into integration_checkpoint values(?)',('{}',))
+        persist_memory(self.c,142,b'old')
         self.c.commit()
 
-    def test_encoding_and_scope(self):
+    def test_encoding_and_duplicate_rejection(self):
         payload = {'z': 'é', 'a': 2}
-        persist_checkpoint_payload(self.c, payload, sort_keys=True, checkpoint_id=1)
-        self.assertEqual(self.c.execute('select payload from integration_checkpoint order by id').fetchall(), [(json.dumps(payload,sort_keys=True),), ('{}',)])
+        persist_checkpoint_payload(self.c,payload,sort_keys=True)
+        self.assertEqual(self.c.execute('select payload from integration_checkpoint').fetchone()[0],json.dumps(payload,sort_keys=True))
+        self.c.execute("insert into integration_checkpoint values('{}')")
+        before=digest(self.c)
+        with self.assertRaisesRegex(ValueError,'exactly one'):persist_checkpoint_payload(self.c,payload)
+        self.assertEqual(digest(self.c),before)
 
-    def test_day_memory_and_rollback(self):
-        persist_checkpoint_payload(self.c, {'day':2}, day=2, memory=b'new')
-        self.assertEqual(self.c.execute('select day,memory,sha256 from integration_checkpoint').fetchall(), [(2,b'new',sha(b'new'))]*2)
+    def test_report_and_actor_memory_rollback(self):
+        persist_checkpoint_payload(self.c, {'event':'prepare'})
+        persist_memory(self.c,142,b'new')
+        self.assertEqual(checkpoint_payload(self.c),{'event':'prepare'})
+        self.assertEqual(actor_memory_record(self.c,142),(b'new',sha(b'new')))
         self.c.rollback()
-        self.assertEqual(self.c.execute('select day,memory from integration_checkpoint').fetchall(), [(1,b'old')]*2)
+        self.assertEqual(checkpoint_payload(self.c),{})
+        self.assertEqual(actor_memory_record(self.c,142),(b'old',sha(b'old')))
 
-    def test_default_encoding_preserves_other_fields(self):
+    def test_report_encoding_preserves_actor_state(self):
         payload = {'z': object()}
         persist_checkpoint_payload(self.c,payload,default=str)
-        self.assertEqual(self.c.execute('select day,payload,memory from integration_checkpoint').fetchall(), [(1,json.dumps(payload,default=str),b'old')]*2)
+        self.assertEqual(self.c.execute('select payload from integration_checkpoint').fetchone()[0],json.dumps(payload,default=str))
+        self.assertEqual(actor_memory_record(self.c,142),(b'old',sha(b'old')))
 
 # Integration receipts
 class ReceiptTests(unittest.TestCase):
@@ -143,28 +153,32 @@ class BackupTests(unittest.TestCase):
             self.assertFalse(source.exists())
             self.assertFalse(target.exists())
 
-# State checkpoint
-class CheckpointTests(unittest.TestCase):
+# Native actor state and report independence
+class ActorReportTests(unittest.TestCase):
     def setUp(self):
         self.c = sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
-        self.c.execute('create table integration_checkpoint(day integer,payload text,memory blob,sha256 text)')
+        self.c.executescript('create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob,sha256 text);')
         self.memory = b'{"saved_at":123}'
-        self.c.execute('insert into integration_checkpoint values (?,?,?,?)', (308, '{"day":308}', self.memory, sha(self.memory)))
+        self.c.execute('insert into integration_checkpoint values (?)', ('{"event":"observed"}',))
+        persist_memory(self.c,142,self.memory)
 
     def test_valid_read_only(self):
         before = list(self.c.iterdump())
-        self.assertEqual(verify_checkpoint(self.c,308), (308, {'day':308}, self.memory))
+        self.assertEqual(checkpoint_payload(self.c), {'event':'observed'})
+        self.assertEqual(actor_memory_record(self.c,142),(self.memory,sha(self.memory)))
         self.assertEqual(before,list(self.c.iterdump()))
 
-    def test_wrong_day(self):
-        with self.assertRaises(AssertionError):
-            verify_checkpoint(self.c,309)
+    def test_missing_report_does_not_invalidate_actor_memory(self):
+        self.c.execute('delete from integration_checkpoint')
+        with self.assertRaisesRegex(ValueError,'exactly one'):
+            checkpoint_payload(self.c)
+        self.assertEqual(actor_memory_record(self.c,142),(self.memory,sha(self.memory)))
 
     def test_corrupt_memory(self):
-        self.c.execute('update integration_checkpoint set memory=?',(b'bad',))
+        self.c.execute('update explore_memory set memory=? where actor=142',(b'bad',))
         with self.assertRaises(AssertionError):
-            verify_checkpoint(self.c,308)
+            actor_memory_record(self.c,142)
 
 # State hashes
 class StateHashes(unittest.TestCase):

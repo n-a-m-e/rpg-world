@@ -180,11 +180,12 @@ class SharedOperationTests(unittest.TestCase):
     def test_shared_record_outcome_uses_owned_memory_and_clock(self):
         with connect(':memory:') as c:
             c.executescript("""
-            create table explore_memory(actor integer,memory blob,sha256 text);
-            insert into explore_memory values(1,x'31','a'),(2,x'32','b');
+            create table explore_memory(actor integer primary key,memory blob,sha256 text);
             """)
+            from rpg_world.characters import persist_memory
+            persist_memory(c,1,b'1');persist_memory(c,2,b'2')
             def load(prior,path):
-                self.assertEqual(tuple(prior),(b'2','b'));return 'loaded'
+                self.assertEqual(tuple(prior),(b'2',sha(b'2')));return 'loaded'
             def observe(memory,path,clock,**kwargs):
                 self.assertEqual((memory,clock),('loaded',0))
                 self.assertEqual(kwargs,dict(event_type='action',signature='s',outcome='rejected',positive=False,delay=48,first_link=False))
@@ -197,7 +198,9 @@ class SharedOperationTests(unittest.TestCase):
 
     def test_read_actor_memory_does_not_create_memory_for_absent_actor(self):
         with connect(':memory:') as c:
-            c.executescript("create table explore_memory(actor integer,memory blob,sha256 text); insert into explore_memory values(1,x'31','a');")
+            c.execute('create table explore_memory(actor integer primary key,memory blob,sha256 text)')
+            from rpg_world.characters import persist_memory
+            persist_memory(c,1,b'1');c.commit()
             seen=[]
             def load(prior,path):
                 seen.append(tuple(prior));return 'memory'
@@ -205,8 +208,12 @@ class SharedOperationTests(unittest.TestCase):
             before=digest(c)
             self.assertIsNone(read_actor_memory(runtime,c,2))
             self.assertEqual(read_actor_memory(runtime,c,1),'memory')
-            self.assertEqual(seen,[(b'1','a')])
+            self.assertEqual(seen,[(b'1',sha(b'1'))])
             self.assertEqual(digest(c),before)
+            c.execute("update explore_memory set sha256='bad' where actor=1")
+            with self.assertRaises(AssertionError):read_actor_memory(runtime,c,1)
+            self.assertEqual(seen,[(b'1',sha(b'1'))])
+            c.rollback();self.assertEqual(digest(c),before)
 
     def test_shared_native_worker_adapters_preserve_request_shape(self):
         from rpg_world.upstream import majority_tally, mediation_challenge

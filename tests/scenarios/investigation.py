@@ -5,6 +5,7 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command, preserve_database_path
+from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.information import read_espionage_state
 from rpg_world.state import assert_database_integrity, advance_subday_clock, actor_mind, persist_actor_mind, exploration_time
 from rpg_world.state import backup, sha, database_integrity_report
@@ -21,7 +22,7 @@ from rpg_world.characters import (observe_historical_search as learn,social_char
     social_option_scores,local_informant_scores,observe_result)
 from rpg_world.information import publish_location_lead, observed_injury_inference, search_replan
 from rpg_world.environment import current_actor_location as location, actor_present_at, start_report_guided_travel, advance_until_actor_location
-from tests.scenarios import verify_checkpoint
+from tests.scenarios import checkpoint_payload
 from contextlib import closing
 from rpg_world.characters import disclosure_scores, observe_historical_search
 
@@ -67,7 +68,7 @@ def run_revisit(args,p):
 def investigation_attempt(c, BoundedPlanner, PerceivedState, expand, initial, request, new_person):
     """Execute the historical observation attempt in the caller's transaction."""
     day,tick=exploration_time(c)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     cp=s['current_projection']; inf=cp['witness_inference']
     assert inf['inferred']==['followup'] and not inf['identity_verified']
     actor=142
@@ -113,7 +114,7 @@ def anonymous_witness(c,tick,build_witness_subject_account,CreatureIdentity):
 
 def record_native_witness(c,build_witness_subject_account,transmitted_subject_account,CreatureIdentity):
     day,tick=exploration_time(c)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     account,loc=anonymous_witness(c,tick,build_witness_subject_account,CreatureIdentity)
     report=transmitted_subject_account(account,channel='rumor',source_eid=142,confidence=1.,propagation_depth=1)
     assert account['identity_confidence']==0
@@ -128,7 +129,7 @@ def record_native_witness(c,build_witness_subject_account,transmitted_subject_ac
 
 def close_observation(c,build_witness_subject_account,CreatureIdentity,awake_drift,note_perception):
     day,tick=exploration_time(c)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     cp=s['current_projection'];attempt=cp['investigation_attempt']
     assert attempt['end_tick']==tick
     actor=142
@@ -163,7 +164,7 @@ def run_observation(args,p):
         c.execute('begin immediate')
         result=record_native_witness(c,build_witness_subject_account,transmitted_subject_account,CreatureIdentity) if args.profile=='native-account' else close_observation(c,build_witness_subject_account,CreatureIdentity,apply_awake_need_drift,note_perception)
     with closing(sqlite3.connect(f)) as c:
-        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+        s=checkpoint_payload(c)
         assert s['current_projection']['native_witness' if args.profile=='native-account' else 'investigation_followup']==result
         assert c.execute('pragma integrity_check').fetchone()[0]=='ok' and not c.execute('pragma foreign_key_check').fetchall()
     result['restore']=json.loads(subprocess.check_output([sys.executable,str(args.restore_worker.resolve()),str(f)]))
@@ -173,7 +174,7 @@ def run_observation(args,p):
 def policy_gate(c,vote_worker):
     """Anonymous evidence alone cannot authorize an identity-specific sanction."""
     day,tick=exploration_time(c)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     cp=s['current_projection']
     assert not cp['followup_inference']['identity_verified']
     ids=[142,645,140]
@@ -191,7 +192,7 @@ def policy_gate(c,vote_worker):
 def mission_policy(c,simulation,build_demo_world,Fact,FactInferenceRule,MysteryGraph,vote_worker):
     """A completed anonymous intelligence mission still cannot identify a culprit."""
     day,tick=exploration_time(c)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     old=s['current_projection']['followup_inference']
     completed_anonymous_mission(read_espionage_state(c,expected_tick=tick)[1],1,old['claim'],old['identity_verified'])
     assert day==simulation.current_day(c)
@@ -389,7 +390,7 @@ def witness_inference_main():
     backup(args.database, f)
     os.environ['CAERNESS_DB_PATH']=str(f)
     with db.connect() as c:
-     c.execute('begin immediate');day,tick=exploration_time(c);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);cp=s['current_projection'];w=cp['native_witness' if args.profile=='native' else 'investigation_followup']
+     c.execute('begin immediate');day,tick=exploration_time(c);s=checkpoint_payload(c);cp=s['current_projection'];w=cp['native_witness' if args.profile=='native' else 'investigation_followup']
      if args.profile=='followup':w=dict(w,observer=142,location=c.execute('select current_location_id from actors where id=142').fetchone()[0])
      assert (day,tick)==(w['day'],w['tick']);a=w['account'];assert a['suspect_eid'] is None
      key,name=note_anonymous_observation(c,note_perception,cp['investigation'],w['observer'],645,w['location'],tick,day,a)
@@ -400,7 +401,7 @@ def witness_inference_main():
      inferred=anonymous_report_inference(api,rumor.content,tick)
      result=dict(day=day,tick=tick,anonymous_key=key,prior_named_belief_unchanged=True,rumor_confidence=rumor.confidence_level,claim=cid,belief=stance,inferred=inferred,identity_verified=False,action_executed=False);cp['witness_inference' if args.profile=='native' else 'followup_inference']=result;persist_checkpoint_payload(c,s,sort_keys=True);record_integration_receipt(c,key if args.profile=='native' else 'inference:'+key,day,'witness_inference');c.commit()
     with sqlite3.connect(f) as c:
-     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;assert_database_integrity(c)
+     s=checkpoint_payload(c);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;assert_database_integrity(c)
     result['restore']=json.loads(subprocess.check_output([sys.executable,str(args.restore_worker),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 
 # Informant search
@@ -479,7 +480,8 @@ def dispute_followup(c,n,simulation,score):
 def unified_search(c,n,memory,simulation,ecology,belief,Rumor,note_perception,score,Valence,
                    build_demo_world,Fact,FactInferenceRule,MysteryGraph,memory_path):
     """Native search, observed injury, specialist memory and checkpoint in one transaction."""
-    c.execute('create table integration_checkpoint (id integer primary key, day integer, payload text not null, memory blob not null, sha256 text not null)')
+    c.execute('create table integration_checkpoint(payload text not null)')
+    c.execute('create table explore_memory(actor integer primary key references actors(id), memory blob not null, sha256 text not null)')
     day=lambda:simulation.current_day(c)
     trace=[];start=day()
     assert location(c,142)==location(c,198)==12
@@ -511,16 +513,17 @@ def unified_search(c,n,memory,simulation,ecology,belief,Rumor,note_perception,sc
     n.save(str(memory_path),overwrite=True);blob=memory_path.read_bytes()
     payload=dict(day=day(),actor=142,location=location(c,142),subject=645,subject_location=lead,
                  memory=memory,inferred=inferred,trace=trace,expectation=v,source=source)
-    c.execute('insert into integration_checkpoint values(1,?,?,?,?)',(day(),json.dumps(payload),blob,sha(blob)))
+    c.execute('insert into integration_checkpoint values(?)',(json.dumps(payload),))
+    persist_memory(c,142,blob)
     checked(c,{})
     return start
 
 
 def reload_unified_search(c,start,simulation,NAc,path):
-    d,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     assert d==s['day'] and location(c,142)==s['location']
-    path.write_bytes(blob)
-    m=NAc();m.load(str(path),apply_decay=False)
+    from rpg_world.characters import restore_memory
+    m=restore_memory(NAc,(blob,h),path)
     assert m.get_links_for_event(f'lead:{s["source"]}')[0].predicted_value==s['expectation']
     return checked(c,dict(start=start,end=d,checkpoint=s,reload=True))
 

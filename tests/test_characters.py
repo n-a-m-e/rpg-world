@@ -223,7 +223,7 @@ class TestLearning(unittest.TestCase):
         for profile,key in [('exploration','access-roundtrip:47'),('purchase','scarcity-purchase:47')]:
             with self.subTest(profile=profile):
                 c=sqlite3.connect(':memory:'); self.addCleanup(c.close)
-                c.executescript('create table integration_receipts(event_key,day,result);create table integration_checkpoint(payload);create table explore_memory(actor primary key,memory,sha256);create table integration_learning(receipt primary key,actor,source_tick,expectation,memory_hash);create table civilian_enterprises(id,owner_actor_id);insert into civilian_enterprises values(113,1);')
+                c.executescript('create table integration_receipts(event_key,day,result);create table integration_checkpoint(payload text not null);create table explore_memory(actor primary key,memory,sha256);create table integration_learning(receipt primary key,actor,source_tick,expectation,memory_hash);create table civilian_enterprises(id,owner_actor_id);insert into civilian_enterprises values(113,1);')
                 c.execute('insert into integration_receipts values(?,?,?)',(key,1,profile)); c.execute('insert into integration_checkpoint values(?)',(json.dumps(dict(access_roundtrip=dict(tick_before=47,tick_after=48,path=[1],return_path=[2],actor=1,site=3),scarcity_purchase=dict(tick=48))),))
                 if profile=='purchase':
                     b=b'{"saved_at":100,"value":0.7}'; c.execute('insert into explore_memory values(?,?,?)',(1,b,sha(b)))
@@ -306,7 +306,7 @@ def family_fixture(c):
     create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15036);
     create table explore_minds(actor integer primary key,payload text not null);
     create table explore_memory(actor primary key,memory,sha256);
-    create table integration_checkpoint(payload);
+    create table integration_checkpoint(payload text not null);
     create table integration_receipts(event_key primary key,day,result);
     """)
     mind=json.dumps({'needs':{'hunger':20,'family_responsibility':80},'recent_actions':[]})

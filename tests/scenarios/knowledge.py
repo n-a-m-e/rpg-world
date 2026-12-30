@@ -4,7 +4,7 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_command, preserve_database_path
+from tests.scenarios import checkpoint_payload, dispatch, scenario_command, preserve_database_path
 import argparse, json, random, re, sqlite3, subprocess
 from contextlib import closing
 from datetime import datetime,timedelta
@@ -150,7 +150,7 @@ def cartography_main():
 
 # Objective knowledge
 def derive_knowledge(c,split):
- s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['access_roundtrip'];a=s['actor'];t=s['tick_before'];key=f'access-roundtrip:{t}';d,kind=c.execute('select day,result from integration_receipts where event_key=?',(key,)).fetchone();assert kind=='exploration';raw=c.execute('select notes from locations where id=?',(s['site'],)).fetchone()[0];h=sha(raw);rooms=c.execute('select room_id,geometry,layout_hash from integration_rooms where site_id=?',(s['site'],)).fetchall();assert all(q[2]==h for q in rooms);objects=c.execute('select object_id,room_id,kind,layout_hash from integration_objects where site_id=? order by object_id',(s['site'],)).fetchall();assert all(q[3]==h for q in objects);locs={q[0]:q[1] for q in objects}
+ s=checkpoint_payload(c)['access_roundtrip'];a=s['actor'];t=s['tick_before'];key=f'access-roundtrip:{t}';d,kind=c.execute('select day,result from integration_receipts where event_key=?',(key,)).fetchone();assert kind=='exploration';raw=c.execute('select notes from locations where id=?',(s['site'],)).fetchone()[0];h=sha(raw);rooms=c.execute('select room_id,geometry,layout_hash from integration_rooms where site_id=?',(s['site'],)).fetchall();assert all(q[2]==h for q in rooms);objects=c.execute('select object_id,room_id,kind,layout_hash from integration_objects where site_id=? order by object_id',(s['site'],)).fetchall();assert all(q[3]==h for q in objects);locs={q[0]:q[1] for q in objects}
  visible=visible_path_objects(split,{rid:json.loads(g) for rid,g,_ in rooms},locs,s['path']+s['return_path'])
  visited=set(visible['rooms']);seen=set(visible['objects'])
  return [(a,oid,key,d,s['tick_after'],rid,k,h) for oid,rid,k,_ in objects if oid in seen],visited,len(objects)

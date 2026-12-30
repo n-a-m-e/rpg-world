@@ -1,4 +1,5 @@
 """Routine story verification."""
+from rpg_world.characters import persist_memory
 from tests.scenarios import scenario_command
 import json
 from pathlib import Path
@@ -62,12 +63,12 @@ class CouncilProfiles(unittest.TestCase):
         create table calendar(day);insert into calendar values(301);
         create table actors(id primary key,current_location_id);insert into actors values(142,5),(645,5),(140,5);
         create table commercial_stock(enterprise_id,good_id,quantity);insert into commercial_stock values(20,2,8);
-        create table integration_checkpoint(id integer primary key,day,payload,memory,sha256);
+        create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
         create table events(day,kind,title,data,actor);
         create table proposals(id integer primary key,actor,target,kind,source,title,metadata);
         """)
         self.s={'day':301,'trade_fixture':[20,21,9],'location':5}
-        self.c.execute('insert into integration_checkpoint values(1,301,?,?,?)',(json.dumps(self.s),b'{}',sha(b'{}')))
+        self.c.execute('insert into integration_checkpoint values(?)',(json.dumps(self.s),));persist_memory(self.c,142,b'{}')
         self.c.commit()
         self.sim=simulation()
         self.op=N(create_proposal=lambda c,a,k,s,t,target_actor_id,metadata:
@@ -625,8 +626,8 @@ class IdentityReview(unittest.TestCase):
     def test_branches(self):
         for confidence,degree,expected in [(0,'success',False),(.8,'failure',False),(.8,'success',True)]:
             with self.subTest(confidence=confidence,degree=degree), sqlite3.connect(':memory:') as c:
-                c.executescript('create table actors(id,current_location_id); insert into actors values(142,5),(645,5); create table integration_checkpoint(id,day,payload,memory,sha256); create table integration_receipts(key primary key,day,result);')
-                c.execute('insert into integration_checkpoint values(1,7,?,?,?)',(json.dumps({'location':5}),b'm',sha(b'm'))); c.commit()
+                c.executescript('create table actors(id,current_location_id); insert into actors values(142,5),(645,5); create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null); create table integration_receipts(key primary key,day,result);')
+                c.execute('insert into integration_checkpoint values(?)',(json.dumps({'location':5}),));persist_memory(c,142,b'm'); c.commit()
                 calls=[]
                 belief=N(ensure_claim=lambda *a: calls.append('claim') or 1,add_claim_evidence=lambda *a,**k:2,observe_claim=lambda *a:N(as_dict=lambda:{'stance':'accepts'}))
                 sim=N(current_day=lambda c:7,SimEvent=lambda *a,**k:None,log_event=lambda *a:3)

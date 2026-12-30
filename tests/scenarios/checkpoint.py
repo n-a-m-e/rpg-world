@@ -5,9 +5,10 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import scenario_command, preserve_database_path
+from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, digest, sha
-from tests.scenarios import persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
+from tests.scenarios import checkpoint_payload, persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
 import sqlite3, json, glob, subprocess
 from rpg_world.characters import validate_actor_memories, resave_memory_at_clock
 from rpg_world.story import social_interaction_candidates
@@ -94,10 +95,9 @@ def run_social_projection(a,r,restore):
 
 
 def unified_refresh(c, simulation, health, NAc, BoundedPlanner, PerceivedState, new_person, goal):
- import tempfile
- from rpg_world.characters import restore_memory
- d,raw,blob,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone();s=json.loads(raw);assert d==simulation.current_day(c)
- memories=[(142,blob,h)]+c.execute('select actor,memory,sha256 from explore_memory').fetchall()
+ d=simulation.current_day(c);s=checkpoint_payload(c)
+ memories=c.execute('select actor,memory,sha256 from explore_memory order by actor').fetchall()
+ assert any(actor==142 for actor,_,_ in memories)
  restored=validate_actor_memories(NAc,memories)
  seller,buyer,_=s['trade_fixture'];cash=lambda x:c.execute('select cash from civilian_enterprises where id=?',(x,)).fetchone()[0];stock=lambda x:c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(x,)).fetchone()[0];loc=lambda x:c.execute('select current_location_id from actors where id=?',(x,)).fetchone()[0]
  person=new_person('142');person['condition'].update(nourishment=35,rest=100,health=round(health.build_health_packet(c,142)['functional_capacity']))
@@ -105,24 +105,21 @@ def unified_refresh(c, simulation, health, NAc, BoundedPlanner, PerceivedState, 
  view=perceived_state(PerceivedState,142,d,person,vals,[goal('142','nourishment','pressure',30,70)],
       source='Caerness projection',budget=3,commitment={'due':32,'fulfilled':True});plan=BoundedPlanner().choose(view)['selected']['steps']
  projection=dict(day=d,locations=[loc(142),loc(645)],balances=[cash(seller),cash(buyer),stock(seller),stock(buyer)],plan=plan,restored_actors=restored,interior_status='invalidated: no authoritative interior entry',quest_status='historical: independent economy',knowledge_seen_day=s['memory']['645']['seen_day'])
- s['current_projection']=projection;persist_checkpoint_payload(c,s,checkpoint_id=1);return projection
+ s['current_projection']=projection;persist_checkpoint_payload(c,s);return projection
 
 def unified_clock(c, simulation, health, NAc):
- import tempfile
- from rpg_world.characters import restore_memory, learning_clock
  from rpg_world.state import advance_native_day
- from tests.scenarios import verify_checkpoint
- d,s,b=verify_checkpoint(c,simulation.current_day(c))
+ d=simulation.current_day(c);s=checkpoint_payload(c);b,h=actor_memory_record(c,142)
  t=json.loads(b)['saved_at']+86400
  advance_native_day(simulation,c,d+1)
- b=resave_memory_at_clock(NAc,b,sha(b),t)
+ b=resave_memory_at_clock(NAc,b,h,t)
  loc=lambda a:c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]
  seller,buyer,_=s['trade_fixture']
  balances=c.execute('select id,cash from civilian_enterprises where id in (?,?) order by id',(seller,buyer)).fetchall()
  stock=c.execute('select enterprise_id,quantity from commercial_stock where enterprise_id in (?,?) and good_id=2 order by enterprise_id',(seller,buyer)).fetchall()
  projection=dict(day=d+1,locations=[loc(142),loc(645)],balances=[list(x) for x in balances],stock=[list(x) for x in stock],health=health.build_health_packet(c,142)['functional_capacity'],memory_time=t,observation_day=s['memory']['645']['seen_day'],plan_status='invalidated pending replan',condition_status='historical pending physiological update',quest_status='historical independent economy')
- s['current_projection']=projection;s['day']=d+1
- persist_checkpoint_payload(c,s,day=d+1,memory=b,checkpoint_id=1)
+ s['current_projection']=projection
+ persist_memory(c,142,b);persist_checkpoint_payload(c,s)
  return dict(projection=projection,memory_hash=sha(b))
 
 def run_clock_database(r,dest):
@@ -168,7 +165,7 @@ def aeon_pending(c, worker, crash=False):
  day,tick=exploration_time(c)
  key=f'aeon-investigation:{tick}'
  if has_integration_receipt(c,key):return None
- s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);cp=s['current_projection'];gate=cp['policy_evidence_gate']
+ s=checkpoint_payload(c);cp=s['current_projection'];gate=cp['policy_evidence_gate']
  name=c.execute('select name from actors where id=142').fetchone()[0]
  result=assign_pending_investigation(c,worker,tick=tick,actor=142,name=name,claim=gate['claim'],gate=gate,duration=7)
  snapshot=result['snapshot']
@@ -268,16 +265,17 @@ def cross_refresh_main():
    assert_database_integrity(c)
   with closing(sqlite3.connect(f)) as c:assert recognize(c,ns)==result['rivalries']
   (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2));return
- sys.path[:0]=[glob.glob(str(r/'injury_mystery/src/one-sim*/sim'))[0]]
+ sys.path[:0]=[str(r/'retest/src/Caerness-master'),glob.glob(str(r/'injury_mystery/src/one-sim*/sim'))[0]]
+ from engine import simulation
  from onesim.tom import note_perception
  f=p/'world.db'
  backup(a.fixture, f)
  with sqlite3.connect(f) as c:
-  c.execute('pragma foreign_keys=on');c.execute('begin immediate');day,raw=c.execute('select day,payload from integration_checkpoint').fetchone();s=json.loads(raw);mem=json.loads(json.dumps(s['memory']));loc=dict(c.execute('select id,current_location_id from actors'));assert actors_colocated(c,142,645);note_local_actor(c,note_perception,mem,142,645,label='Sable Pike',attitude='unknown',evidence='co-location proxy',tick=day,day=day)
+  c.execute('pragma foreign_keys=on');c.execute('begin immediate');day=simulation.current_day(c);s=checkpoint_payload(c);mem=json.loads(json.dumps(s['memory']));loc=dict(c.execute('select id,current_location_id from actors'));assert actors_colocated(c,142,645);note_local_actor(c,note_perception,mem,142,645,label='Sable Pike',attitude='unknown',evidence='co-location proxy',tick=day,day=day)
   pairs=recognize(c,ns);local=[x for x in pairs if loc.get(x[0]) is not None and loc.get(x[0])==loc.get(x[1])]
   result={'day':day,'investigation':mem,'political':{'rivalries':pairs,'colocated':local},'historical_seen_day':s['memory']['645']['seen_day']};s['current_projection']['investigation']=mem;s['current_projection']['political']=result['political'];persist_checkpoint_payload(c,s,sort_keys=True);c.commit()
  with sqlite3.connect(f) as c:
-  s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['investigation']==mem
+  s=checkpoint_payload(c);assert s['current_projection']['investigation']==mem
   assert_database_integrity(c)
  result['economic_restore']=json.loads(subprocess.check_output([sys.executable,str(restore),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 

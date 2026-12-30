@@ -13,8 +13,9 @@ from types import SimpleNamespace as N
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import preserve_database_path
+from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.state import backup, digest, sha, dump
-from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
+from tests.scenarios import checkpoint_payload, persist_checkpoint_payload, record_integration_receipt
 from rpg_world.characters import (restore_memory,record_expedition_injury,health_consequences,
                                   health_capacity,historical_health_scores)
 from rpg_world.environment import navigation_mask
@@ -86,8 +87,7 @@ def fire(c,name,strength,positive,materials,g,api,n):
 
 
 def checkpoint(c,strength,path,g,api):
-    d,s,blob=verify_checkpoint(c,api.simulation.current_day(c))
-    _,_,_,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
+    d=api.simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     n=restore_memory(api.NAc,(blob,h),path/'input.json')
     response=dream(api.World,'mastering fire',strength,d,explicit_previous=True)
     scores={key:score['score'] for key,score in experiment_scores(api.score_self_directed_action,d,60,50,response.noticed)}
@@ -104,15 +104,14 @@ def checkpoint(c,strength,path,g,api):
     file=path/f'{strength}.json';n.save(str(file),overwrite=True);blob=file.read_bytes()
     s['discovery']=result
     record_integration_receipt(c,'discovery:301',d,'discovery')
-    persist_checkpoint_payload(c,s,memory=blob,checkpoint_id=1)
+    persist_memory(c,142,blob);persist_checkpoint_payload(c,s)
     integrity(c)
     return result,s
 
 
 def reload_checkpoint(c,result,s,path,api):
-    d,stored,blob=verify_checkpoint(c,api.simulation.current_day(c))
+    d=api.simulation.current_day(c);stored=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     assert d==result['day'] and stored==s
-    h=c.execute('select sha256 from integration_checkpoint').fetchone()[0]
     m=restore_memory(api.NAc,(blob,h),path/'reload.json')
     integrity(c)
     if result.get('success'):

@@ -13,9 +13,10 @@ import sqlite3
 import subprocess
 from contextlib import closing
 from types import SimpleNamespace as N
+from rpg_world.characters import actor_memory_record
 from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, digest, sha
-from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
+from tests.scenarios import checkpoint_payload, persist_checkpoint_payload, record_integration_receipt
 from rpg_world.characters import roll_in_state,loom_state as role_state
 from rpg_world.environment import expedition_role_checks
 from rpg_world.information import loom_verification_preview,observe_testimony
@@ -89,7 +90,7 @@ def historical_check(evaluate_action, make_context):
 
 
 def identity_review(c, report, depth, simulation, belief, evaluate_action, make_context):
-    day,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    day=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     def loc(actor): return c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]
     assert loc(142)==loc(645)==s['location']
     confidence=report['reports'][depth-1]['identity_confidence']
@@ -103,8 +104,8 @@ def identity_review(c, report, depth, simulation, belief, evaluate_action, make_
     result['event']=simulation.log_event(c,simulation.SimEvent(day,'identity_review','Identity review',json.dumps(result),source_actor_id=142,visibility='private'))
     s['identity_review']=result
     record_integration_receipt(c,f'identity_review:{day}',day,'identity_review')
-    persist_checkpoint_payload(c,s,checkpoint_id=1)
-    return result,s,sha(blob)
+    persist_checkpoint_payload(c,s)
+    return result,s,h
 
 
 def evidence_profile(a,evaluate_action,make_context):
@@ -125,8 +126,8 @@ def evidence_profile(a,evaluate_action,make_context):
                 integrity(c)
             with closing(db.connect()) as c:
                 integrity(c)
-                assert json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])==s
-                assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==h
+                assert checkpoint_payload(c)==s
+                assert actor_memory_record(c,142)[1]==h
             result['reload']=True; results.append(result)
     (a.output/'results.json').write_text(json.dumps(results,indent=2)); print(json.dumps(results,indent=2))
 

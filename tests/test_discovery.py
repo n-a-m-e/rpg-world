@@ -1,4 +1,5 @@
 """Routine discovery verification."""
+from rpg_world.characters import persist_memory
 import contextlib
 import io
 import json
@@ -282,7 +283,7 @@ class DiscoveryProfilesTest(unittest.TestCase):
         create table events(id integer primary key,day,kind,data,actor);
         create table opportunity_proposals(id integer primary key,status);
         create table locations(id,notes);
-        create table integration_checkpoint(id,day,payload,memory,sha256);
+        create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
         create table integration_receipts(event_key primary key,day,result);
         ''')
         self.claims=[];self.observed=[];self.dreams=[];self.rolls=[];self.scores=[];self.match=[];self.know=[];self.religion=[];self.health=[];self.trust=0
@@ -356,7 +357,7 @@ class DiscoveryProfilesTest(unittest.TestCase):
                 if known:self.assertEqual(self.claims[0][0],'experiment:fire')
 
     def test_checkpoint_persists_and_reloads_memory_and_receipt(self):
-        old=b'{"value":0.5}';self.c.execute('insert into integration_checkpoint values(1,301,?,?,?)',(json.dumps({'prior':1}),old,sha(old)));self.c.commit()
+        old=b'{"value":0.5}';self.c.execute('insert into integration_checkpoint values(?)',(json.dumps({'prior':1}),));persist_memory(self.c,142,old);self.c.commit()
         with TemporaryDirectory() as d:
             path=Path(d);before=digest(self.c);self.c.execute('begin immediate')
             r,s=checkpoint(self.c,1.,path,self.g,self.api)
@@ -365,11 +366,11 @@ class DiscoveryProfilesTest(unittest.TestCase):
             self.assertEqual(self.c.execute('select * from integration_receipts').fetchone(),('discovery:301',301,'discovery'))
             reload_checkpoint(self.c,r,s,path,self.api)
             self.c.rollback();self.assertEqual(digest(self.c),before)
-            self.c.execute("update integration_checkpoint set sha256='bad'")
+            self.c.execute("update explore_memory set sha256='bad' where actor=142")
             with self.assertRaises(AssertionError):checkpoint(self.c,1.,path,self.g,self.api)
 
     def test_checkpoint_weak_and_failed_roll_do_not_create_claim(self):
-        b=b'{"value":0.5}';self.c.execute('insert into integration_checkpoint values(1,301,?,?,?)',(json.dumps({'prior':1}),b,sha(b)));self.c.commit()
+        b=b'{"value":0.5}';self.c.execute('insert into integration_checkpoint values(?)',(json.dumps({'prior':1}),));persist_memory(self.c,142,b);self.c.commit()
         for strength in (.1,1.):
             with self.subTest(strength=strength), TemporaryDirectory() as d:
                 self.success=False
