@@ -996,9 +996,15 @@ class Scheduler(Loop,InstructionOperations):
 
     def score_activity_candidates(self,c,mind,actions,threshold):
         tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
+        # Cache only the pure scoring stage, never instruction selection,
+        # resource validation, identity-specific execution or world mutation.
+        key=dump([world,mind,actions,threshold])
+        cache=getattr(self,'_activity_score_cache',None)
+        if cache is not None and key in cache:return dict(cache[key])
         scores={a['name']:self.score_action(mind,world,a) for a in actions}
         scores['idle']=-100
         if 'sleep' in scores and mind['needs'].get('fatigue',0)<threshold:scores['sleep']=-101
+        if cache is not None and len(cache)<4096:cache[key]=dict(scores)
         return scores
 
     def start_collective_activities(self,c,tick):
@@ -1027,6 +1033,12 @@ class Scheduler(Loop,InstructionOperations):
                 values(?,?,?,?,?,?,?,'running')""",(action,cohort,id,kind,tick,tick+duration,group_view(c,cohort)['location_id']))
 
     def simulate_tick(self,c):
+        """Scope disposable scoring memoization to one simulation frontier."""
+        self._activity_score_cache={}
+        try:return self._simulate_tick(c)
+        finally:self._activity_score_cache=None
+
+    def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
 
         Unsupported handlers fail closed until converted to persistent stages;
