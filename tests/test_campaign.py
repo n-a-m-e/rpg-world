@@ -257,7 +257,7 @@ def unified_fixture(c):
     from rpg_world.runtime import Scheduler, SCHEMA
     c.executescript("""
     create table calendar(day);insert into calendar values(3);
-    create table actors(id integer primary key,current_location_id);insert into actors values(142,7),(645,7);
+    create table actors(id integer primary key,current_location_id,status text not null default 'active');insert into actors(id,current_location_id) values(142,7),(645,7);
     create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,144);
     create table explore_position(actor integer primary key);
     create table explore_minds(actor integer primary key,payload text not null);

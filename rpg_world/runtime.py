@@ -61,7 +61,7 @@ create table if not exists sched_clock_events(tick integer primary key,day integ
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
-"""+GROUP_SCHEMA
+"""
 def allowed_activity(c,actor,activity):
     """Only an explicit capability can limit a configured biology model.
 
@@ -462,7 +462,7 @@ class Scheduler(Loop,InstructionOperations):
             if schema_installed(c,'explore_clock'):
                 integrity(c)
                 assert self.clock(c)//48==self.sim.current_day(c)
-        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA,verify_parent)
+        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA+GROUP_SCHEMA,verify_parent)
         if not row(c,'select 1 from explore_clock'):
             # A pristine native world needs no artificial exploration scenario.
             tick=self.sim.current_day(c)*48
