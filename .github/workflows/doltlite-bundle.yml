@@ -75,6 +75,19 @@ jobs:
               print("Production checkpoint lookup and replay PASS")
               print("SQLite:",sqlite3.sqlite_version)
               c.close()
+              c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
+              c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
+              opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
+              c.execute("INSERT INTO events(name) VALUES('test')")
+              first=c.execute("SELECT id FROM events").fetchone()[0]
+              c.execute("SELECT dolt_commit('-A','-m','first')").fetchone()
+              c.execute("SELECT dolt_branch('replay',?)",(opening,)).fetchone()
+              c.execute("SELECT dolt_checkout('replay')").fetchone()
+              print("Restored sequence:",c.execute("SELECT * FROM sqlite_sequence").fetchall())
+              c.execute("INSERT INTO events(name) VALUES('test')")
+              second=c.execute("SELECT id FROM events").fetchone()[0]
+              print("AUTOINCREMENT replay:",first,second,flush=True)
+              c.close()
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
