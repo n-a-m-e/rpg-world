@@ -328,6 +328,54 @@ def qualify(sources,opening,destination):
             assert within_location(c,val(c,'select current_location_id from actors where id=?',(actor,)),location)
         assert_database_integrity(c)
         print('PASS seven-day native work and wage qualification',fulfilled)
+        commit_world_tick(c)
+
+        # A pre-existing ordinary identity is resolved through the same
+        # instruction API. A monthly sample step cannot kill the newly
+        # materialized actor independently of native physical state.
+        assert branch_world_tick(c,opening_commit,'population_resolution')==tick
+        from engine import background_population as population
+        profile=c.execute("""select p.* from background_person_profiles p
+            left join background_population_identity_links l on l.partition_id=p.partition_id and l.local_uid=p.local_uid
+            where p.status='background' and p.birth_day<=? and p.current_location_id is not null and l.actor_id is null
+            and l.latent_entity_id is null and (l.status is null or l.status='background')
+            order by p.partition_id,p.local_uid limit 1""",(day-18*365,)).fetchone()
+        assert profile is not None
+        part,uid=profile['partition_id'],profile['local_uid']
+        total=population.current_world_population(c)
+        initial_population=digest(c)
+        def promote_and_step():
+            c.execute('begin immediate')
+            result=scheduler.instruct_background(c,'background-stay',part,uid,kind='stay',ticks=48)
+            actor=result['actor']
+            assert scheduler.instruct_background(c,'background-stay',part,uid,kind='stay',ticks=48)==result
+            assert val(c,'select birth_day from actor_life_profiles where actor_id=?',(actor,))==profile['birth_day']
+            assert val(c,'select demographic_sex from actor_life_profiles where actor_id=?',(actor,))==profile['demographic_sex']
+            assert val(c,'select current_location_id from actors where id=?',(actor,))==profile['current_location_id']
+            assert population.current_world_population(c)==total
+            _,state=population.load_partition(c,part)
+            assert uid-1 not in state.active_uids and state.snapshot(uid)['alive']
+            # Explicit test-only due-date calibration: exercise the normal
+            # monthly partition handler at the next native midnight.
+            c.execute('update background_population_partitions set next_step_day=? where id=?',(day+1,part))
+            c.commit()
+            for _ in range(32):
+                c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+            assert scheduler.clock(c)==(day+1)*48
+            _,after=population.load_partition(c,part)
+            assert uid-1 not in after.active_uids
+            assert after.snapshot(uid)['age_days']==state.snapshot(uid)['age_days']
+            assert val(c,'select status from background_population_identity_links where partition_id=? and local_uid=?',(part,uid))=='crystallized'
+            assert val(c,'select actor_id from background_person_profiles where partition_id=? and local_uid=?',(part,uid))==actor
+            assert_database_integrity(c)
+            return actor,digest(c)
+        actor,first=promote_and_step()
+        commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'population_resolution_replay')==tick
+        assert digest(c)==initial_population
+        assert promote_and_step()==(actor,first)
+        commit_world_tick(c)
+        print('PASS native background identity promotion, single mortality owner and deterministic replay',part,uid,actor,first)
 
 
 

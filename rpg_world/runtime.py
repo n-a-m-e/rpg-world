@@ -321,6 +321,21 @@ class InstructionOperations:
         if kind=='goal':synchronize_native_goals(c,tick)
         return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
 
+    def instruct_background(self,c,id,partition,uid,choice=None,ticks=None,**terms):
+        """The same instruction, addressed to a stable native background identity."""
+        from .population import resolve_background
+        if not c.in_transaction:raise ValueError('Background instruction requires a transaction')
+        c.execute('savepoint background_instruction')
+        try:
+            actor=resolve_background(c,partition,uid,reason='external instruction:'+id)
+            result=self.instruct(c,id,actor,choice,ticks,**terms)
+        except BaseException:
+            c.execute('rollback to background_instruction')
+            c.execute('release background_instruction')
+            raise
+        c.execute('release background_instruction')
+        return result
+
     def cancel_instruction(self,c,id,actor):
         instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
         if instruction is None or instruction[0]!=actor:
@@ -453,6 +468,8 @@ class Scheduler(Loop,InstructionOperations):
             c.execute('insert into explore_clock values(1,?)',(tick,))
             install_world_clock(c,tick)
         release_native_camera(c)
+        from .population import reconcile_population
+        reconcile_population(c,self.sim.current_day(c),initial=True)
         # Register only real, already modelled specialist minds. Native actors
         # without a specialist projection still receive native autonomous reviews
         # and instructions; never invent a human mind, cash or stock for them.
@@ -677,6 +694,8 @@ class Scheduler(Loop,InstructionOperations):
             # Domain processes and native actor reviews still run on the same connection.
             # Only native review candidate selection is influenced by instructions.
             events=advance_native_with_instructions(self.sim,c,day)
+            from .population import reconcile_population
+            reconcile_population(c,day)
             c.execute('insert into sched_clock_events values(?,?,?)',(day*48,day,len(events)))
         install_world_clock(c,new)
         c.execute('update explore_clock set tick=?',(new,))
@@ -1023,7 +1042,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
-    ins=s.add_parser('instruct');ins.add_argument('id');ins.add_argument('--actor',type=int,required=True);ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
+    ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
     resume=s.add_parser('resume-autonomy');resume.add_argument('--actor',type=int,required=True)
@@ -1075,8 +1094,14 @@ def scheduler_cli(argv, factories, *, default_layer):
         w=InstructionOperations()
         with contextlib.closing(open_campaign()) as c, c:
             c.execute('begin immediate')
-            result=(w.instruct(c,a.id,a.actor,a.choice,a.ticks,kind=a.kind,priority=a.priority,delay=a.delay,location=a.location,window=a.window)
-                    if a.cmd=='instruct' else w.resume_autonomy(c,a.actor) if a.cmd=='resume-autonomy' else w.cancel_instruction(c,a.id,a.actor))
+            if a.cmd=='instruct':
+                terms=dict(kind=a.kind,priority=a.priority,delay=a.delay,location=a.location,window=a.window)
+                if a.background is not None:
+                    sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
+                    result=w.instruct_background(c,a.id,*a.background,a.choice,a.ticks,**terms)
+                else:result=w.instruct(c,a.id,a.actor,a.choice,a.ticks,**terms)
+            elif a.cmd=='resume-autonomy':result=w.resume_autonomy(c,a.actor)
+            else:result=w.cancel_instruction(c,a.id,a.actor)
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='bind-account':
