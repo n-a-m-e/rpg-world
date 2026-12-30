@@ -237,7 +237,7 @@ Use the active scheduler layer with:
 * `set-detail auto --actor ID`: return to deterministic adaptive selection.
   Automatic mode promotes while an eligible one-time instruction is
   pending or the current hunger need is urgent; it otherwise aggregates.
-  Native-only actors retain their native significance/cadence.
+  Native significance/cadence remains separately authoritative.
 * `detail-view --actor ID`: inspect the administrative representation
   and number of identified actors sharing the physiological state.
 * `set-detail POLICY --background PARTITION UID` or
@@ -245,16 +245,54 @@ Use the active scheduler layer with:
   resolving a previously anonymous or sampled identity atomically when
   required.
 
-Only explicitly configured biological providers supply specialist needs
-and activities. A native-only actor can change policy and retains its
-native individual review and aggregate domain processes, but requesting
-detailed representation does not invent an unconfigured physiological
-model. The actor is not a second simulation object. Mode transitions,
+Production installation now provides baseline physiological models for all living
+native identities; the existing native individual review and aggregate domain
+processes remain authoritative. Explicit species configurations supply more
+specific activities and rates. The actor is not a second simulation object. Mode transitions,
 group memberships and scalar quantities are all in the DoltLite state.
 No fixed-tick checkpoint is skipped; aggregate need evolution is exact
 for the pinned Aevum kernels, not a statistical approximation. General
 group-level decision selection is not batched because private knowledge,
 available resources, and other actor-specific inputs may differ.
+
+## Universal default enrolment
+
+A production installation automatically enrols all living native character IDs,
+then enrols native births and newly resolved or otherwise materialised characters
+on the shared frontier (or immediately when addressed through an instruction or
+detail transition). Institutions and dead/historical identities are not enrolled.
+The built-in `native/...` biological defaults are declarative parameters in
+relational tables: human life-stage profiles determine age-appropriate
+capabilities and sleep parameters, and unknown subtypes use conservative
+baseline needs. Explicit configured species/subtypes override defaults.
+Caerness's descriptive subtype is not treated as a species taxonomy;
+the default is not an assertion of species-specific physiology. Existing
+character needs are preserved. No production installation creates food,
+money, enterprises, relationships or knowledge for an actor.
+
+All enrolled minds use the same reversible need-state mechanism. Opening
+characters with identical needs initially share a single content-addressed
+state. Native-held food and locally owned native food stock are consumable
+where available; explicit account models retain their existing native meal
+planner. Characters without resources remain hungry rather than being
+granted free resources. Native health, demographic life stage, economics
+and individual significance reviews remain native authority, and specialist
+physiological quantities are not native health capacity or mortality.
+A no-action choice schedules a bounded future reconsideration rather than
+manufacturing idle actions every half-hour; the world and needs continue.
+New instructions are checked immediately. Use the concurrent instruction +
+advance interface, not the old synchronous step, for a production world.
+
+The full-population actual-world qualification is separate from the earlier
+narrowly calibrated specialist scenarios. The latter retain test-only
+selection of minds to precisely verify isolated resource and activity
+effects. The production qualification exercises every opening identity,
+new life-stage and configured species actors, and identical replay.
+This is a baseline for all identified living entities; anonymous demographic
+counts still run through Caerness and ecological group processes until an
+identity is resolved. Species-specific diet, hunting, dependent care,
+universal resource acquisition and arbitrary activities still require their
+respective native/specialist providers.
 
 ## Qualification evidence and scope
 

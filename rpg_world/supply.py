@@ -111,8 +111,8 @@ class RegionalSupplyOperations:
         return reconcile_supply_shipments(self,c)
     def market_signal(self,c,a,*,account=None):
         ch=actor_mind(c,a);v=self.accounts(c)[a] if account is None else account
-        need=ch['needs']['hunger']>=15 and v['food']==0 and v['location']==actor_location(c,a)
-        return {'need':bool(need),'cash':v['cash'],'food':v['food'],'hunger':ch['needs']['hunger'],'unaffordable':bool(need and v['cash']<4)}
+        need=ch['needs'].get('hunger',0)>=15 and v['food']==0 and v['location']==actor_location(c,a)
+        return {'need':bool(need),'cash':v['cash'],'food':v['food'],'hunger':ch['needs'].get('hunger',0),'unaffordable':bool(need and v['cash']<4)}
     def no_local_seller(self,c,a):
         loc=actor_location(c,a);acc=self.accounts(c)
         if next(local_actor_sellers(c,a,loc,acc),None) is not None:return False

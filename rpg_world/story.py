@@ -136,7 +136,7 @@ class StoryScheduler(WorkScheduler):
         # Use own experiences and mood, not Talktown's omniscient index.
         mood=self.mood(c,a);learned=self.learning_bias(c,a);ch.setdefault('activity_preferences',{})['social']=learned+10*mood['pad'][0]
         d['social_context']={'learned_preference':learned,'own_pad':mood['pad'],'candidates':{}}
-        if ch['needs']['social']>=10:
+        if ch['needs'].get('social',0)>=10:
             for target,v in self.candidates(c,a).items():
                 name=f'social:invite:{target}';t=self.clock(c)
                 score=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'social','satisfies':{'social':30}})

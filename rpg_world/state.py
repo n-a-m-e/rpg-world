@@ -164,7 +164,7 @@ def transition_detail(c,actor,mode,*,policy,reason):
     if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
     if mode not in ('aggregate','detailed') or policy not in ('auto','aggregate','detailed'):
         raise ValueError('Invalid resolution mode or policy')
-    if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+    if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
         raise ValueError('Unknown or inactive character')
     before=actor_detail(c,actor)
     tick=val(c,'select tick from explore_clock')

@@ -10,12 +10,124 @@ import sys
 from pathlib import Path
 
 from rpg_world.runtime import Scheduler,within_location
-from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,dump,actor_mind,persist_actor_mind
+from rpg_world import runtime
+from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,row,dump,actor_mind,persist_actor_mind
+
+
+def qualify_universal(sources,opening,destination):
+    """Production installation, all opening identities plus new life/species."""
+    from rpg_world.state import actor_detail
+    from engine.household_life import set_life_profile
+    scheduler=Scheduler(sources)
+    with sqlite3.connect(str(destination)+'.universal') as c:
+        c.row_factory=sqlite3.Row
+        c.executescript(Path(opening).read_text())
+        c.execute('pragma foreign_keys=on')
+        def resources():
+            return tuple(tuple(tuple(r) for r in c.execute(f'select * from {t} order by id'))
+                         for t in ('possessions','resources','commercial_stock','civilian_enterprises'))
+        before=resources()
+        scheduler.install(c)
+        assert resources()==before,'Installation minted or changed native possessions/stock/cash'
+        tick=scheduler.clock(c);day=tick//48
+        natives=[a for a, in c.execute("""select id from actors where actor_type='character'
+            and status not in ('dead','deceased','historical') order by id""")]
+        assert len(natives)>=784
+        assert val(c,'select count(*) from sched_roster')==len(natives)
+        assert val(c,'select count(*) from sched_actor_biology')==len(natives)
+        assert val(c,'select count(*) from sched_actor_detail where need_state is not null')==len(natives)
+        # All 784+ identified characters really carry physiology and can split
+        # and merge it, rather than merely acquiring a detail-policy label.
+        c.execute('begin immediate')
+        for actor in natives:
+            mind=actor_mind(c,actor)
+            mode=scheduler.set_detail(c,actor,'detailed')
+            assert mode['provider']=='specialist' and mode['need_state'] is None
+            assert actor_mind(c,actor)==mind
+            mode=scheduler.set_detail(c,actor,'aggregate')
+            assert mode['need_state'] is not None and actor_mind(c,actor)==mind
+            scheduler.set_detail(c,actor,'auto')
+        c.commit()
+        print('PASS universal opening enrolment and actual reversible physiology',len(natives),flush=True)
+        start=commit_world_tick(c)
+        initial=digest(c)
+        def run():
+            c.execute('begin immediate')
+            location=val(c,'select current_location_id from actors where id=?',(natives[0],))
+            def new(name,subtype):
+                return c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
+                    values(?,'character',?,?,'active')""",(name,subtype,location)).lastrowid
+            baby=new('Universal qualification newborn','child')
+            set_life_profile(c,baby,birth_day=day,demographic_sex='female')
+            pet=new('Universal qualification wolf','qualification_universal_wolf')
+            monster=new('Universal qualification ogre','qualification_universal_ogre')
+            for name,awake,duration in [('wolf',2,.5),('ogre',.5,1.5)]:
+                scheduler.define_biology(c,'universal-'+name,awake_scale=awake,sleep_duration_scale=duration,
+                    capabilities=('sleep','eat'),needs=('hunger','fatigue'),
+                    native_subtypes=('qualification_universal_'+name,),initial_needs={'hunger':30,'fatigue':80})
+            # The direct submit path must enrol a newly created character,
+            # even before the next shared frontier.
+            scheduler.instruct(c,'universal-wolf-sleep',pet,'sleep',48,priority=99)
+            scheduler.instruct(c,'universal-ogre-sleep',monster,'sleep',48,priority=99)
+            assert actor_detail(c,baby)['provider']=='specialist'
+            assert val(c,'select model from sched_actor_biology where actor=?',(baby,))=='native/infant'
+            assert val(c,'select model from sched_actor_biology where actor=?',(pet,))=='universal-wolf'
+            assert val(c,'select model from sched_actor_biology where actor=?',(monster,))=='universal-ogre'
+            # Two uncalibrated opening actors are selected via the same
+            # instruction entry point as the new species. A food portion is
+            # explicit test material, not production-created inventory.
+            eligible=[a for a in natives if runtime.allowed_activity(c,a,'eat') and
+                      val(c,'select current_location_id from actors where id=?',(a,)) is not None and
+                      not runtime.active_native_travel(c,a)]
+            target=eligible[0]
+            food=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
+                values(?,?,?,'food',1,'held',?)""",(target,target,'Qualification food',day)).lastrowid
+            scheduler.instruct(c,'universal-eat',target,f'eat:{food}',48,priority=100)
+            all_actors=natives+[baby,pet,monster]
+            before_needs={a:actor_mind(c,a)['needs'] for a in all_actors}
+            c.commit()
+            for offset in range(32):
+                c.execute('begin immediate')
+                scheduler.simulate_tick(c)
+                assert scheduler.clock(c)==tick+offset+1
+                c.commit()
+                if (offset+1)%8==0:print('Full world frontier',offset+1,flush=True)
+            assert val(c,'select quantity from possessions where id=?',(food,))==0
+            for a in all_actors:
+                assert actor_mind(c,a)['needs']!=before_needs[a],a
+                assert val(c,'select observed_tick from sched_roster where actor=?',(a,))==tick+32
+            for a,duration in ((pet,8),(monster,24)):
+                assert row(c,"select 1 from sched_activities where actor=? and kind='sleep' and status='completed' and due_tick-started_tick=?",(a,duration))
+            sleepers=val(c,"select count(distinct actor) from sched_activities where kind='sleep' and status='completed'")
+            assert sleepers>len(natives)//2,sleepers
+            assert not row(c,"select 1 from sched_activities where kind='idle'"),'Autonomous non-actions fabricated idle receipts'
+            assert_database_integrity(c)
+            result=digest(c)
+            print('Full world living participants',len(all_actors),'completed sleepers',sleepers,'hash',result,flush=True)
+            return result
+        first=run()
+        commit_world_tick(c)
+        assert branch_world_tick(c,start,'universal_population_replay')==tick
+        assert digest(c)==initial
+        assert run()==first
+        commit_world_tick(c)
+        print('PASS actual full-world concurrent physiology, instructions, new actors and exact replay',first,flush=True)
+
+
+class CalibratedFrontierScheduler(Scheduler):
+    """The earlier focussed specialist scenarios isolate their calibrated minds.
+
+    Production enrolment is qualified above on a separate actual opening
+    world; calibration must never be part of normal installation.
+    """
+    def install_default_biologies(self,c):
+        pass
 
 
 def qualify(sources,opening,destination):
     sources=Path(sources).resolve()
-    scheduler=Scheduler(sources)
+    qualify_universal(sources,opening,destination)
+    scheduler=CalibratedFrontierScheduler(sources)
     simulation=scheduler.sim
     with sqlite3.connect(destination) as c:
         c.row_factory=sqlite3.Row

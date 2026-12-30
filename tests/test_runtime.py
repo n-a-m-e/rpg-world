@@ -1138,6 +1138,46 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(c.execute('select progress,status from goals where id=?',(goal,)).fetchone(),(12,'paused'))
             self.assertEqual(val(c,'select status from goals where id=1'),'active')
 
+    def test_universal_default_enrolment_life_stage_and_new_species(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text,subtype text);
+                insert into actors values(1,'character','active','merchant'),(2,'character','active','newborn'),
+                    (3,'character','active','unknown_species'),(4,'character','deceased','merchant'),
+                    (5,'institution','active','guild'),(6,'character','historical','merchant');
+                create table actor_life_profiles(actor_id integer primary key,life_stage text);
+                insert into actor_life_profiles values(1,'adult'),(2,'infant');
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+                create table explore_minds(actor integer primary key,payload text);
+            """)
+            c.execute('begin immediate')
+            scheduler.install_default_biologies(c)
+            scheduler.refresh_roster(c)
+            self.assertEqual(c.execute('select actor,model from sched_actor_biology order by actor').fetchall(),
+                [(1,'native/adult'),(2,'native/infant'),(3,'native/unknown')])
+            self.assertEqual(val(c,'select count(*) from sched_roster'),3)
+            self.assertEqual(val(c,'select count(*) from sched_need_states'),1)
+            self.assertTrue(runtime.allowed_activity(c,1,'work:start:1'))
+            self.assertFalse(runtime.allowed_activity(c,2,'work:start:1'))
+            before=actor_mind(c,2)
+            c.execute("update actor_life_profiles set life_stage='child' where actor_id=2")
+            scheduler.refresh_roster(c)
+            self.assertEqual(val(c,'select model from sched_actor_biology where actor=2'),'native/child')
+            self.assertEqual(actor_mind(c,2),before)
+            scheduler.define_biology(c,'test-animal',needs=('hunger','fatigue'),
+                capabilities=('sleep','eat'),native_subtypes=('lupine',),initial_needs={'hunger':10,'fatigue':70})
+            c.execute("insert into actors values(7,'character','active','lupine')")
+            scheduler.refresh_roster(c)
+            self.assertEqual(val(c,'select model from sched_actor_biology where actor=7'),'test-animal')
+            mind=actor_mind(c,7)
+            self.assertEqual(mind['needs'],{'hunger':10.0,'fatigue':70.0})
+            self.assertEqual(scheduler.set_detail(c,7,'detailed')['provider'],'specialist')
+            self.assertEqual(actor_mind(c,7),mind)
+            self.assertEqual(scheduler.set_detail(c,7,'aggregate')['mode'],'aggregate')
+            self.assertEqual(actor_mind(c,7),mind)
+            self.assertEqual(val(c,'select count(*) from sched_accounts'),0)
+
     def test_roster_discovers_native_minds_without_provisioning_economy(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:

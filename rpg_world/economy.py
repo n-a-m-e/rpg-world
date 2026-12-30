@@ -343,7 +343,9 @@ class WorkScheduler(Scheduler):
         assert not error and forecast['cash']==me['cash']+4 and forecast['raw']==0 and forecast['shop_stock']==vals['shop_stock']+2
         return {'plan':plan,'projected':{'cash':forecast['cash'],'raw':0,'shop_stock':forecast['shop_stock']},'conditional_duration':'native craft order finishes on its scheduled day, not PopSim one-tick proxy'}
     def decide(self,c,a):
-        d=super().decide(c,a);board=self.board(c);cfg=self.cfg(c)
+        d=super().decide(c,a)
+        if not row(c,'select 1 from work_sites where actor=?',(a,)):return d
+        board=self.board(c);cfg=self.cfg(c)
         job=row(c,"select j.contract,o.status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.actor=? and j.status='processing'",(a,))
         if job and job[1]=='completed' and d['location']==cfg['location']:
             name='work:deliver:'+job[0];d['selected']=name;d['scores'][name]=10000
