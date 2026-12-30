@@ -1197,7 +1197,7 @@ class NewsMigrationTest(unittest.TestCase):
             insert into story_contacts values(10,1,2);
             create table claim_evidence(id integer primary key,reliability real);
             insert into claim_evidence values(21,1.0);
-            create table information_claims(id integer,proposition_text text);
+            create table information_claims(id integer primary key,proposition_text text);
             insert into information_claims values(1,'Completed paid work');
             create table actor_evidence_access(evidence_id integer,actor_id integer,received_day integer);
             insert into actor_evidence_access values(21,1,10);
