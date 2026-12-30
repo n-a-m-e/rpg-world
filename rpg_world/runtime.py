@@ -160,6 +160,15 @@ def frontier_physiology_kernels(awake,sleep):
     return wrap(awake,'awake'),wrap(sleep,'sleep')
 
 
+def activity_interruption(kind,*,alive=True,cancelled=False,travel=False,hunger=0,food_feasible=lambda:False):
+    """Shared interruption policy; feasibility remains representation-specific."""
+    if not alive:return 'character no longer alive'
+    if cancelled:return 'originating instruction cancelled'
+    if kind!='travel:cancel' and travel:return 'native travel occupied character'
+    if kind=='sleep' and hunger>=100 and food_feasible():return 'urgent feasible food action'
+    return None
+
+
 def select_instruction(candidates, requests):
     """Shared deterministic policy for every instruction target."""
     allowed=set(candidates)
@@ -1129,8 +1138,10 @@ class Scheduler(Loop,InstructionOperations):
                 instruction=activity.get('instruction')
                 cancelled=instruction is not None and row(c,"""select 1 from sched_instructions
                     where id=? and (cancelled_tick<=? or interrupted_tick<=?)""",(instruction,tick,tick))
-                urgent=activity['kind']=='sleep' and state['needs'].get('hunger',0)>=100 and bool(self.collective_food_candidates(c,cohort))
-                if cancelled or urgent:
+                reason=activity_interruption(activity['kind'],cancelled=bool(cancelled),
+                    hunger=state['needs'].get('hunger',0),
+                    food_feasible=lambda:bool(self.collective_food_candidates(c,cohort)))
+                if reason:
                     # Elapsed physiology is already persisted. No completion
                     # receipt or meal debit is earned by an interrupted action.
                     state.pop('activity')
@@ -1209,12 +1220,8 @@ class Scheduler(Loop,InstructionOperations):
                 from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
                 where x.status='running' order by x.actor""").fetchall():
-            reason=None
-            if kind!='travel:cancel' and travel:
-                reason='native travel occupied character'
-            elif (kind=='sleep' and alive and hunger>=100 and actor in urgent_food
-                    and urgent_choice(capability_decision(c,actor,self.decide(c,actor)))):
-                reason='urgent feasible food action'
+            reason=activity_interruption(kind,alive=bool(alive),travel=bool(travel),hunger=hunger,
+                food_feasible=lambda:actor in urgent_food and urgent_choice(capability_decision(c,actor,self.decide(c,actor))))
             if reason:
                 c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
                 self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=tick,
