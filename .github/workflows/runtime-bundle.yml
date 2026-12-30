@@ -270,7 +270,7 @@ jobs:
           import sqlite3, numpy, tempfile, pathlib
           with tempfile.TemporaryDirectory() as tmp:
               db=sqlite3.connect(pathlib.Path(tmp)/"world.db", isolation_level=None)
-              from rpg_world.state import commit_world_tick,branch_world_tick,digest
+              from rpg_world.state import commit_world_tick,rollback_world_tick,world_tick_commit,digest
               db.executescript("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER); INSERT INTO actor VALUES(1,100); CREATE TABLE world_state(id INTEGER PRIMARY KEY,current_day INTEGER); INSERT INTO world_state VALUES(1,0); CREATE TABLE explore_clock(tick INTEGER); INSERT INTO explore_clock VALUES(0);")
               first=commit_world_tick(db)
               initial=digest(db)
@@ -279,7 +279,9 @@ jobs:
               second=commit_world_tick(db)
               assert first != second
               advanced=digest(db)
-              assert branch_world_tick(db,first,"replay")==0
+              assert world_tick_commit(db,0)==first
+              assert world_tick_commit(db,1)==second
+              assert rollback_world_tick(db,0,"replay")==0
               assert digest(db)==initial
               db.execute("UPDATE actor SET health=80")
               db.execute("UPDATE explore_clock SET tick=1")

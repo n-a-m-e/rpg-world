@@ -205,3 +205,22 @@ def branch_world_tick(c, commit, branch):
     install_world_clock(c,tick)
     assert_database_integrity(c)
     return tick
+
+
+def world_tick_commit(c,tick):
+    """Find the latest checkpoint for a tick in the current branch history."""
+    if type(tick) is not int or tick<0:
+        raise ValueError("World tick must be a nonnegative integer")
+    result=row(c,"SELECT commit_hash FROM dolt_log WHERE message=? LIMIT 1",(f"world tick {tick}",))
+    if result is None:
+        raise ValueError(f"No committed checkpoint for tick {tick}")
+    return result[0]
+
+
+def rollback_world_tick(c,tick,branch):
+    """Fork the current timeline at a previously checkpointed tick."""
+    commit=world_tick_commit(c,tick)
+    restored=branch_world_tick(c,commit,branch)
+    if restored!=tick:
+        raise RuntimeError("Checkpoint label and restored tick disagree")
+    return restored
