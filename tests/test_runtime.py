@@ -1096,14 +1096,14 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into sched_biology values('fixture',1,2,1,10);
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
                     values(7,'fixture',48,48,0,0);
-                insert into sched_group_needs values(7,'{"fatigue":80}',0);
+                insert into sched_group_subsets(cohort,payload,count,observed_tick) values(7,'{"fatigue":80}',100,0);
                 insert into sched_activities(action,cohort,kind,started_tick,due_tick,status)
                     values('sleep',7,'sleep',0,2,'running');
             """)
             def awake(mind,hours):mind['needs']['fatigue']+=hours*4
             def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
             def fatigue():
-                return json.loads(val(c,'select payload from sched_group_needs where cohort=7'))['fatigue']
+                return json.loads(val(c,'select payload from sched_group_subsets where cohort=7'))['fatigue']
             with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
                 c.execute('savepoint physiology')
                 def execute():
