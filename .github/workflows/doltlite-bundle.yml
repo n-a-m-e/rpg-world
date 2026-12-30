@@ -94,9 +94,22 @@ jobs:
               print("Explicit identifier replay PASS")
               c.execute("SELECT dolt_branch('reset',?)",(opening,)).fetchone()
               c.execute("SELECT dolt_checkout('reset')").fetchone()
-              c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('events',0)")
+              from rpg_world.state import restore_sequence_allocators
+              restore_sequence_allocators(c)
               c.execute("INSERT INTO events(name) VALUES('test')")
-              print("Sequence reset replay:",c.execute("SELECT id FROM events").fetchone()[0])
+              assert c.execute("SELECT id FROM events").fetchone()[0]==first
+              print("Production sequence reset replay PASS")
+              c.execute("DELETE FROM events")
+              saved=c.execute("SELECT dolt_commit('-A','-m','deleted event')").fetchone()[0]
+              c.execute("INSERT INTO events(name) VALUES('next')")
+              expected=c.execute("SELECT id FROM events").fetchone()[0]
+              c.execute("SELECT dolt_commit('-A','-m','next event')").fetchone()
+              c.execute("SELECT dolt_branch('nonzero',?)",(saved,)).fetchone()
+              c.execute("SELECT dolt_checkout('nonzero')").fetchone()
+              restore_sequence_allocators(c)
+              c.execute("INSERT INTO events(name) VALUES('next')")
+              assert c.execute("SELECT id FROM events").fetchone()[0]==expected
+              print("Nonzero sequence with deleted rows replay PASS")
               c.close()
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
