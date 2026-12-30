@@ -351,3 +351,17 @@ class CanonicalProjectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorldClockTests(unittest.TestCase):
+    def test_sql_defaults_and_replay(self):
+        from rpg_world.state import install_world_clock
+        with closing(sqlite3.connect(':memory:')) as c:
+            c.execute('create table event(stamp text default CURRENT_TIMESTAMP)')
+            for tick in (0, 1, 48, 1):
+                stamp=install_world_clock(c,tick)
+                c.execute('insert into event default values')
+                self.assertEqual(c.execute('select stamp from event order by rowid desc limit 1').fetchone()[0],stamp)
+            self.assertEqual(c.execute('select stamp from event order by rowid').fetchall(), [('2000-01-01 00:00:00',),('2000-01-01 00:30:00',),('2000-01-02 00:00:00',),('2000-01-01 00:30:00',)])
+            for invalid in (-1, True, 1.5):
+                with self.assertRaises(ValueError): install_world_clock(c,invalid)
