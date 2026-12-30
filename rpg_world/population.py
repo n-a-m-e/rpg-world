@@ -233,6 +233,39 @@ def advance_groups(c,tick):
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
 
 
+def partition_physiology(states, portions, recover):
+    """Pure deterministic partition of anonymous physiological states.
+
+    Input entries are (count, needs). Feed the most hungry first, with
+    canonical state as the tie-breaker. Equal resulting states merge.
+    No native population or inventory is changed by this projection.
+    """
+    if type(portions) is not int or portions<0:raise ValueError('Nonnegative whole portions required')
+    merged={}
+    for count,needs in states:
+        if type(count) is not int or count<=0:raise ValueError('Positive subset count required')
+        key=dump(needs)
+        merged[key]=merged.get(key,0)+count
+    total=sum(merged.values())
+    if portions>total:raise ValueError('Portions exceed anonymous population')
+    result={}
+    def add(count,needs):
+        if count:
+            key=dump(needs)
+            result[key]=result.get(key,0)+count
+    remaining=portions
+    for key,count in sorted(merged.items(),key=lambda pair:(-json.loads(pair[0]).get('hunger',0),pair[0])):
+        needs=json.loads(key)
+        fed=min(count,remaining)
+        remaining-=fed
+        add(count-fed,needs)
+        if fed:
+            recovered=json.loads(key)
+            recover(recovered)
+            add(fed,recovered)
+    return [(count,json.loads(key)) for key,count in sorted(result.items())]
+
+
 def advance_group_needs(c,before,after,awake,sleep):
     """Advance anonymous physiology with the same awake kernel as identified minds."""
     if not schema_installed(c,'sched_group_needs'):return
