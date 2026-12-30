@@ -18,7 +18,9 @@ def qualify_universal(sources,opening,destination):
     """Production installation, all opening identities plus new life/species."""
     from rpg_world.state import actor_detail
     scheduler=Scheduler(sources)
-    from engine.household_life import set_life_profile
+    from engine.household_life import register_birth,resolved_biological_birth_parent
+    from rpg_world.population import create_group,group_view
+    import json
     with sqlite3.connect(str(destination)+'.universal') as c:
         c.row_factory=sqlite3.Row
         c.executescript(Path(opening).read_text())
@@ -60,9 +62,16 @@ def qualify_universal(sources,opening,destination):
             def new(name,subtype):
                 return c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
                     values(?,'character',?,?,'active')""",(name,subtype,location)).lastrowid
-            baby=new('Universal qualification newborn','child')
-            set_life_profile(c,baby,birth_day=day,demographic_sex='female')
-            pet=new('Universal qualification wolf','qualification_universal_wolf')
+            # A genuine native birth, using an existing living union.
+            union=None
+            for uid,a,b,plan in c.execute("""select u.id,u.actor_a_id,u.actor_b_id,u.family_plan_json from household_unions u
+                    join actors a on a.id=u.actor_a_id join actors b on b.id=u.actor_b_id
+                    where u.status='active' and u.started_day<=? and a.status='active' and b.status='active' order by u.id""",(day,)):
+                parent=resolved_biological_birth_parent(c,a,b)
+                if parent is not None and json.loads(plan or '{}').get('birth_parent_actor_id') in (None,parent):
+                    union=uid;break
+            assert union is not None,'Opening has no eligible native birth fixture'
+            baby=register_birth(c,union,child_name='Universal qualification newborn',demographic_sex='female')
             monster=new('Universal qualification ogre','qualification_universal_ogre')
             for name,awake,duration in [('wolf',2,.5),('ogre',.5,1.5)]:
                 scheduler.define_biology(c,'universal-'+name,awake_scale=awake,sleep_duration_scale=duration,
@@ -70,43 +79,91 @@ def qualify_universal(sources,opening,destination):
                     native_subtypes=('qualification_universal_'+name,),initial_needs={'hunger':30,'fatigue':80})
             # The direct submit path must enrol a newly created character,
             # even before the next shared frontier.
-            scheduler.instruct(c,'universal-wolf-sleep',pet,'sleep',48,priority=99)
+            group=create_group(c,'Universal qualification wolf pack',location,'universal-wolf',5,cadence_ticks=48,birth_ppm=0,death_ppm=0)
+            pet=scheduler.instruct_group(c,'universal-wolf-sleep',group,1,'sleep',48,priority=99)['actor']
             scheduler.instruct(c,'universal-ogre-sleep',monster,'sleep',48,priority=99)
             assert actor_detail(c,baby)['provider']=='specialist'
             assert val(c,'select model from sched_actor_biology where actor=?',(baby,))=='native/infant'
             assert val(c,'select model from sched_actor_biology where actor=?',(pet,))=='universal-wolf'
             assert val(c,'select model from sched_actor_biology where actor=?',(monster,))=='universal-ogre'
-            # Two uncalibrated opening actors are selected via the same
-            # instruction entry point as the new species. A food portion is
-            # explicit test material, not production-created inventory.
+            # A Caerness population identity uses the same enrolment and
+            # reversible physiological representation immediately on resolution.
+            sample=row(c,"""select p.partition_id,p.local_uid from background_person_profiles p left join background_population_identity_links l
+                    on l.partition_id=p.partition_id and l.local_uid=p.local_uid where p.status='background'
+                    and p.birth_day<=? and l.actor_id is null and l.latent_entity_id is null
+                    and (l.status is null or l.status='background') order by p.partition_id,p.local_uid limit 1""",(day-18*365,))
+            assert sample is not None
+            identity=scheduler.set_background_detail(c,*sample,'detailed')
+            background=identity['actor'];mind=actor_mind(c,background)
+            assert identity['provider']=='specialist'
+            assert scheduler.set_background_detail(c,*sample,'aggregate')['need_state'] is not None
+            assert actor_mind(c,background)==mind
+            scheduler.set_detail(c,background,'auto')
+            # Food and native enterprise stock are explicit test materials,
+            # not production-created inventory.
             eligible=[a for a in natives if runtime.allowed_activity(c,a,'eat') and
                       val(c,'select current_location_id from actors where id=?',(a,)) is not None and
                       not runtime.active_native_travel(c,a)]
-            target=eligible[0]
+            target=next(a for a in eligible if runtime.allowed_activity(c,a,'eat-stock'))
+            target_location=val(c,'select current_location_id from actors where id=?',(target,))
+            # Baseline sleep threshold is autonomous preference, not capability.
+            choice=scheduler.decide(c,target)
+            assert 'sleep' in choice['scores']
+            scheduler.instruct(c,'universal-town-week',target,ticks=336,kind='stay',location=target_location)
+            independent=next(a for a in eligible if a!=target and row(c,'select 1 from simulation_profiles where actor_id=?',(a,)))
+            native_before=val(c,'select count(*) from decisions where actor_id=?',(independent,))
+            c.execute('update simulation_profiles set next_review_day=? where actor_id=?',(day+1,independent))
+            good=c.execute("""insert into market_goods(good_key,name,category,base_price,unit)
+                values('universal_qualification_ration','Universal qualification ration','food',2,'portion')""").lastrowid
+            enterprise=c.execute("""insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,cash,capital,metadata_json,created_day,updated_day)
+                values(?,'other',?,?,0,0,?,?,?)""",('Universal qualification stores',target,target_location,dump({'authority':'TEST_CALIBRATION'}),day,day)).lastrowid
+            stock=scheduler.agriculture._stock_upsert(c,enterprise,target_location,good,64,day)
             food=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
                 values(?,?,?,'food',1,'held',?)""",(target,target,'Qualification food',day)).lastrowid
             scheduler.instruct(c,'universal-eat',target,f'eat:{food}',48,priority=100)
-            all_actors=natives+[baby,pet,monster]
+            all_actors=natives+[baby,pet,monster,background]
             before_needs={a:actor_mind(c,a)['needs'] for a in all_actors}
             c.commit()
-            for offset in range(32):
+            for offset in range(336):
                 c.execute('begin immediate')
+                if offset==48:
+                    # No instruction; automatic next-frontier enrolment must
+                    # still pick up this unknown living creature.
+                    late=new('Universal qualification unclassified creature','unclassified_creature')
+                    all_actors.append(late)
+                    assert not row(c,'select 1 from sched_roster where actor=?',(late,))
                 scheduler.simulate_tick(c)
                 assert scheduler.clock(c)==tick+offset+1
-                c.commit()
-                if (offset+1)%8==0:print('Full world frontier',offset+1,flush=True)
+                if offset==48:
+                    assert actor_detail(c,late)['provider']=='specialist'
+                    before_needs[late]=actor_mind(c,late)['needs']
+                if offset<335:
+                    assert within_location(c,val(c,'select current_location_id from actors where id=?',(target,)),target_location)
+                if (offset+1)%48==0:
+                    commit_world_tick(c)
+                    print('Full world day',(offset+1)//48,flush=True)
+                else:c.commit()
             assert val(c,'select quantity from possessions where id=?',(food,))==0
+            assert val(c,'select count(*) from decisions where actor_id=?',(independent,))>native_before
+            assert val(c,'select count(*) from sched_clock_events')==7
+            assert val(c,"select count(*) from sched_activities where actor=? and kind=? and status='completed'",(target,f'eat-stock:{stock}'))>=2
+            assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='completed'",(target,))>=2
+            assert group_view(c,group)['population_estimate']==5 and group_view(c,group)['resolved']==1
             for a in all_actors:
-                assert actor_mind(c,a)['needs']!=before_needs[a],a
-                assert val(c,'select observed_tick from sched_roster where actor=?',(a,))==tick+32
+                if row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(a,)):
+                    assert actor_mind(c,a)['needs']!=before_needs[a],a
+                    assert val(c,'select observed_tick from sched_roster where actor=?',(a,))==tick+336
+            assert not row(c,"""select a.id from actors a left join sched_roster r on r.actor=a.id
+                left join sched_actor_biology b on b.actor=a.id where a.actor_type='character'
+                and a.status not in ('dead','deceased','historical') and (r.actor is null or b.actor is null)""")
             for a,duration in ((pet,8),(monster,24)):
                 assert row(c,"select 1 from sched_activities where actor=? and kind='sleep' and status='completed' and due_tick-started_tick=?",(a,duration))
             sleepers=val(c,"select count(distinct actor) from sched_activities where kind='sleep' and status='completed'")
-            assert sleepers>len(natives)//2,sleepers
+            assert sleepers>=len(natives),sleepers
             assert not row(c,"select 1 from sched_activities where kind='idle'"),'Autonomous non-actions fabricated idle receipts'
             assert_database_integrity(c)
             result=digest(c)
-            print('Full world living participants',len(all_actors),'completed sleepers',sleepers,'hash',result,flush=True)
+            print('Seven-day full world initial and late participants',len(all_actors),'completed sleepers',sleepers,'hash',result,flush=True)
             return result
         first=run()
         commit_world_tick(c)
@@ -114,7 +171,7 @@ def qualify_universal(sources,opening,destination):
         assert digest(c)==initial
         assert run()==first
         commit_world_tick(c)
-        print('PASS actual full-world concurrent physiology, instructions, new actors and exact replay',first,flush=True)
+        print('PASS full-world seven-day concurrent physiology, native birth, species, background handoff, stock consumption and exact replay',first,flush=True)
 
 
 class CalibratedFrontierScheduler(Scheduler):

@@ -461,7 +461,7 @@ class InstructionOperations:
         # accounts. Expose only the visible action facts, not their full payloads.
         activities=[]
         own_fields=('status','reason','duration','food','food_consumed','possession',
-                    'kin','wages_paid','delivered','contract','order')
+                    'kin','wages_paid','delivered','contract','order','stock')
         for entry in c.execute("""select a.action,a.kind,a.started_tick,a.due_tick,
                 a.finished_tick,a.status,a.start_location,s.result
                 from sched_activities a join sched_actions s on s.id=a.action
@@ -568,6 +568,8 @@ class Scheduler(Loop,InstructionOperations):
         self.sleep=apply_sleep_need_recovery;self.resolve_action=resolve_self_directed_action;self.recent=record_recent_action;self.note=note_perception
     def install(self,c):
         if schema_installed(c,'sched_config'):
+            if not row(c,"select 1 from sched_biology where id='native/unknown'"):
+                raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
             self.check(c);return
         def verify_parent(c):
             if schema_installed(c,'explore_clock'):
@@ -647,7 +649,13 @@ class Scheduler(Loop,InstructionOperations):
                     # unrepresented baseline needs, never reset known values.
                     current=ch.setdefault('needs',{})
                     missing={k:v for k,v in needs.items() if k not in current}
-                    if missing:
+                    if old is not None and old!=model:
+                        # An explicit species correction supersedes baseline
+                        # drives. Preserve overlapping values and deterministically
+                        # initialise new needs; prior values remain in version history.
+                        ch['needs']={k:current.get(k,v) for k,v in needs.items()}
+                        persist_actor_mind(c,actor,ch)
+                    elif missing:
                         current.update(missing);persist_actor_mind(c,actor,ch)
                     if old is None:
                         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
@@ -938,8 +946,7 @@ class Scheduler(Loop,InstructionOperations):
         threshold=row(c,'select b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
         threshold=threshold[0] if threshold else 10
         fatigue=ch['needs'].get('fatigue',0)
-        _,sleep_request=instruction_selection(c,actor,self.clock(c),{'sleep'})
-        if fatigue>=threshold or (sleep_request and fatigue>=10):actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
+        if fatigue>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
         from .information import pending_map_objectives
         for oid,p,claim in pending_map_objectives(c,actor):
             o=json.loads(p)
@@ -982,6 +989,9 @@ class Scheduler(Loop,InstructionOperations):
         scores={a['name']:self.score_action(ch,world,a) for a in actions}
         # Idle is a fallback, not a scored rest action with phantom rewards.
         scores['idle']=-100
+        # Rest remains a feasible instruction below the autonomous threshold.
+        # The scheduler influences choice, not the character's capabilities.
+        if 'sleep' in scores and fatigue<threshold:scores['sleep']=-101
         # Travel cancellation is externally requested; it does not alter autonomous preferences.
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
@@ -1388,6 +1398,7 @@ def scheduler_cli(argv, factories, *, default_layer):
             c.execute('begin immediate')
             if a.cmd=='define-biology':
                 w.define_biology(c,a.id,**json.loads(Path(a.configuration).read_text()))
+                w.refresh_roster(c)
                 result={'model':a.id}
             elif a.cmd=='create-group':
                 result={'cohort':create_group(c,a.name,a.location,a.model,a.population,

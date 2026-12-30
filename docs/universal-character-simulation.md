@@ -294,6 +294,22 @@ identity is resolved. Species-specific diet, hunting, dependent care,
 universal resource acquisition and arbitrary activities still require their
 respective native/specialist providers.
 
+The first production-population qualification (commit
+[9e3dcafe](https://github.com/n-a-m-e/rpg-world/commit/9e3dcafef43eb1af6c7baeea730de057f9b537a1),
+[Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52847285603))
+passed 339 routine tests and the complete focused specialist suite.
+The actual opening census contains 782 active characters and two historical
+records, not 784 living characters. Every one of the 782 had real reversible
+physiology. With three newly created characters, all 785 completed sleep
+during the 32-tick shared frontier and replay matched logical hash
+`b3958432e4583c9c5e8d8df4b08bc3c495b86df7492e20f04cd7adf9cc12d2a0`.
+The extended production scenario runs seven full days using a native birth,
+population identity resolution, a resolved ecological cohort member, a
+configured monster and a late unclassified entrant. It tests autonomous
+consumption from existing owned stock, location constraint, native reviews
+and the complete replay. The historical count in earlier reports is retained
+as evidence of the former policy test, not a living census.
+
 ## Qualification evidence and scope
 
 Code commit

@@ -1176,6 +1176,12 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(actor_mind(c,7),mind)
             self.assertEqual(scheduler.set_detail(c,7,'aggregate')['mode'],'aggregate')
             self.assertEqual(actor_mind(c,7),mind)
+            prior=actor_mind(c,3)['needs']
+            scheduler.define_biology(c,'corrected-species',needs=('hunger','fatigue'),capabilities=('sleep','eat'),
+                native_subtypes=('unknown_species',),initial_needs={'hunger':5,'fatigue':5})
+            scheduler.refresh_roster(c)
+            self.assertEqual(val(c,'select model from sched_actor_biology where actor=3'),'corrected-species')
+            self.assertEqual(actor_mind(c,3)['needs'],{k:prior[k] for k in ('hunger','fatigue')})
             self.assertEqual(val(c,'select count(*) from sched_accounts'),0)
 
     def test_roster_discovers_native_minds_without_provisioning_economy(self):
