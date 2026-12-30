@@ -927,6 +927,38 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(next_receipt['tick_after'], 48)
                 handler.assert_called_once()
 
+    def test_collective_instruction_inheritance_and_cancellation(self):
+        scheduler=runtime.InstructionOperations()
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(10);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+                insert into cohort_memberships values(7,1,'member');
+            """)
+            c.execute('begin immediate')
+            target={'cohort':7}
+            with patch.object(runtime,'group_view',return_value={'location_id':1}):
+                scheduler.instruct(c,'pack',target,'sleep',8,priority=4)
+                scheduler.instruct(c,'pack',target,'sleep',8,priority=4)
+                scheduler.instruct(c,'personal',2,'idle',8,priority=4)
+                self.assertEqual(val(c,'select count(*) from sched_collective_members'),1)
+                c.execute('update explore_clock set tick=12')
+                c.execute('insert into cohort_memberships values(7,2,\'member\')')
+                c.execute('savepoint promotion')
+                scheduler.refresh_collective_instructions(c)
+                inherited=val(c,"select execution from sched_collective_members where actor=2")
+                self.assertEqual(tuple(c.execute('select issued_tick,activates_tick,expires_tick from sched_instructions where id=?',(inherited,)).fetchone()),(10,10,18))
+                self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'sleep')
+                c.execute('rollback to promotion')
+                scheduler.refresh_collective_instructions(c)
+                self.assertEqual(val(c,"select execution from sched_collective_members where actor=2"),inherited)
+                scheduler.cancel_instruction(c,'pack',target)
+                self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
+                self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
+
     def test_character_instruction_replay_and_expiry(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}

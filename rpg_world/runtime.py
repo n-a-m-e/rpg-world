@@ -598,7 +598,7 @@ class InstructionOperations:
 
     def refresh_collective_instructions(self,c):
         """Project requests onto identified members without resolving anonymous ones."""
-        if not schema_installed(c,'sched_collective_instructions'):return
+        if not schema_installed(c,'sched_collective_instructions') or not row(c,'select 1 from sched_collective_instructions limit 1'):return
         tick=val(c,'select tick from explore_clock')
         # Membership departure terminates inherited execution, not direct requests.
         c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
@@ -627,6 +627,7 @@ class InstructionOperations:
         c.execute('savepoint resolved_instruction')
         try:
             actor=resolve()
+            self.refresh_collective_instructions(c)
             result=self.instruct(c,id,actor,choice,ticks,**terms)
         except BaseException:
             c.execute('rollback to resolved_instruction')
@@ -775,7 +776,12 @@ class Scheduler(Loop,InstructionOperations):
         return self._instruct_resolved(c,lambda:resolve_group_member(self,c,cohort,ordinal),id,choice,ticks,terms)
 
     def set_group_detail(self,c,cohort,ordinal,policy):
-        return self._set_resolved_detail(c,lambda:resolve_group_member(self,c,cohort,ordinal),policy)
+        return self._set_resolved_detail(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),policy)
+
+    def resolve_instruction_member(self,c,cohort,ordinal):
+        actor=resolve_group_member(self,c,cohort,ordinal)
+        self.refresh_collective_instructions(c)
+        return actor
 
     def configure_activity_kernels(self):
         """Load the same pinned core activity kernels for the runtime and qualification."""
