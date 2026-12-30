@@ -30,6 +30,11 @@ def qualify(source,destination):
         # Test calibration only: both actors have a review on the next native day.
         for actor in actors:
             c.execute('update simulation_profiles set next_review_day=? where actor_id=?',(day+1,actor))
+        # Opening data may have no external camera configured. Deliberately
+        # designate one of the two reviewed actors for the regression test.
+        c.execute("""insert into player_state(id,player_actor_id,current_location_id,updated_day)
+                     select 1,id,current_location_id,? from actors where id=?
+                     on conflict(id) do update set player_actor_id=excluded.player_actor_id,current_location_id=excluded.current_location_id""",(day,actors[0]))
         release_native_camera(c)
         assert val(c,'select player_actor_id from player_state where id=1') is None
         install_world_clock(c,tick)

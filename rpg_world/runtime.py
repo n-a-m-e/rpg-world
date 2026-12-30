@@ -86,13 +86,11 @@ def native_instruction_decision(c, actor, tier, day, original):
         id,choice,kind=request
         candidate=keys[choice]
         evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
-    elif len(feasible)!=len(candidates):
-        # Retain the upstream weighted choice and audit, restricting only its
-        # feasible candidate set for this synchronous review.
-        with patch.object(decision_runtime,'generate_candidates',return_value=feasible):
-            candidate,evaluation=decision_runtime.choose_candidate(c,actor,tier,day,envelope)
     else:
-        return original(c,actor,tier,day)
+        # Retain the upstream weighted choice and audit. Reuse the already
+        # generated feasible set, avoiding a second context-cache mutation.
+        with patch.object(decision_runtime,'generate_candidates',new=lambda *args:feasible):
+            candidate,evaluation=decision_runtime.choose_candidate(c,actor,tier,day,envelope)
     decision=decisions.apply_decision(c,actor,tier,day,decisions.candidate_to_proposal(candidate,evaluation))
     if request and kind=='once':
         c.execute('update sched_instructions set consumed_decision=? where id=?',(decision,id))
@@ -359,8 +357,16 @@ class Scheduler(Loop):
         if profile is None:raise ValueError('No native review profile for living character')
         day,tick=divmod(self.clock(c),48)
         tier=profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0]
-        _,candidates=native_decision_candidates(c,actor,tier,day)
-        return {'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates)}
+        # Caerness generates an actor-context cache as part of candidate
+        # discovery. Roll back the entire projection, including any writes
+        # performed by providers, before returning the actor-bounded keys.
+        c.execute('savepoint native_choice_projection')
+        try:
+            _,candidates=native_decision_candidates(c,actor,tier,day)
+            return {'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates)}
+        finally:
+            c.execute('rollback to native_choice_projection')
+            c.execute('release native_choice_projection')
 
     def register_action(self,c,action,actor,dc,*,choice=None):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
@@ -582,8 +588,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         print(dump(result));return
     if a.cmd=='native-choices':
         with contextlib.closing(open_campaign()) as c:
-            c.execute('PRAGMA query_only=ON')
-            c.execute('begin')
+            c.execute('begin immediate')
             state=digest(c)
             result=w.native_choices(c,a.actor)
             if digest(c)!=state:raise ValueError('Native choice discovery modified world state')
