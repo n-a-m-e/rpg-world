@@ -147,6 +147,8 @@ jobs:
                   create table world_state(id integer primary key,current_day integer);
                   insert into world_state values(1,0);
                   create table actors(id integer primary key);
+                  create table civilian_enterprises(id integer primary key);
+                  create table market_goods(id integer primary key);
                   insert into actors values(645);
                   create table explore_clock(tick integer);
                   insert into explore_clock values(40);
