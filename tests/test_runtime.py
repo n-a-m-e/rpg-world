@@ -254,14 +254,14 @@ class SharedOperationTests(unittest.TestCase):
         with connect(':memory:') as c:
             c.executescript("""
             create table explore_minds(actor integer,payload text);
-            insert into explore_minds values(1,'{"hours":0}'),(2,'{"hours":0}'),(3,'{"hours":0}');
+            insert into explore_minds values(1,'{"needs":{"hours":0}}'),(2,'{"needs":{"hours":0}}'),(3,'{"needs":{"hours":0}}');
             create table explore_runs(id text,source integer,recipient integer,site integer,request text,tick integer,result text);
             create table explore_stages(run text,seq integer,stage text,payload text);
             """)
-            def awake(ch,h):ch['hours']+=h
-            def sleep(ch,h):ch['hours']-=h
+            def awake(ch,h):ch['needs']['hours']+=h
+            def sleep(ch,h):ch['needs']['hours']-=h
             advance_actor_minds(c,4,awake,sleep=sleep,sleep_actor=2,skip_actor=3)
-            self.assertEqual([json.loads(r[0])['hours'] for r in c.execute('select payload from explore_minds order by actor')],[2,-2,0])
+            self.assertEqual([json.loads(r[0])['needs']['hours'] for r in c.execute('select payload from explore_minds order by actor')],[2,-2,0])
             stage,finish=exploration_trace(c,'r',1,2,3,{'retry':'o'},48,lambda c:52)
             stage('first',{'value':1});stage('second',{'value':2})
             result=finish('confirmed',objective='o')
@@ -1251,7 +1251,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 ch['needs']['fatigue']+=hours
             awake=Mock(side_effect=drift)
             advance_actor_minds(c,2,awake)
-            self.assertEqual(awake.call_count,2,'one shared invocation plus the detailed control')
+            self.assertEqual(awake.call_count,1,'one shared invocation across both detail modes')
             for a in (1,2,3):
                 self.assertEqual(actor_mind(c,a)['needs'],{'hunger':22.0,'fatigue':81.0})
                 self.assertEqual(actor_mind(c,a)['traits'],original[a]['traits'])
@@ -1316,7 +1316,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(actor_detail(c,2)['physiology_members'],size-1)
             awake.reset_mock()
             advance_actor_minds(c,1,awake)
-            self.assertEqual(awake.call_count,2)
+            self.assertEqual(awake.call_count,1)
             scheduler.set_detail(c,1,'aggregate')
             self.assertEqual(actor_detail(c,2)['physiology_members'],size)
             self.assertEqual(actor_mind(c,1),{'needs':{'hunger':22.0,'fatigue':80.0},'traits':{'identity':1}})
