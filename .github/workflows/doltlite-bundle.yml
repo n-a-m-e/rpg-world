@@ -137,7 +137,10 @@ jobs:
               c.execute("SELECT dolt_branch('reset',?)",(opening,)).fetchone()
               c.execute("SELECT dolt_checkout('reset')").fetchone()
               from rpg_world.state import restore_sequence_allocators
+              before_reset=list(c.iterdump())
               restore_sequence_allocators(c)
+              assert list(c.iterdump())==before_reset
+              assert not c.execute("SELECT * FROM sqlite_sequence WHERE name='events'").fetchall()
               c.execute("INSERT INTO events(name) VALUES('test')")
               assert c.execute("SELECT id FROM events").fetchone()[0]==first
               print("Production sequence reset replay PASS")
