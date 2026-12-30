@@ -959,6 +959,22 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_execution_subset_activity_divergence(self):
+        from rpg_world.population import advance_execution_subsets,feed_execution_subsets,extract_execution_member,reconcile_execution_subsets
+        sleeping={'needs':{'fatigue':80,'hunger':80},'activity':{'kind':'sleep','started_tick':0,'due_tick':4}}
+        waking={'needs':{'fatigue':80,'hunger':80},'instruction':'stay'}
+        def awake(mind,hours):mind['needs']['fatigue']+=hours*4
+        def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
+        states=advance_execution_subsets([(60,sleeping),(40,waking)],0,1,awake,sleep)
+        self.assertEqual(sorted((n,s['needs']['fatigue']) for n,s in states),[(40,82),(60,75)])
+        fed=feed_execution_subsets(states,30,lambda needs:needs.update(hunger=40))
+        self.assertEqual(sum(n for n,s in fed if s['needs']['hunger']==40),30)
+        self.assertEqual(sum(n for n,s in fed if 'activity' in s),60)
+        selected,remaining=extract_execution_member(fed)
+        self.assertEqual(sum(n for n,s in remaining),99)
+        self.assertIn('needs',selected)
+        self.assertEqual(sum(n for n,s in reconcile_execution_subsets(fed,5,10,{'needs':{'fatigue':0}})),95)
+
     def test_counted_physiology_partition_storage_and_replay(self):
         from rpg_world.population import GROUP_SCHEMA,partition_physiology,store_physiological_subsets,load_physiological_subsets
         from unittest.mock import patch
@@ -1096,14 +1112,14 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into sched_biology values('fixture',1,2,1,10);
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
                     values(7,'fixture',48,48,0,0);
-                insert into sched_group_subsets(cohort,payload,count,observed_tick) values(7,'{"fatigue":80}',100,0);
+                insert into sched_group_subsets(cohort,payload,count,observed_tick) values(7,'{"needs":{"fatigue":80}}',100,0);
                 insert into sched_activities(action,cohort,kind,started_tick,due_tick,status)
                     values('sleep',7,'sleep',0,2,'running');
             """)
             def awake(mind,hours):mind['needs']['fatigue']+=hours*4
             def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
             def fatigue():
-                return json.loads(val(c,'select payload from sched_group_subsets where cohort=7'))['fatigue']
+                return json.loads(val(c,'select payload from sched_group_subsets where cohort=7'))['needs']['fatigue']
             with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
                 c.execute('savepoint physiology')
                 def execute():
