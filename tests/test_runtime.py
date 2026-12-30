@@ -959,6 +959,34 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_equivalent_scoring_reuses_and_splits_on_changed_inputs(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.clock=lambda c:12
+        calls=[]
+        def score(mind,world,action):
+            calls.append(action['name'])
+            return mind['needs']['fatigue']
+        scheduler.score_action=score
+        scheduler._activity_score_cache={}
+        first={'needs':{'fatigue':80},'traits':{}}
+        second={'needs':{'fatigue':80},'traits':{}}
+        candidates=scheduler.basic_activity_candidates(first['needs'])
+        a=scheduler.score_activity_candidates(None,first,candidates,10)
+        b=scheduler.score_activity_candidates(None,second,candidates,10)
+        self.assertEqual(a,b)
+        self.assertEqual(len(calls),2)
+        b['sleep']=-999
+        self.assertEqual(scheduler.score_activity_candidates(None,first,candidates,10),a)
+        second['needs']['fatigue']=60
+        self.assertEqual(scheduler.score_activity_candidates(None,second,candidates,10)['sleep'],60)
+        self.assertEqual(len(calls),4)
+        second['needs']['fatigue']=80
+        self.assertEqual(scheduler.score_activity_candidates(None,second,candidates,10),a)
+        self.assertEqual(len(calls),4)
+        scheduler._activity_score_cache=None
+        self.assertEqual(scheduler.score_activity_candidates(None,first,candidates,10),a)
+        self.assertEqual(len(calls),6)
+
     def test_collective_sleep_handoff_preserves_due_tick(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
