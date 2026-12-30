@@ -135,6 +135,7 @@ jobs:
                   elif getattr(arg,"__module__",None) in ("sqlite3","_sqlite3"):
                       counts[("module",arg.__name__,frame.f_code.co_filename,frame.f_lineno)]+=1
           def finish():
+              if not os.environ.get("CAERNESS_SQL_TRACE"): return
               sys.setprofile(None)
               with open(os.environ["CAERNESS_SQL_TRACE"],"a") as f:
                   for (kind,name,path,line),count in sorted(counts.items()):
@@ -367,6 +368,11 @@ jobs:
               assert not c.execute("PRAGMA foreign_key_check").fetchall()
               first=logical_digest()
               first_tables=table_digests()
+              def snapshot(name):
+                  quoted='"'+name.replace('"','""')+'"'
+                  cur=c.execute("SELECT * FROM "+quoted)
+                  return [d[0] for d in cur.description], sorted((tuple(row) for row in cur),key=repr)
+              first_rows={name:snapshot(name) for name in first_tables}
               print("Tick commit",c.execute("SELECT dolt_commit('-A','-m','day')").fetchone())
               c.commit()
               c.execute("SELECT dolt_branch(?,?)",("replay",opening)).fetchone()
@@ -382,6 +388,15 @@ jobs:
               print("Replay digests",first,second)
               second_tables=table_digests()
               print("Replay changed tables",[(k,first_tables.get(k),second_tables.get(k)) for k in sorted(first_tables.keys()|second_tables.keys()) if first_tables.get(k)!=second_tables.get(k)],flush=True)
+              for name in sorted(first_tables.keys() & second_tables.keys()):
+                  if first_tables[name]==second_tables[name]:
+                      continue
+                  columns,before=first_rows[name]
+                  _,after=snapshot(name)
+                  from collections import Counter
+                  removed=list((Counter(before)-Counter(after)).elements())
+                  added=list((Counter(after)-Counter(before)).elements())
+                  print("Changed rows",name,"columns",columns,"before",removed[:2],"after",added[:2],flush=True)
               assert first==second,"Raw logical replay differs"
               c.execute("SELECT dolt_commit('-A','-m','replayed day')").fetchone()
               c.commit()
