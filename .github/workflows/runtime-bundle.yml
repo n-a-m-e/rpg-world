@@ -190,6 +190,8 @@ jobs:
                       report.append(f"{name}: non-PEP621 metadata requires review")
                       continue
                   deps=project.get("dependencies",[])
+              elif name=="caerness":
+                  deps=["numpy==2.3.5","doltlite==0.51.4"]
               elif name=="bakerrrr":
                   deps=["pygame-ce"]
               elif name=="voidnodes":
@@ -237,17 +239,8 @@ jobs:
               count+=1
           print("Consolidated wheels:",count,"duplicate bytes removed:",saved)
           PY
-          python - <<'PY'
-          import pathlib,subprocess,sys,tempfile
-          root=pathlib.Path("bundle").resolve()
-          for lock in sorted((root/"engine-dependencies").glob("*/resolved.txt")):
-              with tempfile.TemporaryDirectory() as tmp:
-                  subprocess.run([sys.executable,"-m","venv",tmp],check=True)
-                  py=str(pathlib.Path(tmp)/"bin/python")
-                  subprocess.run([py,"-m","pip","install","--no-index","--find-links",str(root/"wheelhouse"),"-r",str(lock)],check=True)
-                  subprocess.run([py,"-m","pip","check"],check=True)
-                  print("Shared wheelhouse verified:",lock.parent.name,flush=True)
-          PY
+          python -m rpg_world.install_engines bundle /tmp/rpg-engine-envs
+          /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
@@ -273,6 +266,7 @@ jobs:
       - name: Qualify Caerness opening state offline
         run: |
           python -m venv /tmp/caerness-offline
+          /tmp/caerness-offline/bin/python -m pip install --no-index --find-links=bundle/wheelhouse numpy==2.3.5
           src=$(find bundle/engines -maxdepth 1 -type d -name 'Caerness-*')
           test -n "$src"
           scratch=$(mktemp -d)
