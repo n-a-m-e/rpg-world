@@ -881,30 +881,9 @@ class Scheduler(Loop,InstructionOperations):
         return self._set_resolved_detail(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),policy)
 
     def resolve_instruction_member(self,c,cohort,ordinal):
-        existing=row(c,'select actor_id from cohort_memberships where cohort_id=? and role=?',(cohort,f'resolved:{ordinal}'))
         actor=resolve_group_member(self,c,cohort,ordinal)
         self.refresh_collective_instructions(c)
-        if existing is None:
-            self.inherit_completed_collective_instructions(c,cohort,actor)
-            self.inherit_collective_activity(c,cohort,actor)
         return actor
-
-    def inherit_completed_collective_instructions(self,c,cohort,actor):
-        """Retain fulfilled anonymous once requests without replaying their effects."""
-        if not schema_installed(c,'sched_activities'):return
-        tick=self.clock(c)
-        for start,due,kind,instruction,execution in c.execute("""select a.started_tick,a.due_tick,a.kind,a.instruction,m.execution
-            from sched_activities a join sched_collective_members m on m.instruction=a.instruction
-            join sched_instructions i on i.id=m.execution
-            where a.cohort=? and m.actor=? and a.due_tick<=? and a.status='completed' and i.kind='once'
-            and i.consumed_action is null order by a.started_tick,a.instruction""",(cohort,actor,tick)).fetchall():
-            action=f'cohort-completed:{cohort}:{start}:{actor}'
-            decision=dict(selected=kind,instruction=execution,collective_origin=instruction,
-                collective_started_tick=start,inherited=True)
-            receipt=dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=due,
-                native_day=due//48,outcome=dict(status='completed',duration=due-start,inherited=True))
-            c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,start,dump(decision),dump(receipt)))
-            c.execute('update sched_instructions set consumed_action=? where id=?',(action,execution))
 
     def inherit_subset_execution(self,c,cohort,actor,state):
         self.refresh_collective_instructions(c)
@@ -918,16 +897,13 @@ class Scheduler(Loop,InstructionOperations):
             c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
         activity=state.get('activity')
         if not activity or activity['kind']!='sleep' or activity['due_tick']<=tick:return
-        self.inherit_collective_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
+        self.transfer_subset_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
 
-    def inherit_collective_activity(self,c,cohort,actor,activity=None):
+    def transfer_subset_activity(self,c,cohort,actor,activity):
         """Transfer an already elapsed anonymous sleep without replaying its effects."""
         if not schema_installed(c,'sched_activities'):return
         tick=self.clock(c)
         if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):return
-        if activity is None:activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_activities
-            where cohort=? and status='running' and kind='sleep' and started_tick<=? and due_tick>? order by started_tick desc limit 1""",(cohort,tick,tick))
-        if activity is None:return
         start,due,kind,instruction=activity
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
         execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
@@ -1065,23 +1041,6 @@ class Scheduler(Loop,InstructionOperations):
         if 'sleep' in scores and mind['needs'].get('fatigue',0)<threshold:scores['sleep']=-101
         if cache is not None and len(cache)<4096:cache[key]=dict(scores)
         return scores
-
-    def finish_collective_activities(self,c,tick):
-        for action,cohort,kind,due in c.execute("""select action,cohort,kind,due_tick from sched_activities
-            where cohort is not null and status='running' and due_tick<=? order by due_tick,cohort""",(tick,)).fetchall():
-            status='completed'
-            if kind.startswith('eat:'):
-                item=int(kind.split(':',1)[1])
-                food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
-                if food is None or self.debit_food_possession(c,item,food['owner'],food['portions']) is None:
-                    status='invalidated'
-                else:
-                    states,frontier=load_execution_subsets(c,cohort)
-                    if frontier!=tick:raise ValueError('Meal subset frontier mismatch')
-                    def recover(needs):
-                        if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
-                    store_execution_subsets(c,cohort,feed_execution_subsets(states,food['portions'],recover),tick)
-            c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,due,action))
 
     def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold):
         """Use the common activity scoring and instruction selection for a subset."""
@@ -1319,7 +1278,6 @@ class Scheduler(Loop,InstructionOperations):
         if n:
             advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
             advance_groups(c,new)
-            self.finish_collective_activities(c,new)
             if schema_installed(c,'sched_group_subsets'):
                 for (cohort,) in c.execute('select distinct cohort from sched_group_subsets order by cohort').fetchall():
                     self.finish_subset_activities(c,cohort,new)

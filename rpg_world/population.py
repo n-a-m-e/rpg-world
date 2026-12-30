@@ -465,17 +465,9 @@ def advance_group_needs(c,before,after,awake,sleep):
         from sched_population_groups g join sched_biology b on b.id=g.model
         join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
         if not group_view(c,cohort)['anonymous']:continue
-        sleeping=row(c,"select 1 from sched_activities where cohort=? and kind='sleep' and status='running' and started_tick<=? and due_tick>=?",(cohort,before,after))
-        hours=(after-before)/2*(sleep_scale if sleeping else scale)
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=before:raise ValueError('Subset physiology frontier mismatch')
-        updated=[]
-        for count,state in states:
-            if state.get('activity') is not None:
-                updated.extend(advance_execution_subsets([(count,state)],before,after,awake,sleep,scale,sleep_scale))
-            else:
-                state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,sleep if sleeping else awake)[0][1]
-                updated.append((count,state))
+        updated=advance_execution_subsets(states,before,after,awake,sleep,scale,sleep_scale)
         store_execution_subsets(c,cohort,updated,after)
 
 

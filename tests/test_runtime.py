@@ -1103,28 +1103,25 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into sched_instructions(id,actor,choice,kind,priority,issued_tick,activates_tick)
                     values('member',1,'sleep','once',4,0,0);
                 insert into sched_collective_members values('pack',1,'member');
-                insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,status)
-                    values('group-sleep',7,'pack','sleep',10,18,'running');
             """)
             with patch.object(runtime,'actor_location',return_value=5):
                 c.execute('savepoint handoff')
                 def execute():
-                    scheduler.inherit_collective_activity(c,7,1)
+                    scheduler.transfer_subset_activity(c,7,1,(10,18,'sleep','pack'))
                     self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(12,18,'sleep','running'))
                     self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-handoff:7:10:1')
                     self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
-                    self.assertEqual(val(c,"select due_tick from sched_activities where cohort=7"),18)
                     return digest(c)
                 expected=execute()
                 c.execute('rollback to handoff')
                 self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),0)
                 self.assertEqual(execute(),expected)
-                c.execute("update sched_activities set status='completed',finished_tick=18 where cohort=7")
                 c.execute("update sched_activities set status='completed',finished_tick=18 where actor=1")
                 c.execute("update explore_clock set tick=18")
                 c.execute("update sched_instructions set consumed_action=null where id='member'")
-                scheduler.inherit_completed_collective_instructions(c,7,1)
-                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-completed:7:10:1')
+                with patch.object(scheduler,'refresh_collective_instructions'):
+                    scheduler.inherit_subset_execution(c,7,1,{'completed_instructions':['pack']})
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'subset-receipt:["pack",1]')
                 self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),1)
 
     def test_anonymous_sleep_physiology_frontier_replay(self):
@@ -1137,9 +1134,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into sched_biology values('fixture',1,2,1,10);
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
                     values(7,'fixture',48,48,0,0);
-                insert into sched_group_subsets(cohort,payload,count,observed_tick) values(7,'{"needs":{"fatigue":80}}',100,0);
-                insert into sched_activities(action,cohort,kind,started_tick,due_tick,status)
-                    values('sleep',7,'sleep',0,2,'running');
+                insert into sched_group_subsets(cohort,payload,count,observed_tick) values(7,'{"needs":{"fatigue":80},"activity":{"kind":"sleep","started_tick":0,"due_tick":2}}',100,0);
             """)
             def awake(mind,hours):mind['needs']['fatigue']+=hours*4
             def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
@@ -1152,7 +1147,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     self.assertEqual(fatigue(),70)
                     advance_group_needs(c,1,2,awake,sleep)
                     self.assertEqual(fatigue(),60)
-                    c.execute("update sched_activities set status='completed',finished_tick=2 where action='sleep'")
+                    c.execute("update sched_group_subsets set payload=json_remove(payload,'$.activity') where cohort=7")
                     advance_group_needs(c,2,3,awake,sleep)
                     self.assertEqual(fatigue(),62)
                     return digest(c)
