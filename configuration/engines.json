@@ -187,6 +187,14 @@
       "revision": "38227b4190841fef219b65c11f7a6b29c9a8a75b",
       "execution_enabled": false,
       "license_status": "unverified"
+    },
+    {
+      "id": "genesis-engine",
+      "role": "material aging and metallurgy",
+      "repository": "https://github.com/NullLabTests/genesis-engine",
+      "revision": "9ef276921b4c182c319675ec7061e07cbf6abcd8",
+      "execution_enabled": false,
+      "license_status": "unverified"
     }
   ]
 }

@@ -339,7 +339,7 @@ def main():
         else: raise ValueError(v['operation'])
         print(json.dumps(out))
     elif mode=='discovery':
-        genesis=source(root,'genesis-*')
+        genesis=source(root,'genesis-[0-9a-f]*')
         sys.path.insert(0,str(genesis/'src'))
         from genesis.world.discovery import DiscoveryGraph
         from genesis.world.properties import PropertyBook
