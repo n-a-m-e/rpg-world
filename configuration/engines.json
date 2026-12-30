@@ -71,8 +71,9 @@
     {
       "id": "bakerrrr",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "4ed6ee04f70e92d30a9fcc789b95e5644f32239d",
+      "license_status": "unverified",
+      "repository": "https://github.com/k0rd/bakerrrr"
     },
     {
       "id": "ethosutra",
@@ -101,8 +102,9 @@
     {
       "id": "brileta",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "bf92f40dba87039f4441c48b31024a50c1350752",
+      "license_status": "unverified",
+      "repository": "https://github.com/mayz/brileta"
     },
     {
       "id": "adventure",
@@ -133,8 +135,9 @@
     {
       "id": "voidnodes",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "029207d97263268e34d47fa830c4c59ab0b92855",
+      "license_status": "unverified",
+      "repository": "https://github.com/eleanorkonik/voidnodes-mud"
     },
     {
       "id": "talktown",
