@@ -10,7 +10,47 @@ def source(root, pattern):
 def run_worker(root, mode, value):
     import subprocess
     from .state import dump
-    return json.loads(subprocess.check_output([sys.executable, str(Path(__file__)), str(root), mode], input=dump(value), text=True))
+    import os
+    executable=sys.executable
+    env=worker_environment(Path(root).resolve(),category=True)
+    env.pop('PYTHONPATH',None)
+    env['PYTHONHASHSEED']='0'
+    if os.environ.get('RPG_WORLD_ENGINE_ENVS'):
+        engine=WORKER_ENGINES[mode]
+        executable=str(Path(os.environ['RPG_WORLD_ENGINE_ENVS']).resolve()/engine/'bin/python')
+        if not Path(executable).is_file():
+            raise RuntimeError(f'Offline environment unavailable for {engine}: {executable}')
+    return json.loads(subprocess.check_output([executable, str(Path(__file__).resolve()), str(Path(root).resolve()), mode], input=dump(value), text=True,env=env))
+
+
+WORKER_ENGINES={
+    "cartography_probe": "adventure",
+    "layout": "autonomous-world",
+    "access": "bakerrrr",
+    "memory_retention": "caerness",
+    "questless_harvest_benchmark": "questless",
+    "goblets_population_benchmark": "goblets",
+    "meditrader_harvest_benchmark": "meditrader",
+    "life_season_benchmark": "life-game",
+    "item_entitlement": "bakerrrr",
+    "evoforge_scarcity_benchmark": "evoforge",
+    "one_sim_plan_benchmark": "one-sim",
+    "worldseed_harvest_benchmark": "worldseed",
+    "world_history_harvest_benchmark": "world-history-simulator",
+    "maxim_reversal_benchmark": "maxim",
+    "aevum_decision_benchmark": "aevum",
+    "witness": "bakerrrr",
+    "discovery": "genesis",
+    "material_aging": "genesis-engine",
+    "material_aging_sequence": "genesis-engine",
+    "council_vote": "ethosutra",
+    "espionage": "aeon",
+    "mediation": "voidnodes",
+    "disease_progression": "primordial",
+    "dream": "playing-god",
+    "espionage_progress": "aeon",
+    "metallurgy": "genesis-engine"
+}
 
 
 
