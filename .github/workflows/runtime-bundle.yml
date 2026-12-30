@@ -278,7 +278,7 @@ jobs:
               "life_season_benchmark":{},
               "evoforge_scarcity_benchmark":{},
               "world_history_harvest_benchmark":{},
-              "council_vote":{"members":[1,2,3],"votes":{"1":true,"2":true,"3":false}},
+              "council_vote":{"members":[1,2,3],"votes":{"1":True,"2":True,"3":False}},
               "item_entitlement":{"owner":1,"context":"test","actor":1},
               "discovery":{"materials":[],"known":[]},
               "espionage_progress":{"seed":1,"tick":0},
@@ -295,22 +295,18 @@ jobs:
               if not executable.is_file():
                   report.append(f"{mode}: MISSING environment")
                   continue
-              code="import json,sys; from rpg_world.upstream import run_worker; print(json.dumps(run_worker(sys.argv[1],sys.argv[2],json.loads(sys.argv[3]))))"
               try:
-                  with subprocess.Popen([sys.executable,"-c",code,str(root),mode,json.dumps(value)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True) as proc:
-                      try:
-                          stdout,stderr=proc.communicate(timeout=120)
-                      except subprocess.TimeoutExpired:
-                          os.killpg(proc.pid,signal.SIGKILL)
-                          proc.communicate()
-                          raise
-                  if proc.returncode:
-                      report.append(f"{mode}: FAIL {stderr[-2000:]}")
+                  from rpg_world.upstream import run_worker
+                  first=run_worker(root,mode,value,timeout=120)
+                  second=run_worker(root,mode,value,timeout=120)
+                  canonical=lambda x:json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)
+                  if canonical(first)==canonical(second):
+                      report.append(f"{mode}: PASS repeated output")
                   else:
-                      json.loads(stdout)
-                      report.append(f"{mode}: PASS")
-              except (subprocess.TimeoutExpired,ValueError) as exc:
-                  report.append(f"{mode}: FAIL {exc}")
+                      report.append(f"{mode}: FAIL nondeterministic output")
+              except Exception as exc:
+                  detail=getattr(exc,"stderr",None) or str(exc)
+                  report.append(f"{mode}: FAIL {type(exc).__name__}: {detail[-2000:]}")
           pathlib.Path("bundle/worker-status.txt").write_text("\n".join(report)+"\n")
           print("\n".join(report))
           PY
