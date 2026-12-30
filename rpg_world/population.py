@@ -345,6 +345,17 @@ def reconcile_physiological_subsets(states,births,deaths,newborn_needs):
     return partition_physiology(survivors,0,lambda needs:None)
 
 
+def load_execution_subsets(c,cohort):
+    """Read complete execution states from the existing counted partition."""
+    states,tick=load_physiological_subsets(c,cohort)
+    return merge_execution_subsets(states),tick
+
+
+def store_execution_subsets(c,cohort,states,tick):
+    """Persist full equivalence keys using the common transactional storage."""
+    store_physiological_subsets(c,cohort,merge_execution_subsets(states),tick)
+
+
 def merge_execution_subsets(states):
     """Canonical counted execution states; merge only complete equivalence.
 
