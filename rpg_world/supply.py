@@ -159,7 +159,9 @@ class RegionalSupplyOperations:
         if advance_clock:self.advance(c,1)
         return {'status':'completed','event':ev,'quantity':1,'work_contract':offer['contract'],'food_received':1,'duration':1,'meal_eaten':False,'wages_paid':0}
     def decide(self,c,a):
-        d=super().decide(c,a);sgn=self.market_signal(c,a);d['market_signal']=sgn
+        d=super().decide(c,a)
+        if a not in self.accounts(c):return d
+        sgn=self.market_signal(c,a);d['market_signal']=sgn
 
         def add_food_candidate(name, **payload):
             ch=actor_mind(c,a);t=self.clock(c)

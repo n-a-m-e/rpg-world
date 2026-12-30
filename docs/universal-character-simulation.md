@@ -9,7 +9,7 @@ integrated runtime leaves that camera unset; a character focus is an external
 client concern, not simulation authority. Native reviews are still executed by
 Caerness itself.
 
-The existing specialist roster remains a calibrated vertical slice. It cannot
+The specialist roster now discovers existing specialist mind projections instead of provisioning two hard-coded test characters. The specialist mind population itself remains a calibrated vertical slice. It cannot
 be expanded by blindly giving every actor an invented enterprise and human
 need snapshot. Native actor profiles and native domain objects remain
 authoritative. Native and specialist scheduling currently lack unified activity
@@ -70,9 +70,7 @@ consumed. Completion receipts and the activity rows live in the same versioned
 database. A failed tick is rolled back by the existing checkpoint transaction.
 
 Family and one-tick work, commerce, aid, social, news and travel-cancellation operations now use the same frontier and call their existing domain handlers at completion without advancing time independently. Native work-order due dates remain authoritative. This does not yet enforce occupation for the full native craft order lifetime. The frontier explicitly rejects unconverted exploration selections instead of inventing an idle activity. The old direct step path cannot run while a frontier activity is
-active. This is not a completed universal scheduler: multi-stage exploration must be split into durable stages, and native craft/travel occupation must be reconciled with activity state. Layer-specific refresh and narration hooks are wired but not yet qualified on a complete specialist campaign. The
-specialist roster and human-centric mind initialization are still calibrated
-fixtures, not universal registration. Native actor reviews continue on the
+active. This is not a completed universal scheduler: multi-stage exploration must be split into durable stages, and native craft/travel occupation must be reconciled with activity state. Layer-specific refresh and narration hooks are wired but not yet qualified on a complete specialist campaign. The underlying human-centric mind initialization remains a calibrated fixture; roster registration itself is now discovery-based and does not grant resources. Native actor reviews continue on the
 native daily timeline while specialist activities use the half-hour frontier.
 
 ### Temporary location constraints
@@ -87,3 +85,14 @@ Caerness ecology and recorded in `sched_constraint_events`. The constraint
 does not prevent native forced relocation or death; that interrupts it. These
 checks are at the shared frontier and before/after native day processing, not
 a full preventive constraint integrated into every domain action provider.
+
+### Specialist registration and native possessions
+
+Scheduler installation no longer injects money, food or the actors 142 and 645.
+It registers any living native character with an existing specialist mind and
+detects new projections at each frontier. Native characters without one remain
+native-scheduled and can receive the same instructions. Account binding
+explicitly links an existing enterprise of the character and a native good; it
+does not create balances. Missing economic projections do not make a meal
+candidate feasible. Work/supply layers still contain historical scenario
+calibration and require further extraction into test-only fixtures.

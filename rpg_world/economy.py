@@ -176,7 +176,9 @@ class AccountOperations:
             out[a]=dict(enterprise=e,good=g,food=int(food),cash=int(cash),location=loc)
         return out
     def meal_view(self,c,actor,accounts):
-        me=accounts[actor];loc=actor_location(c,actor)
+        me=accounts.get(actor)
+        if me is None:return None
+        loc=actor_location(c,actor)
         seller_id=next(local_actor_sellers(c,actor,loc,accounts),None)
         seller={'actor':seller_id,**accounts[seller_id]} if seller_id is not None else None
         if seller is None and not me['food']:
@@ -294,7 +296,8 @@ class WorkScheduler(Scheduler):
         return self.qty(c,cfg['employer'],cfg['raw_good'])
     def raw_budget(self,c):return 8
     def eligible(self,c,a):
-        cfg=self.cfg(c);me=self.accounts(c)[a]
+        cfg=self.cfg(c);me=self.accounts(c).get(a)
+        if me is None:return False
         return (me['cash']<4 and me['food']==0 and me['location']==cfg['location']==actor_location(c,a) and self.raw_available(c)>=2
             and not row(c,"select 1 from work_jobs where actor=? and status in ('processing','expired_pending')",(a,))
             and val(c,'select status from actors where id=?',(a,))=='active')

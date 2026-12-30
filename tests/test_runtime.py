@@ -943,6 +943,31 @@ class SchedulerMigrationTest(unittest.TestCase):
             run();self.assertEqual(digest(c),first)
             c.execute('release replay')
 
+    def test_roster_discovers_native_minds_without_provisioning_economy(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(8,'character','active'),(3,'character','active'),(2,'character','dead'),(9,'institution','active');
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(8,'{}'),(3,'{}'),(2,'{}'),(9,'{}');
+                create table civilian_enterprises(id integer primary key,owner_actor_id integer,cash integer);
+                insert into civilian_enterprises values(1,3,5);
+                create table market_goods(id integer primary key);
+                insert into market_goods values(2);
+            """)
+            scheduler.refresh_roster(c)
+            self.assertEqual(c.execute('select actor,observed_tick from sched_roster order by actor').fetchall(),[(3,40),(8,40)])
+            self.assertEqual(val(c,'select count(*) from sched_accounts'),0)
+            scheduler.bind_account(c,3,1,2)
+            self.assertEqual(val(c,'select cash from civilian_enterprises where id=1'),5)
+            with self.assertRaises(ValueError):scheduler.bind_account(c,8,1,2)
+            c.execute("insert into actors values(5,'character','active')")
+            c.execute("insert into explore_minds values(5,'{}')")
+            scheduler.refresh_roster(c)
+            self.assertEqual(val(c,'select count(*) from sched_roster'),3)
+
     def test_stay_constraint_uses_native_location_hierarchy_and_interrupts(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:

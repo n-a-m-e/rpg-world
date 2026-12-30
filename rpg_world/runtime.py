@@ -204,17 +204,31 @@ class Scheduler(Loop):
             assert self.clock(c)//48==self.sim.current_day(c)
         parent=begin_layer_install(c,SCHEMA,verify_parent)
         release_native_camera(c)
-        for actor,cash,food in [(142,4,8),(645,12,0)]:
-            loc=actor_location(c,actor)
-            name=val(c,'select name from actors where id=?',(actor,))
-            day=self.sim.current_day(c)
-            # Explicit calibration, not a fictitious restoration of day-313 enterprises.
-            # Native enterprise/stock are the ONLY account balances after initialization.
-            enterprise=c.execute("insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,cash,capital,metadata_json,created_day,updated_day) values(?,?,?,?,?,?,?,?,?)",
-                (f'{name} - integration provisioning account','shop',actor,loc,cash,0,dump({'authority':'TEST_CALIBRATION','purpose':'controlled shared chain fixture'}),day,day)).lastrowid
-            self.agriculture._stock_upsert(c,enterprise,loc,2,food,day)
-            c.execute('insert into sched_accounts values(?,?,2)',(actor,enterprise));c.execute('insert into sched_roster values(?,?)',(actor,self.clock(c)))
-        c.execute('insert into sched_config values(1,645,?)',(parent,));self.check(c);c.commit()
+        # Register only real, already modelled specialist minds. Native actors
+        # without a specialist projection still receive native autonomous reviews
+        # and instructions; never invent a human mind, cash or stock for them.
+        self.refresh_roster(c)
+        c.execute('insert into sched_config select 1,min(actor),? from sched_roster',(parent,))
+        self.check(c);c.commit()
+
+    def refresh_roster(self,c):
+        """Discover new specialist projections automatically, preserving history."""
+        c.execute("""insert into sched_roster(actor,observed_tick)
+            select m.actor,? from explore_minds m join actors a on a.id=m.actor
+            where a.actor_type='character' and a.status not in ('dead','deceased')
+            and not exists(select 1 from sched_roster r where r.actor=m.actor)
+            order by m.actor""",(self.clock(c),))
+
+    def bind_account(self,c,actor,enterprise,food_good):
+        """Link an existing native account without granting cash or inventory."""
+        if not row(c,'select 1 from sched_roster where actor=?',(actor,)):
+            raise ValueError('No specialist mind for character')
+        if not row(c,'select 1 from civilian_enterprises where id=? and owner_actor_id=?',(enterprise,actor)):
+            raise ValueError('Native enterprise must belong to character')
+        if not row(c,'select 1 from market_goods where id=?',(food_good,)):
+            raise ValueError('Unknown native food good')
+        c.execute('insert into sched_accounts values(?,?,?)',(actor,enterprise,food_good))
+
     def check(self,c):
         integrity(c);tick=self.clock(c)
         assert tick//48==self.sim.current_day(c)
@@ -263,6 +277,7 @@ class Scheduler(Loop):
         """
         if not c.in_transaction:raise ValueError('Simulation tick requires a transaction')
         tick=self.clock(c)
+        self.refresh_roster(c)
         self.prepare_frontier(c)
         for action,actor,start in c.execute("""select action,actor,started_tick from sched_activities
                 where status='running' and kind='sleep' order by actor""").fetchall():
@@ -559,6 +574,7 @@ class Scheduler(Loop):
 
     def register_action(self,c,action,actor,dc,*,choice=None):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
+        if actor is None:actor=val(c,'select min(actor) from sched_roster')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
         def supported(key):
@@ -737,6 +753,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0)
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
+    account=s.add_parser('bind-account');account.add_argument('--actor',type=int,required=True);account.add_argument('--enterprise',type=int,required=True);account.add_argument('--food-good',type=int,required=True)
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -785,6 +802,12 @@ def scheduler_cli(argv, factories, *, default_layer):
                     if a.cmd=='instruct' else w.cancel_instruction(c,a.id,a.actor))
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
+    if a.cmd=='bind-account':
+        with contextlib.closing(open_campaign()) as c,c:
+            c.execute('begin immediate')
+            w.bind_account(c,a.actor,a.enterprise,a.food_good)
+            if a.checkpoint_actions:commit_world_tick(c)
+        print(dump({'actor':a.actor,'enterprise':a.enterprise,'food_good':a.food_good}));return
     if a.cmd=='native-choices':
         with contextlib.closing(open_campaign()) as c:
             c.execute('begin immediate')

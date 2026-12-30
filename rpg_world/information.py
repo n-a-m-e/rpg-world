@@ -58,7 +58,7 @@ class NewsScheduler(_SupplyScheduler):
             and json_extract(a.result,'$.outcome.status')='completed'
           where j.status='fulfilled' and not exists(select 1 from news_origins n where n.contract=j.contract)
           order by a.tick_before""").fetchall():
-            a=j['actor'];k=json.loads(j['payload']);r=json.loads(j['result']);paid=r['outcome']['wages_paid'];when=k['closed_tick'];t=j['tick_before']
+            a=j['actor'];k=json.loads(j['payload']);r=json.loads(j['result']);paid=r['outcome']['wages_paid'];when=k['closed_tick'];t=r['tick_after']
             x=row(c,"select * from commercial_cash_transfers where transfer_kind='delivery_and_wage' and json_extract(metadata_json,'$.questless_contract')=?",(j['contract'],))
             assert k['status']=='fulfilled' and x and x['amount']==paid==k['reward'] and x['day']==when==t//48 and j['completed_day']<=when
             assert x['to_enterprise_id']==self.accounts(c)[a]['enterprise'] and r['actor']==a
