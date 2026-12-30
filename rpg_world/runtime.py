@@ -63,14 +63,18 @@ create table if not exists sched_constraint_events(
     primary key(instruction,tick,travel_plan));
 create index if not exists sched_instruction_actor on sched_instructions(actor,priority desc,issued_tick,id);
 create table if not exists sched_activities(
-    action text primary key references sched_actions(id), actor integer not null references actors(id),
+    action text primary key, actor integer references actors(id),
+    cohort integer references cohorts(id), instruction text references sched_collective_instructions(id),
     kind text not null,
     started_tick integer not null, due_tick integer not null,
     start_location integer, status text not null check(status in ('running','completed','interrupted','invalidated')),
-    finished_tick integer, unique(actor,started_tick),
+    finished_tick integer, unique(actor,started_tick), unique(cohort,started_tick),
+    check((actor is null) <> (cohort is null)),
+    check(actor is null or instruction is null),
     check(due_tick>started_tick),
     check((status='running' and finished_tick is null) or (status<>'running' and finished_tick>=started_tick)));
 create unique index if not exists sched_one_running_activity on sched_activities(actor) where status='running';
+create unique index if not exists sched_one_running_cohort_activity on sched_activities(cohort) where status='running';
 create index if not exists sched_activity_due on sched_activities(status,due_tick,actor);
 create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
@@ -173,7 +177,7 @@ def collective_instruction_selection(c,cohort,tick,candidates):
         if window is not None:
             start,end=window;hour=tick%48
             if not (start<=hour<end if start<end else hour>=start or hour<end):continue
-        if kind=='once' and schema_installed(c,'sched_group_activities') and row(c,'select 1 from sched_group_activities where instruction=?',(id,)):continue
+        if kind=='once' and schema_installed(c,'sched_activities') and row(c,'select 1 from sched_activities where instruction=?',(id,)):continue
         requests.append((id,choice,kind))
     return select_instruction(candidates,requests)
 
@@ -838,10 +842,10 @@ class Scheduler(Loop,InstructionOperations):
 
     def inherit_completed_collective_instructions(self,c,cohort,actor):
         """Retain fulfilled anonymous once requests without replaying their effects."""
-        if not schema_installed(c,'sched_group_activities'):return
+        if not schema_installed(c,'sched_activities'):return
         tick=self.clock(c)
         for start,due,kind,instruction,execution in c.execute("""select a.started_tick,a.due_tick,a.kind,a.instruction,m.execution
-            from sched_group_activities a join sched_collective_members m on m.instruction=a.instruction
+            from sched_activities a join sched_collective_members m on m.instruction=a.instruction
             join sched_instructions i on i.id=m.execution
             where a.cohort=? and m.actor=? and a.due_tick<=? and i.kind='once'
             and i.consumed_action is null order by a.started_tick,a.instruction""",(cohort,actor,tick)).fetchall():
@@ -855,9 +859,9 @@ class Scheduler(Loop,InstructionOperations):
 
     def inherit_collective_activity(self,c,cohort,actor):
         """Transfer an already elapsed anonymous sleep without replaying its effects."""
-        if not schema_installed(c,'sched_group_activities'):return
+        if not schema_installed(c,'sched_activities'):return
         tick=self.clock(c)
-        activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_group_activities
+        activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_activities
             where cohort=? and started_tick<=? and due_tick>? order by started_tick desc limit 1""",(cohort,tick,tick))
         if activity is None:return
         start,due,kind,instruction=activity
@@ -988,13 +992,13 @@ class Scheduler(Loop,InstructionOperations):
 
     def start_collective_activities(self,c,tick):
         """Schedule supported anonymous actions on the common frontier."""
-        if not schema_installed(c,'sched_group_activities'):return
+        if not schema_installed(c,'sched_activities'):return
         for cohort,model,scale,threshold,payload in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold,n.payload
             from sched_population_groups g join sched_biology b on b.id=g.model
             join sched_group_needs n on n.cohort=g.cohort join cohorts x on x.id=g.cohort
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
-            if row(c,'select 1 from sched_group_activities where cohort=? and due_tick>?',(cohort,tick)):continue
+            if row(c,'select 1 from sched_activities where cohort=? and due_tick>?',(cohort,tick)):continue
             needs=json.loads(payload)
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
             actions=self.basic_activity_candidates(needs)
@@ -1007,7 +1011,9 @@ class Scheduler(Loop,InstructionOperations):
             else:kind=best_scored_action({key:scores[key] for key in allowed})
             if kind!='sleep':continue
             duration=self.activity_duration(c,mind,kind,scale)
-            c.execute('insert into sched_group_activities values(?,?,?,?,?)',(cohort,tick,tick+duration,kind,id))
+            action=f'cohort:{cohort}:{tick}'
+            c.execute("""insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,start_location,status)
+                values(?,?,?,?,?,?,?,'running')""",(action,cohort,id,kind,tick,tick+duration,group_view(c,cohort)['location_id']))
 
     def simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
@@ -1150,7 +1156,7 @@ class Scheduler(Loop,InstructionOperations):
         install_world_clock(c,new)
         c.execute('update explore_clock set tick=?',(new,))
         sleep_actors={a for a, in c.execute("""select actor from sched_activities
-            where status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
+            where actor is not null and status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
         rates={a:(awake,sleep) for a,awake,sleep in c.execute('select a.actor,b.awake_scale,b.sleep_scale from sched_actor_biology a join sched_biology b on b.id=a.model order by a.actor')}
         dead={a for a, in c.execute("select id from actors where status in ('dead','deceased','historical') order by id")}
         advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
@@ -1158,6 +1164,7 @@ class Scheduler(Loop,InstructionOperations):
         if n:
             advance_group_needs(c,old,new,self.api.apply_awake_need_drift,self.sleep)
             advance_groups(c,new)
+            c.execute("update sched_activities set status='completed',finished_tick=due_tick where cohort is not null and status='running' and due_tick<=?",(new,))
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
