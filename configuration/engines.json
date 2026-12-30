@@ -179,6 +179,14 @@
       "revision": "7b4c4f486e2fa5714e2e8505c27fa25b84848f23",
       "execution_enabled": false,
       "license_status": "unverified"
+    },
+    {
+      "id": "goblets",
+      "role": "population benchmark",
+      "repository": "https://github.com/bilmoBaggins/Agent-Based-Life-Simulator",
+      "revision": "38227b4190841fef219b65c11f7a6b29c9a8a75b",
+      "execution_enabled": false,
+      "license_status": "unverified"
     }
   ]
 }
