@@ -205,6 +205,10 @@ def advance_native_with_instructions(simulation,c,day):
 class Scheduler(Loop):
     def __init__(self,sources):
         super().__init__(sources)
+        self.configure_activity_kernels()
+
+    def configure_activity_kernels(self):
+        """Load the same pinned core activity kernels for the runtime and qualification."""
         sys.path.insert(0,str(source(self.sources,'questless-*')/'src'))
         from questless.sim.ledger import Ledger,Asset
         from engine import simulation,agriculture,merchant

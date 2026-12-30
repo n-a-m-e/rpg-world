@@ -33,3 +33,32 @@ jobs:
           export PYTHONPATH="$src:$GITHUB_WORKSPACE"
           cd "$src"
           python "$GITHUB_WORKSPACE/tests/qualify_universal_native.py" "$scratch/opening.sql" "$scratch/world.db"
+      - name: Qualify actual specialist frontier on native world
+        run: |
+          scratch=$(mktemp -d)
+          python - "$scratch" <<'PY'
+          import json,pathlib,subprocess,sys,zipfile
+          from rpg_world.upstream import archive_members
+          root=pathlib.Path(sys.argv[1]); claimed={}
+          ids={"caerness","aevum","popsim","questless","maxim","one-sim"}
+          for entry in json.load(open("configuration/engines.json"))["engines"]:
+              if entry["id"] not in ids:continue
+              archive=root/(entry["id"]+".zip")
+              subprocess.run(["curl","--fail","--location","--retry","2","--max-time","180",entry["repository"]+"/archive/"+entry["revision"]+".zip","-o",str(archive)],check=True)
+              with zipfile.ZipFile(archive) as z:
+                  names=archive_members(z,entry["id"],claimed)
+                  z.extractall(root)
+              if entry["id"]=="popsim":
+                  old=root/next(iter(names));new=root/("popsim-"+entry["revision"])
+                  if old!=new:old.rename(new)
+          PY
+          src=$(find "$scratch" -maxdepth 1 -type d -name 'Caerness-*')
+          python - "$src/data/caerness.db" "$scratch/opening.sql" <<'PY'
+          import sqlite3,sys,pathlib
+          with sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri()+"?mode=ro",uri=True) as c:
+              pathlib.Path(sys.argv[2]).write_text("\n".join(c.iterdump())+"\n")
+          PY
+          export CAERNESS_TEST_MODE=1 CAERNESS_DB_PATH="$scratch/frontier.db"
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          cd "$src"
+          python "$GITHUB_WORKSPACE/tests/qualify_specialist_frontier.py" "$scratch" "$scratch/opening.sql" "$scratch/frontier.db"
