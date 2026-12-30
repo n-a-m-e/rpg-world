@@ -831,8 +831,27 @@ class Scheduler(Loop,InstructionOperations):
         existing=row(c,'select actor_id from cohort_memberships where cohort_id=? and role=?',(cohort,f'resolved:{ordinal}'))
         actor=resolve_group_member(self,c,cohort,ordinal)
         self.refresh_collective_instructions(c)
-        if existing is None:self.inherit_collective_activity(c,cohort,actor)
+        if existing is None:
+            self.inherit_completed_collective_instructions(c,cohort,actor)
+            self.inherit_collective_activity(c,cohort,actor)
         return actor
+
+    def inherit_completed_collective_instructions(self,c,cohort,actor):
+        """Retain fulfilled anonymous once requests without replaying their effects."""
+        if not schema_installed(c,'sched_group_activities'):return
+        tick=self.clock(c)
+        for start,due,kind,instruction,execution in c.execute("""select a.started_tick,a.due_tick,a.kind,a.instruction,m.execution
+            from sched_group_activities a join sched_collective_members m on m.instruction=a.instruction
+            join sched_instructions i on i.id=m.execution
+            where a.cohort=? and m.actor=? and a.due_tick<=? and i.kind='once'
+            and i.consumed_action is null order by a.started_tick,a.instruction""",(cohort,actor,tick)).fetchall():
+            action=f'cohort-completed:{cohort}:{start}:{actor}'
+            decision=dict(selected=kind,instruction=execution,collective_origin=instruction,
+                collective_started_tick=start,inherited=True)
+            receipt=dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=due,
+                native_day=due//48,outcome=dict(status='completed',duration=due-start,inherited=True))
+            c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,start,dump(decision),dump(receipt)))
+            c.execute('update sched_instructions set consumed_action=? where id=?',(action,execution))
 
     def inherit_collective_activity(self,c,cohort,actor):
         """Transfer an already elapsed anonymous sleep without replaying its effects."""
