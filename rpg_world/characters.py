@@ -497,7 +497,7 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
         sleeping=sleep is not None and actor in sleepers
         configured=actor in (rates or {})
         scale=(rates or {}).get(actor,(1,1))[int(sleeping)]
-        enabled=set(character['needs'])
+        enabled=set(character['needs']) if configured else None
         (sleep if sleeping else awake)(character,ticks/2*scale)
         if configured:
             character['needs']={k:v for k,v in character['needs'].items() if k in enabled}

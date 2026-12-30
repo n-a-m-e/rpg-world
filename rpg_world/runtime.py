@@ -410,12 +410,13 @@ class Scheduler(Loop,InstructionOperations):
 
     def refresh_roster(self,c):
         """Discover explicitly configured native subtypes and existing minds."""
-        for actor,model in c.execute("""select a.id,s.model from actors a join sched_biology_subtypes s on s.subtype=a.subtype
-                where a.actor_type='character' and a.status not in ('dead','deceased')
-                and not exists(select 1 from sched_actor_biology b where b.actor=a.id) order by a.id""").fetchall():
-            initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
-                c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-            self.bind_biology(c,actor,model,initial_needs=initial)
+        if row(c,'select 1 from sched_biology_subtypes limit 1'):
+            for actor,model in c.execute("""select a.id,s.model from actors a join sched_biology_subtypes s on s.subtype=a.subtype
+                    where a.actor_type='character' and a.status not in ('dead','deceased')
+                    and not exists(select 1 from sched_actor_biology b where b.actor=a.id) order by a.id""").fetchall():
+                initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
+                    c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+                self.bind_biology(c,actor,model,initial_needs=initial)
         c.execute("""insert into sched_roster(actor,observed_tick)
             select m.actor,? from explore_minds m join actors a on a.id=m.actor
             where a.actor_type='character' and a.status not in ('dead','deceased')
