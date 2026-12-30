@@ -32,9 +32,11 @@ create table if not exists sched_instructions(
     choice text not null, kind text not null check(kind in ('once','prefer','avoid','stay','goal')),
     native_goal integer unique references goals(id),
     target_location integer references locations(id),
+    window_start integer check(window_start between 0 and 47),window_end integer check(window_end between 0 and 47),
     priority integer not null, issued_tick integer not null, activates_tick integer not null,
     expires_tick integer, cancelled_tick integer, interrupted_tick integer, interruption_reason text,
     consumed_action text references sched_actions(id), consumed_decision integer references decisions(id),
+    check((window_start is null and window_end is null) or (window_start is not null and window_end is not null and window_start<>window_end and kind in ('once','prefer','avoid'))),
     check(activates_tick>=issued_tick),
     check(expires_tick is null or expires_tick>activates_tick),
     check(cancelled_tick is null or cancelled_tick>=issued_tick),
@@ -132,7 +134,9 @@ def instruction_selection(c, actor, tick, candidates):
             where actor=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and interrupted_tick is null
             and consumed_action is null and consumed_decision is null and kind in ('once','prefer','avoid')
-            order by priority desc,issued_tick,id""",(actor,tick,tick)):
+            and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
+                 or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
+            order by priority desc,issued_tick,id""",(actor,tick,tick,tick,tick,tick,tick)):
         if choice not in allowed:
             continue
         if kind=='avoid':
@@ -275,7 +279,7 @@ def advance_native_with_instructions(simulation,c,day):
 
 class InstructionOperations:
     """Instructions and actor-relative observations require only native state."""
-    def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None):
+    def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None,window=None):
         """Persist an instruction for any living native character, not a camera actor."""
         if not isinstance(id,str) or not id:raise ValueError('Instruction ID required')
         if kind not in ('once','prefer','avoid','stay','goal'):
@@ -290,15 +294,19 @@ class InstructionOperations:
         if kind=='goal' and not 0<=priority<=100:raise ValueError('Native goal priority must be 0–100')
         if ticks is not None and (type(ticks) is not int or ticks<1):
             raise ValueError('Positive instruction lifetime required')
+        if window is not None and (kind not in ('once','prefer','avoid') or not isinstance(window,(tuple,list)) or len(window)!=2
+                or any(type(x) is not int or not 0<=x<48 for x in window) or window[0]==window[1]):
+            raise ValueError('Action window requires two distinct half-hour indices within a day')
+        bounds=tuple(window) if window is not None else (None,None)
         if kind=='avoid' and choice in ('idle','native:hold:current_commitments'):
             raise ValueError('Cannot exclude the safe fallback')
-        old=row(c,'select actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location from sched_instructions where id=?',(id,))
+        old=row(c,'select actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end from sched_instructions where id=?',(id,))
         if old:
             lifetime=None if old[6] is None else old[6]-old[5]
             requested_location=old[7] if kind=='stay' and location is None else location
-            if (old[0],old[1],old[2],old[3],old[5]-old[4],lifetime,old[7])!=(actor,choice,kind,priority,delay,ticks,requested_location):
+            if (old[0],old[1],old[2],old[3],old[5]-old[4],lifetime,old[7],old[8],old[9])!=(actor,choice,kind,priority,delay,ticks,requested_location,*bounds):
                 raise ValueError('Conflicting instruction ID')
-            return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=old[5],expires_tick=old[6],location=old[7])
+            return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=old[5],expires_tick=old[6],location=old[7],**({'window':list(bounds)} if window is not None else {}))
         if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
             raise ValueError('Unknown or inactive character')
         if kind=='stay':
@@ -308,10 +316,10 @@ class InstructionOperations:
                 raise ValueError('Stay area must contain the current native location')
         tick=val(c,'select tick from explore_clock');activation=tick+delay;expiry=None if ticks is None else activation+ticks
         c.execute("""insert into sched_instructions
-            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location)
-            values(?,?,?,?,?,?,?,?,?)""",(id,actor,choice,kind,priority,tick,activation,expiry,location))
+            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end)
+            values(?,?,?,?,?,?,?,?,?,?,?)""",(id,actor,choice,kind,priority,tick,activation,expiry,location,*bounds))
         if kind=='goal':synchronize_native_goals(c,tick)
-        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location)
+        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
 
     def cancel_instruction(self,c,id,actor):
         instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
@@ -984,7 +992,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
     ins=s.add_parser('instruct');ins.add_argument('id');ins.add_argument('--actor',type=int,required=True);ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
-    ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0)
+    ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
     resume=s.add_parser('resume-autonomy');resume.add_argument('--actor',type=int,required=True)
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
@@ -1034,7 +1042,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         w=InstructionOperations()
         with contextlib.closing(open_campaign()) as c, c:
             c.execute('begin immediate')
-            result=(w.instruct(c,a.id,a.actor,a.choice,a.ticks,kind=a.kind,priority=a.priority,delay=a.delay,location=a.location)
+            result=(w.instruct(c,a.id,a.actor,a.choice,a.ticks,kind=a.kind,priority=a.priority,delay=a.delay,location=a.location,window=a.window)
                     if a.cmd=='instruct' else w.resume_autonomy(c,a.actor) if a.cmd=='resume-autonomy' else w.cancel_instruction(c,a.id,a.actor))
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return

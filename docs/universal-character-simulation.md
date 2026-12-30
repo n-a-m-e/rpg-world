@@ -187,3 +187,10 @@ then checks that it runs autonomously while specialist actors progress. This
 validates shared clock integration at a scheduled review, not daily individual
 activity for all 784 actors. The native review cadence and full-world resource
 access remain major unresolved architecture issues.
+
+Action instructions may also include `--window START END` using half-hour
+indices within the simulation day (0–47); for example `--window 36 12`
+restricts candidate selection to the fixed 18:00–06:00 interval, including
+across midnight. This is a persistent clock condition, not yet an astronomical
+sunset, weather, or general world-state predicate. Once an action starts it
+retains its own duration and interruption rules.

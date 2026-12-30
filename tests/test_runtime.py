@@ -947,6 +947,22 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('update explore_clock set tick=41');scheduler.register_action(c,'c',142,12)
             self.assertEqual(digest(c),after)
 
+    def test_instruction_time_window_repeats_with_midnight_wrap(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(12);
+            """)
+            scheduler.instruct(c,'night-only',1,'sleep',kind='prefer',window=(36,12))
+            candidates={'sleep','idle'}
+            for tick,expected in [(12,None),(35,None),(36,'sleep'),(47,'sleep'),(48,'sleep'),(59,'sleep'),(60,None),(84,'sleep')]:
+                _,request=runtime.instruction_selection(c,1,tick,candidates)
+                self.assertEqual(request[1] if request else None,expected,tick)
+            with self.assertRaisesRegex(ValueError,'Conflicting instruction ID'):
+                scheduler.instruct(c,'night-only',1,'sleep',kind='prefer',window=(35,12))
+
     def test_meal_intention_revalidation_preserves_steps_and_supplier(self):
         start={'meal':{'steps':[{'recipe':'prepare'}],'score':[10]},
                'meal_seller':None}

@@ -242,6 +242,22 @@ def qualify(sources,opening,destination):
         assert_database_integrity(c)
         print('PASS native travel occupies one character concurrently with another sleeping on the shared clock')
         commit_world_tick(c)
+
+        assert branch_world_tick(c,opening_commit,'specialist_time_condition')==tick
+        c.execute('begin immediate')
+        scheduler.instruct(c,'ordinary-idle',actors[0],'idle',kind='prefer',priority=1)
+        scheduler.instruct(c,'conditional-sleep',actors[0],'sleep',48,priority=10,
+            window=((tick+1)%48,(tick+2)%48))
+        c.commit()
+        c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        assert val(c,"select count(*) from sched_activities where actor=? and kind='idle' and status='completed'",(actors[0],))==1
+        assert val(c,"select consumed_action from sched_instructions where id='conditional-sleep'") is None
+        c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='running'",(actors[0],))==1
+        assert val(c,"select consumed_action from sched_instructions where id='conditional-sleep'") is not None
+        commit_world_tick(c)
+        print('PASS persistent time-window condition activates instruction only within the specified local clock window')
+
         assert branch_world_tick(c,opening_commit,'specialist_paid_work')==tick
         from rpg_world.economy import WorkScheduler
         work=WorkScheduler(sources)
