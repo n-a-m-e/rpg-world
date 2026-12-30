@@ -144,6 +144,11 @@ create index if not exists sched_group_due on sched_population_groups(next_tick,
 create table if not exists sched_group_needs(
     cohort integer primary key references sched_population_groups(cohort),
     payload text not null, observed_tick integer not null);
+create table if not exists sched_group_activities(
+    cohort integer references sched_population_groups(cohort), started_tick integer,
+    due_tick integer not null check(due_tick>started_tick), kind text not null,
+    instruction text references sched_collective_instructions(id),
+    primary key(cohort,started_tick));
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
@@ -233,10 +238,10 @@ def advance_groups(c,tick):
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
 
 
-def advance_group_needs(c,before,after,awake):
+def advance_group_needs(c,before,after,awake,sleep):
     """Advance anonymous physiology with the same awake kernel as identified minds."""
     if not schema_installed(c,'sched_group_needs'):return
-    for cohort,model,scale in c.execute("""select g.cohort,g.model,b.awake_scale
+    for cohort,model,scale,sleep_scale in c.execute("""select g.cohort,g.model,b.awake_scale,b.sleep_scale
         from sched_population_groups g join sched_biology b on b.id=g.model
         join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
         if not group_view(c,cohort)['anonymous']:continue
@@ -246,7 +251,8 @@ def advance_group_needs(c,before,after,awake):
         if saved[1]!=before:raise ValueError('Anonymous physiology frontier mismatch')
         needs=json.loads(saved[0]);enabled=set(needs)
         mind={'needs':needs}
-        awake(mind,(after-before)/2*scale)
+        sleeping=row(c,"select 1 from sched_group_activities where cohort=? and kind='sleep' and started_tick<=? and due_tick>=?",(cohort,before,after))
+        (sleep if sleeping else awake)(mind,(after-before)/2*(sleep_scale if sleeping else scale))
         updated={k:v for k,v in mind['needs'].items() if k in enabled}
         c.execute('update sched_group_needs set payload=?,observed_tick=? where cohort=?',(dump(updated),after,cohort))
 

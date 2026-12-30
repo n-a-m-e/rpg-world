@@ -173,6 +173,7 @@ def collective_instruction_selection(c,cohort,tick,candidates):
         if window is not None:
             start,end=window;hour=tick%48
             if not (start<=hour<end if start<end else hour>=start or hour<end):continue
+        if kind=='once' and schema_installed(c,'sched_group_activities') and row(c,'select 1 from sched_group_activities where instruction=?',(id,)):continue
         requests.append((id,choice,kind))
     return select_instruction(candidates,requests)
 
@@ -916,19 +917,43 @@ class Scheduler(Loop,InstructionOperations):
         """Consult the pinned Aevum resolution on disposable character state."""
         mind=actor_mind(c,actor)
         mind['name']=val(c,'select name from actors where id=?',(actor,))
+        scale=1
+        if kind=='sleep':
+            model=row(c,'select b.sleep_duration_scale from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
+            if model is not None:scale=model[0]
+        return self.activity_duration(c,mind,kind,scale)
+
+    def activity_duration(self,c,mind,kind,scale=1):
         tick=self.clock(c)
         request={'action':kind,'action_type':'family_duty' if kind=='family' else kind,
             'action_data':{'satisfies':{'family_responsibility':40}} if kind=='family' else {}}
         with contextlib.redirect_stdout(io.StringIO()):
              # Aevum accepts whole hours; only its duration is projected.
             result=self.resolve_action({'day':tick//48,'hour':tick%48//2},mind,request)
-        scale=1
-        if kind=='sleep':
-            model=row(c,'select b.sleep_duration_scale from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
-            if model is not None:scale=model[0]
         duration=result['duration_hours']*2*scale
         if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
         return int(duration)
+
+    def start_collective_activities(self,c,tick):
+        """Schedule supported anonymous actions on the common frontier."""
+        if not schema_installed(c,'sched_group_activities'):return
+        for cohort,model,scale,threshold,payload in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold,n.payload
+            from sched_population_groups g join sched_biology b on b.id=g.model
+            join sched_group_needs n on n.cohort=g.cohort join cohorts x on x.id=g.cohort
+            where x.status='active' order by g.cohort""").fetchall():
+            if not group_view(c,cohort)['anonymous']:continue
+            if row(c,'select 1 from sched_group_activities where cohort=? and due_tick>?',(cohort,tick)):continue
+            needs=json.loads(payload);candidates={'idle'}
+            if needs.get('fatigue',0)>=max(10,threshold) and row(c,"select 1 from sched_biology_capabilities where model=? and activity='sleep'",(model,)):
+                candidates.add('sleep')
+            allowed,request=collective_instruction_selection(c,cohort,tick,candidates)
+            # Only explicit requests are executed until aggregate autonomous scoring is shared.
+            if request is None or request[1]!='sleep':continue
+            id,kind,mode=request
+            if mode=='once' and row(c,'select 1 from sched_group_activities where instruction=?',(id,)):continue
+            mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
+            duration=self.activity_duration(c,mind,kind,scale)
+            c.execute('insert into sched_group_activities values(?,?,?,?,?)',(cohort,tick,tick+duration,kind,id))
 
     def simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
@@ -941,6 +966,7 @@ class Scheduler(Loop,InstructionOperations):
         tick=self.clock(c)
         self.refresh_roster(c)
         self.refresh_collective_instructions(c)
+        self.start_collective_activities(c,tick)
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
@@ -1076,7 +1102,7 @@ class Scheduler(Loop,InstructionOperations):
         advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
-            advance_group_needs(c,old,new,self.api.apply_awake_need_drift)
+            advance_group_needs(c,old,new,self.api.apply_awake_need_drift,self.sleep)
             advance_groups(c,new)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
