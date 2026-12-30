@@ -117,6 +117,21 @@ jobs:
               assert digest(c)==final
               c.close()
               print("Ten tick midpoint replay PASS")
+              c=sqlite3.connect(pathlib.Path(tmp)/"world.db",isolation_level=None)
+              c.execute("SELECT dolt_checkout('midpoint')").fetchone()
+              before_action=commit_world_tick(c)
+              c.execute("UPDATE actor SET health=health-2")
+              after_action=commit_world_tick(c)
+              assert before_action!=after_action
+              assert world_tick_commit(c,10)==after_action
+              action_digest=digest(c)
+              from rpg_world.state import branch_world_tick
+              assert branch_world_tick(c,before_action,"same_tick_action")==10
+              c.execute("UPDATE actor SET health=health-2")
+              commit_world_tick(c)
+              assert digest(c)==action_digest
+              c.close()
+              print("Same-tick action checkpoint replay PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
