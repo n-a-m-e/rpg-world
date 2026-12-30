@@ -81,7 +81,19 @@ def begin_layer_install(c, schema, verify):
 
 
 def connect(path):
-    c=sqlite3.connect(path); c.row_factory=sqlite3.Row; c.execute('pragma foreign_keys=on'); return c
+    c=sqlite3.connect(path)
+    try:
+        c.row_factory=sqlite3.Row
+        c.execute('pragma foreign_keys=on')
+        if schema_installed(c,'explore_clock'):
+            install_world_clock(c,exploration_time(c)[1])
+        elif schema_installed(c,'world_state'):
+            day=row(c,'select current_day from world_state where id=1')
+            if day is not None: install_world_clock(c,day[0]*48)
+        return c
+    except BaseException:
+        c.close()
+        raise
 def backup(a,b):
     from contextlib import closing
     source = Path(a).resolve(strict=True)
@@ -151,7 +163,8 @@ def advance_to_native_day(simulation,c,target):
     """Advance the native calendar to a bounded explicit date; never reverse it."""
     delta=target-simulation.current_day(c)
     assert delta>=0
-    if delta:simulation.advance_connection(c,delta)
+    for day in range(target-delta+1,target+1):
+        advance_native_day(simulation,c,day)
     assert simulation.current_day(c)==target
     return target
 
