@@ -415,8 +415,8 @@ def scheduler_cli(argv, factories, *, default_layer):
                     c.execute('begin immediate')
                     result=(w.step(c,action,a.actor,a.dc) if a.cmd=='step' and layer=='scheduler'
                             else w.step(c,action,a.actor) if a.cmd=='step' else w.step(c,action))
-                if a.checkpoint_actions:
-                    result=dict(result,checkpoint=commit_world_tick(c))
+                    if a.checkpoint_actions:
+                        result=dict(result,checkpoint=commit_world_tick(c))
                 print(dump(result),flush=a.cmd=='run' and layer!='scheduler')
 
 

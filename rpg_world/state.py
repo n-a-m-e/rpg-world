@@ -179,9 +179,7 @@ def database_integrity_report(c,*,fk_key='fk'):
 
 
 def commit_world_tick(c):
-    """Checkpoint a completed, consistent campaign tick in DoltLite."""
-    if c.in_transaction:
-        raise ValueError("Finish the simulation transaction before checkpointing")
+    """Publish the consistent world and its DoltLite checkpoint together."""
     day,tick=exploration_time(c)
     if val(c,"SELECT current_day FROM world_state WHERE id=1") != day:
         raise ValueError("Native and campaign clocks disagree")
@@ -241,10 +239,9 @@ def checkpointed_tick(c, advance):
         if val(c,"SELECT current_day FROM world_state WHERE id=1")!=after//48:
             raise ValueError("Native and campaign clocks disagree")
         install_world_clock(c,after)
-        assert_database_integrity(c)
-        c.commit()
+        commit=commit_world_tick(c)
     except BaseException:
         c.rollback()
-        install_world_clock(c,before)
+        install_world_clock(c,exploration_time(c)[1])
         raise
-    return result,commit_world_tick(c)
+    return result,commit
