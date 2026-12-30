@@ -139,6 +139,43 @@ jobs:
               assert history[:2]==[{"commit":after_action,"tick":10},{"commit":before_action,"tick":10}]
               assert cli("--timeline","cli_action","history")["checkpoints"][0]=={"commit":before_action,"tick":10}
               print("Branch-specific action history PASS")
+              from rpg_world.runtime import Scheduler,SCHEMA
+              from types import SimpleNamespace
+              c=sqlite3.connect(pathlib.Path(tmp)/"player.db")
+              c.row_factory=sqlite3.Row
+              c.executescript(SCHEMA+"""
+                  create table world_state(id integer primary key,current_day integer);
+                  insert into world_state values(1,0);
+                  create table actors(id integer primary key);
+                  insert into actors values(645);
+                  create table explore_clock(tick integer);
+                  insert into explore_clock values(40);
+                  create table explore_minds(actor integer,payload text);
+                  insert into explore_minds values(645,'{"needs":{}}');
+                  insert into sched_roster values(645,40);
+                  insert into sched_config values(1,645,'fixture');
+              """)
+              scheduler=Scheduler.__new__(Scheduler)
+              scheduler.sim=SimpleNamespace(current_day=lambda db:scheduler.clock(db)//48)
+              scheduler.decide=lambda db,actor:{"selected":"sleep","scores":{"sleep":10,"idle":-100}}
+              scheduler.check=lambda db:None
+              scheduler.advance=lambda db,n:db.execute("UPDATE explore_clock SET tick=tick+?",(n,))
+              opening=commit_world_tick(c)
+              initial_player=digest(c)
+              def player_action():
+                  with c:
+                      result=scheduler.step(c,"player:1",645,choice="idle")
+                      commit_world_tick(c)
+                  return result
+              receipt=player_action()
+              assert receipt["selected"]=="idle" and receipt["tick_after"]==41
+              advanced_player=digest(c)
+              assert rollback_world_tick(c,40,"player_replay")==40
+              assert digest(c)==initial_player
+              assert player_action()==receipt
+              assert digest(c)==advanced_player
+              c.close()
+              print("Production player choice DoltLite replay PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
