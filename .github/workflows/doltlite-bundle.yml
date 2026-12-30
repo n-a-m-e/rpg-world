@@ -87,6 +87,16 @@ jobs:
               c.execute("INSERT INTO events(name) VALUES('test')")
               second=c.execute("SELECT id FROM events").fetchone()[0]
               print("AUTOINCREMENT replay:",first,second,flush=True)
+              c.execute("SELECT dolt_branch('explicit',?)",(opening,)).fetchone()
+              c.execute("SELECT dolt_checkout('explicit')").fetchone()
+              c.execute("INSERT INTO events(id,name) VALUES(1,'test')")
+              assert c.execute("SELECT id FROM events").fetchone()[0]==first
+              print("Explicit identifier replay PASS")
+              c.execute("SELECT dolt_branch('reset',?)",(opening,)).fetchone()
+              c.execute("SELECT dolt_checkout('reset')").fetchone()
+              c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('events',0)")
+              c.execute("INSERT INTO events(name) VALUES('test')")
+              print("Sequence reset replay:",c.execute("SELECT id FROM events").fetchone()[0])
               c.close()
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
