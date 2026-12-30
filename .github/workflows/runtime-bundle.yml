@@ -178,6 +178,22 @@ jobs:
           apsw.Changeset.apply(delta,db)
           assert db.execute("SELECT health FROM actor").fetchone()==(80,)
           PY
+      - name: Qualify Caerness opening state offline
+        run: |
+          python -m venv /tmp/caerness-offline
+          src=$(find bundle/engines -maxdepth 1 -type d -name 'Caerness-*')
+          test -n "$src"
+          scratch=$(mktemp -d)
+          cp -a "$src" "$scratch/caerness"
+          cd "$scratch/caerness"
+          /tmp/caerness-offline/bin/python tools/run_suite.py --out "$scratch/results" --only tenyear02_opening_activation_gate_test --timeout 180
+          cat "$scratch/results/tenyear02_opening_activation_gate_test.log"
+          /tmp/caerness-offline/bin/python - "$scratch/results/progress.jsonl" <<'PY'
+          import json,sys,pathlib
+          rows=[json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if not line.startswith("TOTAL ")]
+          assert len(rows)==1 and rows[0]["status"]=="PASS", rows
+          PY
+          rm -rf "$scratch"
       - name: Record bundle identity and checksums
         run: |
           printf 'commit=%s\npython=%s\nplatform=linux-x86_64\nqualification=core-only\n' "$GITHUB_SHA" "$(python -V)" > bundle/runtime.txt
