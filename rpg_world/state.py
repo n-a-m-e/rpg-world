@@ -176,3 +176,16 @@ def database_integrity_report(c,*,fk_key='fk'):
     fk=len(c.execute('pragma foreign_key_check').fetchall())
     if status!='ok' or fk:raise ValueError('database integrity failure')
     return {'integrity':status,fk_key:fk}
+
+
+def commit_world_tick(c):
+    """Checkpoint a completed, consistent campaign tick in DoltLite."""
+    if c.in_transaction:
+        raise ValueError("Finish the simulation transaction before checkpointing")
+    day,tick=exploration_time(c)
+    if val(c,"SELECT current_day FROM world_state WHERE id=1") != day:
+        raise ValueError("Native and campaign clocks disagree")
+    assert_database_integrity(c)
+    commit=val(c,"SELECT dolt_commit('-A','-m',?)",(f"world tick {tick}",))
+    c.commit()
+    return commit
