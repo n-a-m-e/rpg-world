@@ -14,7 +14,6 @@ from .state import data,dump,row,val, actor_location, actor_mind, schema_install
 from .characters import best_scored_action
 from .story import StoryScheduler
 
-SUPPLY_PARENT='5c50df789097110a5c92515973c3219fdf5a7af9f4e541b13fff782e7506ca47'
 SUPPLY_SCHEMA='''
 create table supply_config(id integer primary key check(id=1), parent text not null, installed_tick integer not null, receiving integer references civilian_enterprises(id), quantity integer not null check(quantity>=2), last_closed_day integer not null);
 create table supply_listings(offer integer primary key references merchant_trade_offers(id), seen_tick integer not null, arrival_day integer not null, path text not null);
@@ -35,7 +34,7 @@ class RegionalSupplyOperations:
     def supply_event(self,c,kind,ci,payload):c.execute('insert into supply_events(tick,kind,contract,payload) values(?,?,?,?)',(self.clock(c),kind,ci,dump(payload)))
     def install_supply(self,c):
         if self.supply_installed(c):self.verify_full(c);return
-        super().verify_full(c);h=begin_layer_install(c,SUPPLY_PARENT,SUPPLY_SCHEMA)
+        h=begin_layer_install(c,SUPPLY_SCHEMA,super().verify_full)
         cfg=self.cfg(c);ent=self.civilian.create_enterprise(c,'Stillwater procurement receiving reserve','other',location_id=cfg['location'],cash=0,capital=0,metadata={'authority':'INTEGRATION_CALIBRATION','purpose':'ring-fenced purchase funds and received cargo; no new coin or stock'})
         t=self.clock(c);c.execute('insert into supply_config values(1,?,?,?,?,?)',(h,t,ent,4,t//48-1))
         c.execute('insert into supply_tracker values(1,?)',(dump({'states':[],'poverty_days':{}}),))
@@ -76,7 +75,7 @@ class RegionalSupplyOperations:
                 out.append({'actor':a,'hunger':signal['hunger'],'cash':v['cash'],'food':v['food']})
         return out
     def move_money(self,c,source,target,amount,kind,contract=None):
-        transfer_cash(c,self.sim.current_day(c),source,target,amount,kind,{'authority':'INTEGRATION_CALIBRATION','source':'regional_procurement_reserve'},regional=True,contract=contract)
+        transfer_cash(c,self.sim.current_day(c),source,target,amount,kind,{'authority':'INTEGRATION_CALIBRATION','source':'regional_procurement_reserve'},contract=contract)
 
     def procure(self,c):
         cfg=self.cfg(c);sc=self.supply_cfg(c);day=self.sim.current_day(c);em=cfg['employer'];recv=sc['receiving'];q=sc['quantity']

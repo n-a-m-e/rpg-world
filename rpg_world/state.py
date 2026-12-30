@@ -52,12 +52,31 @@ def schema_installed(c, name):
     return row(c, 'select 1 from sqlite_master where name=?', (name,)) is not None
 
 
-def begin_layer_install(c, expected_parent, schema, *, message='Unexpected parent'):
-    """Validate the exact parent, then start the layer's transactional schema install."""
-    parent = digest(c)
-    assert parent == expected_parent, message
-    c.executescript('begin immediate;' + schema)
-    return parent
+def begin_layer_install(c, schema, verify):
+    """Lock and validate the actual parent, then install schema in the same transaction."""
+    if c.in_transaction:
+        raise ValueError('Layer installation requires its own transaction')
+    c.execute('begin immediate')
+    try:
+        assert_database_integrity(c)
+        parent = digest(c)
+        verify(c)
+        if digest(c) != parent:
+            raise ValueError('Parent validation changed native state')
+        # executescript implicitly commits an open transaction; execute complete
+        # statements individually to retain the writer lock and atomicity.
+        statement = ''
+        for character in schema:
+            statement += character
+            if character == ';' and sqlite3.complete_statement(statement):
+                c.execute(statement)
+                statement = ''
+        if statement.strip():
+            raise ValueError('Incomplete layer schema')
+        return parent
+    except BaseException:
+        c.rollback()
+        raise
 
 
 def connect(path):

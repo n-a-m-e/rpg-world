@@ -9,10 +9,9 @@ from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, sha
 from tests.scenarios import persist_checkpoint_payload, verify_projection_registry, has_integration_receipt, record_integration_receipt
 import sqlite3, json, glob, subprocess
-from rpg_world.characters import validate_legacy_memories, resave_memory_at_clock
-from tests.scenarios import historical_drama_recognition
+from rpg_world.characters import validate_actor_memories, resave_memory_at_clock
 from rpg_world.story import social_interaction_candidates
-from tests.scenarios import historical_social_projection as social_projection
+from rpg_world.story import recognize_relationships, relationship_projection as social_projection
 from rpg_world.environment import colocated_pairs,note_local_actor,actors_colocated
 from rpg_world.runtime import perceived_state
 from rpg_world.information import assign_pending_investigation, read_espionage_state, synchronize_pending_mission, advance_espionage
@@ -21,8 +20,8 @@ from tests.scenarios import register_historical_projections
 
 # Cross refresh
 def recognize(c, ns):
- pairs=historical_drama_recognition(c,ns['StoryRecognizer'],('_excavate_rivalries',))
- return sorted({tuple(x) for x in pairs['_excavate_rivalries']})
+ pairs,_=recognize_relationships(c,ns['StoryRecognizer'],('_excavate_rivalries',))
+ return pairs['_excavate_rivalries']
 
 def social_refresh(c, ns):
  d,t=exploration_time(c)
@@ -115,7 +114,7 @@ def unified_refresh(c, simulation, health, NAc, BoundedPlanner, PerceivedState, 
  from rpg_world.characters import restore_memory
  d,raw,blob,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone();s=json.loads(raw);assert d==simulation.current_day(c)
  memories=[(142,blob,h)]+c.execute('select actor,memory,sha256 from explore_memory').fetchall()
- restored=validate_legacy_memories(NAc,memories)
+ restored=validate_actor_memories(NAc,memories)
  seller,buyer,_=s['trade_fixture'];cash=lambda x:c.execute('select cash from civilian_enterprises where id=?',(x,)).fetchone()[0];stock=lambda x:c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(x,)).fetchone()[0];loc=lambda x:c.execute('select current_location_id from actors where id=?',(x,)).fetchone()[0]
  person=new_person('142');person['condition'].update(nourishment=35,rest=100,health=round(health.build_health_packet(c,142)['functional_capacity']))
  vals={'cash':cash(buyer),'food':0,'raw':stock(buyer),'position':'bakery' if loc(142)==loc(645) else 'home','shop_stock':stock(seller) if loc(142)==loc(645) else 0,'household_food':0,'social_partners':[],'worker':False}

@@ -9,7 +9,6 @@ from .upstream import source,load_story_recognizer
 from .state import dump,row,sha,val, actor_location, actor_mind, schema_installed, begin_layer_install
 from .economy import WorkScheduler
 
-PARENT='d995730e7352b6a1c5c18183e87ab65c0b7b4fb30d325da2d6b0ae1b43f75f47'
 SCHEMA="""
 create table story_config(id integer primary key check(id=1),parent text not null,installed_tick integer not null);
 create table story_patterns(id text primary key,kind text not null,subjects text not null,status text not null check(status in ('active','resolved')),first_tick integer not null,changed_tick integer not null,basis text not null);
@@ -20,7 +19,7 @@ create table story_packets(action text primary key references sched_actions(id),
 create table story_deliveries(actor integer references actors(id),interaction integer references story_contacts(interaction),action text references sched_actions(id),primary key(actor,interaction));
 """
 
-from .characters import attitude, Person, Town, record_actor_outcome, local_contact_responses, best_scored_action
+from .characters import relationship_people, Town, record_actor_outcome, local_contact_responses, best_scored_action
 
 class StoryScheduler(WorkScheduler):
     def __init__(self,sources):
@@ -37,19 +36,13 @@ class StoryScheduler(WorkScheduler):
     def story_installed(self,c):return schema_installed(c,'story_config')
     def install_story(self,c):
         if self.story_installed(c):self.verify_full(c);return
-        super().check(c);parent=begin_layer_install(c,PARENT,SCHEMA,message='Unexpected parent checkpoint')
+        parent=begin_layer_install(c,SCHEMA,super().check)
         c.execute('insert into story_config values(1,?,?)',(parent,self.clock(c)))
         self.refresh_patterns(c);self.verify_full(c);c.commit()
     def recognizer(self,people,companies=()):
         return self.Recognizer(N(town=Town(people,companies),config=self.story_conf))
     def world_projection(self,c):
-        people={a:Person(a,n) for a,n in c.execute("select id,name from actors where actor_type='character' and status='active' order by id")}
-        edges={}
-        for r in c.execute("select * from relationships order by actor_a_id,actor_b_id"):
-            a,b=r['actor_a_id'],r['actor_b_id']
-            if a not in people or b not in people:continue
-            people[a].relationships[people[b]]=attitude(r)
-            edges[a,b]={k:r[k] for k in ('id','actor_a_id','actor_b_id','stance','trust','resentment','updated_day')}
+        people,edges=relationship_people(c)
         kin={}
         for r in c.execute("select id,actor_a_id,actor_b_id from kinship_links where kin_kind='sibling' and ended_day is null order by id"):
             i,a,b=r
@@ -407,6 +400,27 @@ def present_joint_invitation(c,opportunity,actor,partner,*,quantity,good,reward_
 
 
 
+
+
+def recognize_relationships(c,recognizer,methods=('_excavate_rivalries','_excavate_asymmetric_friendships')):
+    """Recognize current relationship patterns without duplicating native projection policy."""
+    people,edges=relationship_people(c)
+    rec=recognizer(N(town=Town(people.values())))
+    patterns={}
+    for method in methods:
+        pairs=(tuple(p.id for p in e.subjects) for e in getattr(rec,method)())
+        if method!='_excavate_asymmetric_friendships':
+            pairs=(tuple(sorted(pair)) for pair in pairs)
+        patterns[method]=sorted(set(pairs))
+    return patterns,sha(dump(list(edges.values())))
+
+
+def relationship_projection(c,recognizer):
+    from .environment import colocated_pairs
+    patterns,checksum=recognize_relationships(c,recognizer)
+    pairs=patterns['_excavate_rivalries']
+    return dict(rivalries=pairs,asymmetric_friendships=patterns['_excavate_asymmetric_friendships'],
+                local_rivalries=colocated_pairs(c,pairs),relationship_hash=checksum)
 
 
 def social_interaction_candidates(c,projection,tick):

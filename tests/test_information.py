@@ -76,7 +76,7 @@ class InformationAudit(unittest.TestCase):
         self.assertEqual(information.observe_testimony(None,belief,4,7,evidence_kind='testimony',summary='claim',reliability=.6),(17,'belief'))
         self.assertEqual(calls[-1],('observe',7,4,17,{}))
 
-    def test_investigation_first_and_routine_first_tie_policies(self):
+    def test_current_routine_tie_policy_and_higher_verification_score(self):
         with connect(':memory:') as c:
             c.executescript("create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(1,2,'accepts'),(1,3,'rejects'),(4,2,'accepts')")
             rows=[dict(map=k,actor=a,claim=claim,status=status) for k,a,claim,status in
@@ -88,8 +88,9 @@ class InformationAudit(unittest.TestCase):
             self.assertEqual(list(d['scores']),['family','meal','rest','verify:a'])
             self.assertEqual(d['selected'],'family')
             seen.clear()
-            d=information.objective_decision(r,c,1,{},rows,objective_first=True)
-            self.assertEqual(seen,[({'day':2,'hour':1.5},name) for name in ['verify:a','rest','meal','family']])
+            r.score_action=lambda ch,w,a:seen.append((w,a['name'])) or (2 if a['name']=='verify:a' else 1)
+            d=information.objective_decision(r,c,1,{},rows)
+            self.assertEqual(seen,[({'day':2,'hour':1.5},name) for name in ['family','meal','rest','verify:a']])
             self.assertEqual(d['selected'],'verify:a')
             self.assertEqual(digest(c),before)
 

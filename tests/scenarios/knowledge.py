@@ -163,7 +163,7 @@ def apply_knowledge(c,split):
 def derive_decision(c,score_self_directed_action,actor=645):
  day,tick=exploration_time(c);ch=actor_mind(c,actor);h=sha(actor_mind_payload(c,actor))
  objectives=[{**json.loads(payload),'map':mid,'actor':actor} for mid,payload in c.execute('select map_id,payload from integration_map_objectives where actor=? order by map_id',(actor,))]
- actions=objective_actions(c,actor,objectives,name=lambda o:o['map'],preserve_order=True)
+ actions=objective_actions(c,actor,objectives,name=lambda o:o['map'])
  scores={a['name']:score_self_directed_action(ch,{'day':day,'hour':tick%48/2},a) for a in actions};selected=max(scores,key=lambda k:scores[k]['score']);return dict(actor=actor,day=day,tick=tick,snapshot_hash=h,scores=scores,selected=selected)
 def apply_decision(c,score_self_directed_action):
  x=derive_decision(c,score_self_directed_action);b=json.dumps(x,sort_keys=True);c.execute('insert or ignore into integration_objective_decisions values(?,?,?)',(x['actor'],x['tick'],b));assert c.execute('select payload from integration_objective_decisions where actor=? and tick=?',(x['actor'],x['tick'])).fetchone()[0]==b;return x

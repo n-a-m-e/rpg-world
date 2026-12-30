@@ -288,10 +288,13 @@ class CanonicalProjectionTests(unittest.TestCase):
         self.c.rollback()
         self.assertEqual(digest(self.c),before)
 
-    def test_layer_install_refuses_wrong_parent_without_mutation(self):
+    def test_layer_install_refuses_invalid_parent_without_mutation(self):
         before=digest(self.c)
-        with self.assertRaisesRegex(AssertionError,'custom parent error'):
-            begin_layer_install(self.c,'wrong','create table layer_config(id);',message='custom parent error')
+        def verify(c):
+            self.assertTrue(c.in_transaction)
+            raise AssertionError('invalid native state')
+        with self.assertRaisesRegex(AssertionError,'invalid native state'):
+            begin_layer_install(self.c,'create table layer_config(id);',verify)
         self.assertFalse(schema_installed(self.c,'layer_config'))
         self.assertFalse(self.c.in_transaction)
         self.assertEqual(digest(self.c),before)
@@ -300,12 +303,26 @@ class CanonicalProjectionTests(unittest.TestCase):
         before=digest(self.c)
         self.assertTrue(schema_installed(self.c,'actors'))
         self.assertFalse(schema_installed(self.c,"actors' or 1=1 --"))
-        self.assertEqual(begin_layer_install(self.c,before,'create table layer_config(id);'),before)
+        self.assertEqual(begin_layer_install(self.c,'create table layer_config(id);',lambda c:self.assertTrue(c.in_transaction)),before)
         self.assertTrue(schema_installed(self.c,'layer_config'))
         self.assertTrue(self.c.in_transaction)
         self.c.execute('insert into layer_config values(1)')
         self.c.rollback()
         self.assertFalse(schema_installed(self.c,'layer_config'))
+        self.assertEqual(digest(self.c),before)
+
+    def test_layer_install_rejects_mutating_validator(self):
+        before=digest(self.c)
+        with self.assertRaisesRegex(ValueError,'Parent validation changed'):
+            begin_layer_install(self.c,'create table layer_config(id);',lambda c:c.execute("update actors set current_location_id=99"))
+        self.assertFalse(self.c.in_transaction)
+        self.assertEqual(digest(self.c),before)
+
+    def test_layer_install_schema_failure_rolls_back(self):
+        before=digest(self.c)
+        with self.assertRaises(sqlite3.OperationalError):
+            begin_layer_install(self.c,'create table first_layer(id); create table first_layer(id);',lambda c:None)
+        self.assertFalse(self.c.in_transaction)
         self.assertEqual(digest(self.c),before)
 
 

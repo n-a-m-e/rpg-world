@@ -96,29 +96,27 @@ class SocialScores(unittest.TestCase):
 
 # Learning clock
 class LearningClockTests(unittest.TestCase):
-    def test_seconds_only(self):
-        original = time.time_ns
+    def test_coherent_clock(self):
         with learning_clock(123.5):
             self.assertEqual(time.time(), 123.5)
-            self.assertIs(time.time_ns, original)
+            self.assertEqual(time.time_ns(), 123500000000)
 
     def test_both_and_exception_cleanup(self):
         original = time.time, time.time_ns
         with self.assertRaisesRegex(ValueError, 'failure'):
-            with learning_clock(123.5, nanoseconds=True):
+            with learning_clock(123.5):
                 self.assertEqual(time.time(), 123.5)
                 self.assertEqual(time.time_ns(), 123500000000)
                 raise ValueError('failure')
         self.assertEqual((time.time, time.time_ns), original)
 
-    def test_none_and_nested(self):
-        with learning_clock(42, nanoseconds=True):
-            with learning_clock(None, nanoseconds=True):
-                self.assertEqual(time.time(), 42)
+    def test_nested_clocks(self):
+        with learning_clock(42):
             with learning_clock(0):
                 self.assertEqual(time.time(), 0)
-                self.assertEqual(time.time_ns(), 42000000000)
+                self.assertEqual(time.time_ns(), 0)
             self.assertEqual(time.time(), 42)
+            self.assertEqual(time.time_ns(),42000000000)
 
 # Meal scores
 class MealScoresTest(unittest.TestCase):
@@ -346,10 +344,10 @@ def perception(mem,*args):mem[args[0]]=list(args[1:])
 
 def relation_fixture(c):
     c.executescript("""
-    create table actors(id primary key,current_location_id);
-    insert into actors values(1,8),(2,8),(3,8),(4,9),(5,null),(6,null),(7,8);
-    create table relationships(actor_a_id,actor_b_id,stance);
-    insert into relationships values(2,1,-20),(1,2,-20),(3,1,30),(4,3,30),(5,6,-20),(6,5,-20);
+    create table actors(id primary key,current_location_id,name default 'Character',actor_type default 'character',status default 'active');
+    insert into actors(id,current_location_id) values(1,8),(2,8),(3,8),(4,9),(5,null),(6,null),(7,8);
+    create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0);
+    insert into relationships(actor_a_id,actor_b_id,stance) values(2,1,-20),(1,2,-20),(3,1,30),(4,3,30),(5,6,-20),(6,5,-20);
     create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15042);
     """)
 
@@ -489,7 +487,14 @@ class HistoricalSocialProjections(unittest.TestCase):
             self.assertEqual(p['rivalries'],[(1,2),(5,6)])
             self.assertEqual(p['local_rivalries'],[(1,2)])
             self.assertEqual(p['asymmetric_friendships'],[(3,1),(4,3)])
-            self.assertEqual(p['relationship_hash'],sha(json.dumps(c.execute('select * from relationships order by 1,2').fetchall())))
+            from rpg_world.characters import relationship_people
+            from rpg_world.state import dump
+            people,edges=relationship_people(c)
+            self.assertEqual(p['relationship_hash'],sha(dump(list(edges.values()))))
+            c.execute('savepoint trust_edge')
+            c.execute('update relationships set trust=-20 where actor_a_id=3 and actor_b_id=1')
+            self.assertNotIn((3,1),social_projection(c,Recognizer)['asymmetric_friendships'])
+            c.execute('rollback to trust_edge');c.execute('release trust_edge')
             cases=social_candidates(c,Recognizer)
             self.assertEqual([x['key'] for x in cases],['friendship_conversation:1:3','friendship_conversation:3:1','mediation:1:2','mediation:2:1'])
             self.assertTrue(all(x['tick']==15042 and x['location']==8 and x['source']==p['relationship_hash'] for x in cases))

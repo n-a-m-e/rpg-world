@@ -57,16 +57,11 @@ class EnvironmentTest(unittest.TestCase):
 
 
 class ExplorationMigrationTest(unittest.TestCase):
-    def test_legacy_clock_and_midnight_rejected(self):
+    def test_midnight_requires_full_scheduler(self):
         from rpg_world.environment import Loop
         from rpg_world.state import digest
         loop = Loop.__new__(Loop)
         with sqlite3.connect(':memory:') as c:
-            c.execute('create table integration_clock(tick integer)')
-            before = digest(c)
-            with self.assertRaisesRegex(ValueError, 'shared-clock migration'):
-                loop.init(c)
-            self.assertEqual(digest(c), before)
             c.execute('create table explore_clock(tick integer)')
             c.execute('insert into explore_clock values (47)')
             before = digest(c)

@@ -55,6 +55,8 @@ python -m rpg_world.runtime --sources SRC --db PROBE.db daily-meal-probe --base 
 The probe refuses to overwrite a destination and stops on the first failure.
 It is not an autonomous campaign policy.
 
+Layer installation locks and validates the supplied current-schema parent, records its exact logical digest, and installs its schema transactionally. It does not require a previously published campaign digest.
+
 Native verifiers use matching source revisions and trusted checkpoint pairs,
 with the stated continuations:
 

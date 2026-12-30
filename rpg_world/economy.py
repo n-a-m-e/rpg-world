@@ -8,7 +8,7 @@ import json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from .runtime import Scheduler
-from .state import digest,dump,row,val,sha,gameplay_digest, actor_location, actor_mind, schema_installed
+from .state import digest,dump,row,val,sha,gameplay_digest, actor_location, actor_mind, schema_installed, begin_layer_install
 from .characters import best_scored_action
 
 SCHEMA="""
@@ -26,47 +26,35 @@ def native_cash(c,enterprise):
     return val(c,'select cash from civilian_enterprises where id=?',(enterprise,))
 
 
-def native_stock_quantity(c,enterprise,good,*,location=_ALL_LOCATIONS,zero_missing=True):
-    """Read native stock with the caller's scope and missing-stock convention."""
-    aggregate='coalesce(sum(quantity),0)' if zero_missing else 'sum(quantity)'
-    sql=f'select {aggregate} from commercial_stock where enterprise_id=? and good_id=?'
+def native_stock_quantity(c,enterprise,good,*,location=_ALL_LOCATIONS):
+    """Read native stock in the requested scope; absent stock is zero."""
+    sql='select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=?'
     args=(enterprise,good)
     if location is not _ALL_LOCATIONS:
         sql+=' and location_id=?';args+=(location,)
     return val(c,sql,args)
 
 
-def transfer_cash(c,day,source,target,amount,kind,metadata,*,regional=False,contract=None):
-    """Preserve the two historical ledger policies without duplicating writes."""
+def transfer_cash(c,day,source,target,amount,kind,metadata,*,contract=None):
+    """Move an exact native cash amount and record its ledger entry."""
     cash=native_cash(c,source)
-    assert math.isfinite(amount) and amount>0 and cash+(1e-8 if regional else 0)>=amount
+    assert source!=target and math.isfinite(amount) and amount>0 and cash>=amount
     assert row(c,'select 1 from civilian_enterprises where id=?',(target,)), 'Missing target enterprise'
-    tail=',updated_day=?' if regional else ''
     for enterprise,delta in ((source,-amount),(target,amount)):
-        args=(delta,day,enterprise) if regional else (delta,enterprise)
-        c.execute(f'update civilian_enterprises set cash=cash+?{tail} where id=?',args)
-    columns='day,from_enterprise_id,to_enterprise_id,amount,transfer_kind'
-    args=(day,source,target,amount,kind)
-    if regional:
-        columns+=',trade_contract_id';args+=(contract,)
-    c.execute(f'insert into commercial_cash_transfers({columns},metadata_json) values('+','.join('?' for _ in range(len(args)+1))+')',
-              (*args,dump(metadata)))
+        c.execute('update civilian_enterprises set cash=cash+?,updated_day=? where id=?',(delta,day,enterprise))
+    c.execute('insert into commercial_cash_transfers(day,from_enterprise_id,to_enterprise_id,amount,transfer_kind,trade_contract_id,metadata_json) values(?,?,?,?,?,?,?)',
+              (day,source,target,amount,kind,contract,dump(metadata)))
 
 
-def procurement_balances(c, enterprises, *, policy="strict"):
-    """Read native food/coin balances without mutating authoritative state.
-
-    Historical fixtures retain raw or truncating reads; runtime rejects fractions.
-    """
-    if policy not in ("strict", "truncate", "raw"):
-        raise ValueError("Unknown balance policy")
+def procurement_balances(c, enterprises):
+    """Read exact whole-unit specialist balances; never silently discard fractions."""
     result = {}
     for i in enterprises:
         cash=native_cash(c,i)
-        food=native_stock_quantity(c,i,2,zero_missing=policy=='strict')
-        if policy == "strict" and (cash != int(cash) or food != int(food)):
-            raise ValueError('Fractional balances require conversion')
-        result[str(i)] = dict(coin=cash, food=food) if policy == "raw" else dict(coin=int(cash), food=int(food))
+        food=native_stock_quantity(c,i,2)
+        if not all(math.isfinite(x) and x>=0 and x==int(x) for x in (cash,food)):
+            raise ValueError('Whole nonnegative balances required')
+        result[str(i)] = dict(coin=int(cash), food=int(food))
     return result
 
 
@@ -118,15 +106,6 @@ def offer_and_dispatch_trade(c,merchant,seller,buyer,stock,quantity,unit_price,*
     if observer is not None:merchant.observe_trade_offer(c,buyer,observer,offer)
     return dispatch_trade(c,merchant,buyer,offer,quantity,metadata=contract_metadata,
                           require_fulfilled=require_fulfilled,require_local=require_local)
-
-
-def native_offer_trade(c, merchant, seller, buyer, stock, quantity, amount, *,
-                       offer_metadata=None, require_fulfilled=True):
-    """Historical total-price adapter, without inventing offer observation."""
-    if not math.isfinite(quantity) or quantity<=0 or not math.isfinite(amount) or amount<0:
-        raise ValueError('Invalid trade terms')
-    return offer_and_dispatch_trade(c,merchant,seller,buyer,stock,quantity,amount/quantity,
-                                    offer_metadata=offer_metadata,require_fulfilled=require_fulfilled)
 
 
 def project_ledger_purchase(ledger,Asset,buyer,seller,quantity,total,*,tick,reason):
@@ -245,9 +224,7 @@ class WorkScheduler(Scheduler):
     def install_work(self,c):
         if schema_installed(c,'work_config'):
             self.check(c);return
-        super().check(c);parent=digest(c)
-        assert parent=='4c6c89be6219565dafa60475e12be77246404ee7ab62ebdaaa7f01e61e7a6e25','Not the expected parent checkpoint'
-        c.executescript(SCHEMA);c.execute('begin immediate')
+        parent=begin_layer_install(c,SCHEMA,super().check)
         day=self.sim.current_day(c);employer=87;loc=51
         def enterprise(name,actor,kind):
             return c.execute('insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,cash,capital,metadata_json,created_day,updated_day) values(?,?,?,?,0,0,?,?,?)',(name,kind,actor,loc,dump({'authority':'INTEGRATION_CALIBRATION','purpose':'reserved work or escrow account, no new money or food'}),day,day)).lastrowid
@@ -480,24 +457,22 @@ def advance_material_aging(c,worker,world_time,spawn=(),practices=()):
     return persist_material_aging(c,result,world_time,{int(asset):instance for asset,instance in result['spawned'].items()})
 
 
-def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,buyer,offer,members,votes,target_stock=5,*,balance_policy="strict",after_trade=None):
+def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,buyer,offer,members,votes,target_stock=5,*,after_trade=None):
     """Recover the council-gated native trade and independent conservation check.
 
     The caller owns action receipts and the surrounding transaction.
     """
     if not c.in_transaction:raise ValueError('Settlement requires an active transaction')
     if seller==buyer:raise ValueError('Distinct enterprises required')
-    if balance_policy not in ('strict','truncate'):raise ValueError('Council ledger requires whole-unit policy')
     ids=(seller,buyer)
-    def balances():return procurement_balances(c,ids,policy=balance_policy)
+    def balances():return procurement_balances(c,ids)
     before=balances()
     ledger=ledger_type()
     for i,b in before.items():ledger.open_account(i,{asset_type(k):v for k,v in b.items()})
     ledger.seal()
     vote=worker('council_vote',dict(members=members,votes=votes))
     price=val(c,'select unit_price from merchant_trade_offers where id=?',(offer,))
-    if price<=0 or (balance_policy!='truncate' and price!=int(price)):raise ValueError('Invalid whole-unit price')
-    if int(price)<=0:raise ValueError('Invalid whole-unit price')
+    if not math.isfinite(price) or price<=0 or price!=int(price):raise ValueError('Invalid whole-unit price')
     price=int(price)
     need=procurement_shortfall(before,seller,buyer,price,target_stock)
     qty=min(need['gap'],before[str(seller)]['food'],need['affordable'])
@@ -527,7 +502,7 @@ def metallurgy_order(c,craft,site,recipe,day,spec):
 
 def metallurgy_progress(c,order):
     status=row(c,'select status,blocked_reason from craft_production_orders where id=?',(order,))
-    return dict(order=order,status=status[0],blocked_reason=status[1],**production_totals(c,order,zero_missing=True))
+    return dict(order=order,status=status[0],blocked_reason=status[1],**production_totals(c,order))
 
 
 def buyer_offer_scores(score,character,world,memory,offers):
@@ -632,10 +607,10 @@ def persist_reservations(c,economy,tick):
     c.execute('insert into procurement_reservations values(1,?,?,?) on conflict(id) do update set tick=excluded.tick,payload=excluded.payload,sha256=excluded.sha256',(tick,payload,sha(payload)))
 
 
-def expire_reservations(economy,tick,*,preserve_order=False):
+def expire_reservations(economy,tick):
     """Recover expiry at the authoritative tick, without advancing time."""
     expired=[k for k,v in economy.reservations.items() if v['end']<=tick]
-    if not preserve_order:expired.sort()
+    expired.sort()
     for key in expired:del economy.reservations[key]
     return expired
 
@@ -849,12 +824,10 @@ def production_produced(c,order):
     return val(c,'select sum(quantity) from craft_output_lots where order_id=?',(order,))
 
 
-def production_totals(c,order,*,zero_missing=False):
-    """Read native receipt amounts; legacy reports distinguish NULL from zero."""
-    consumed=production_consumed(c,order)
-    produced=production_produced(c,order)
-    return dict(consumed=(consumed if consumed is not None or not zero_missing else 0),
-                produced=(produced if produced is not None or not zero_missing else 0))
+def production_totals(c,order):
+    """Read native receipt amounts; absent lots contribute zero."""
+    return dict(consumed=production_consumed(c,order) or 0,
+                produced=production_produced(c,order) or 0)
 
 
 def register_aging_assets(c,opportunity,spawned,specifications):
