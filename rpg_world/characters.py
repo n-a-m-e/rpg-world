@@ -6,16 +6,14 @@ from unittest.mock import patch
 from .state import row, sha, val, actor_location, actor_mind, persist_actor_mind
 
 @contextmanager
-def learning_clock(clock, *, nanoseconds=False):
-    """Scope historical Maxim clock overrides; None preserves wall time.
+def learning_clock(clock):
+    """Keep both specialist wall-clock APIs aligned to the explicit simulation time.
 
-    Process-global patches require serialized execution, as before.
+    Process-global patches require serialized execution.
     """
     with ExitStack() as stack:
-        if clock is not None:
-            stack.enter_context(patch('time.time', return_value=clock))
-            if nanoseconds:
-                stack.enter_context(patch('time.time_ns', return_value=int(clock * 1e9)))
+        stack.enter_context(patch('time.time', return_value=clock))
+        stack.enter_context(patch('time.time_ns', return_value=int(clock * 1e9)))
         yield
 
 def restore_memory(factory, prior, path):
@@ -95,6 +93,20 @@ class Person:
     def friends(self):return [p for p,a in self.relationships.items() if a=='favorable']
     def dislikes(self,p):return self.relationships.get(p)=='adverse'
     def likes(self,p):return p is self or self.relationships.get(p)=='favorable'
+
+def relationship_people(c):
+    """Project active native characters and complete directed relationship evidence."""
+    people={a:Person(a,n) for a,n in c.execute("select id,name from actors where actor_type='character' and status='active' order by id")}
+    columns=('id','actor_a_id','actor_b_id','stance','trust','resentment','updated_day')
+    edges={}
+    for values in c.execute('select '+','.join(columns)+' from relationships order by actor_a_id,actor_b_id'):
+        r=dict(zip(columns,values))
+        a,b=r['actor_a_id'],r['actor_b_id']
+        if a not in people or b not in people:continue
+        people[a].relationships[people[b]]=attitude(r)
+        edges[a,b]=r
+    return people,edges
+
 
 class Town:
     def __init__(self,people,companies=()):
@@ -382,27 +394,18 @@ def observe_historical_search(memory, source, found, valence):
     return observe_result(memory,f'lead:{source}','search_found',valence.POSITIVE if found else valence.NEGATIVE).predicted_value
 
 
-def learn_checkpoint_memory(factory,blob,*,clock,signature,outcome,valence,verify_reload=False,stamp_link=False):
-    """Learn from an explicit, verified legacy checkpoint without imposing a new clock.
-
-    Legacy Maxim profiles patch both clock functions during load/save and do not
-    overwrite link timestamps after observation unless explicitly requested.
-    """
+def learn_memory_snapshot(factory,prior,*,clock,signature,outcome,valence):
+    """Restore verified memory, observe at simulation time, and verify the saved result."""
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'memory.json'
-        if blob is not None:path.write_bytes(blob)
-        with learning_clock(clock,nanoseconds=True):
-            memory=factory()
-            if blob is not None:memory.load(str(path),apply_decay=False)
-            value=observe_result(memory,signature,outcome,valence).predicted_value
-            if stamp_link:memory.get_links_for_event(signature)[0].last_observed=clock
-            memory.save(str(path),overwrite=True)
+        with learning_clock(clock):
+            memory=restore_memory(factory,prior,path)
+            link=observe_memory_snapshot(memory,path,clock,event_type='social',signature=signature,
+                                         outcome=outcome,valence=valence,delay=1.)
             result=path.read_bytes()
-            if verify_reload:
-                restored=factory()
-                restored.load(str(path),apply_decay=False)
-                assert restored.get_links_for_event(signature)[0].predicted_value==value
-    return value,result
+            restored=restore_memory(factory,(result,sha(result)),path)
+            assert restored.get_links_for_event(signature)[0].predicted_value==link.predicted_value
+    return link.predicted_value,result
 
 
 def apply_native_decision(c,gateway,request_id,candidate_key,rationale):
@@ -569,15 +572,7 @@ def preparation_scores(score,character,day,hour,*,names=('prepare',)):
         [{'name':name,'action_type':name,'satisfies':{'hunger':23}} for name in names])
 
 
-def learn_historical_activity(memory,path,*,signature,outcome,valence,clock=None,delay=1.,stamp_link=False):
-    """Save observed outcome in legacy time policy without altering load semantics."""
-    with learning_clock(clock):
-        link=observe_result(memory,signature,outcome,valence,delay=delay)
-        if stamp_link:memory.get_links_for_event(signature)[0].last_observed=clock
-        memory.save(str(path),overwrite=True)
-    return link.predicted_value
-
-def validate_legacy_memories(factory,records):
+def validate_actor_memories(factory,records):
     """Read and verify each actor's separately owned memory without decay."""
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'memory.json'
@@ -589,10 +584,10 @@ def validate_legacy_memories(factory,records):
 
 
 def resave_memory_at_clock(factory,blob,checksum,clock):
-    """Reload without decay and save at an explicitly supplied historical clock."""
+    """Reload without decay and save at an explicit simulation clock."""
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'memory.json'
-        with learning_clock(clock,nanoseconds=True):
+        with learning_clock(clock):
             n=restore_memory(factory,(blob,checksum),path)
             n.save(str(path),overwrite=True)
         return path.read_bytes()

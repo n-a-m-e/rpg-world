@@ -3,7 +3,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 from rpg_world.characters import (score_named_actions,
-    colocated_kin,resolve_family_activity,learn_historical_activity,observe_result)
+    colocated_kin,resolve_family_activity,observe_memory_snapshot,observe_result)
 from rpg_world.runtime import perceived_state
 from rpg_world.economy import dispatch_trade
 from tests.scenarios import preserve_database_path
@@ -77,8 +77,8 @@ def family_feedback(c,note_perception,NAc,Valence):
         m=Path(tmp)/'memory.json'
         n=restore_memory(NAc,(old,h),m)
         clock=json.loads(old)['saved_at']+10800
-        v=learn_historical_activity(n,m,signature='family:140',outcome='duty_completed',valence=Valence.POSITIVE,
-                                    clock=clock,delay=10800,stamp_link=True)
+        v=observe_memory_snapshot(n,m,clock,event_type='social',signature='family:140',outcome='duty_completed',
+                                  valence=Valence.POSITIVE,delay=10800).predicted_value
         persist_memory(c,a,m.read_bytes())
     result=dict(day=day,tick=tick,perceptions=perceptions,expectation=v,actor=a,spouse=b,location=loc)
     s['family_social_feedback']=result

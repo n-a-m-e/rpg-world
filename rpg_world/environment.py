@@ -109,7 +109,7 @@ class Loop:
         self.sources=Path(sources).resolve()
         def repo(q): return source(self.sources,q)
         sys.path[:0]=[str(repo('Caerness-*')),str(repo('Aevum-*')/'src'),str(repo('Maxim-*')/'src'),str(repo('popsim-*')/'src'),str(repo('loom-engine-*')/'python'),str(repo('brileta-*')),str(repo('emergent-rpg-*')/'src'),str(repo('one-sim-*')/'sim'),str(repo('age-of-scribes-*')),str(repo('Adventure-*'))]
-        from engine import belief,ecology
+        from engine import belief,ecology,simulation
         from aevum.character.decision import score_self_directed_action
         from aevum.axiom.resolution import apply_awake_need_drift
         from maxim.decisions.nac import NAc,Valence
@@ -137,14 +137,11 @@ class Loop:
     def worker(self,mode,v):
         return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):
-        # Refuse old unified snapshots instead of silently creating a competing clock.
-        if schema_installed(c,'integration_clock'):
-            raise ValueError('Legacy unified campaign requires shared-clock migration; do not create a second clock.')
         c.executescript(SCHEMA)
         if row(c,'select 1 from explore_clock'): return val(c,'select site from explore_sites')
         parent=actor_location(c,source)
         assert actor_location(c,recipient)==parent
-        day=val(c,'select current_day from world_state') if 'current_day' in [r[1] for r in c.execute('pragma table_info(world_state)')] else row(c,'select * from world_state')[2]
+        day=self.api.simulation.current_day(c)
         layout=self.worker('layout',{'name':'Mornlight inn (reconstruction)','seed':42})
         raw=dump(layout)
         site=register_site_layout(c,parent,'Mornlight inn (reconstruction)',raw)
@@ -281,7 +278,7 @@ class Loop:
             mind=actor_mind(c,recipient)
             if rest:mind['needs']['fatigue']=100
             decision=objective_decision(self,c,recipient,mind,[dict(map=oid,actor=recipient,claim=claim,status='pending')],
-                                        name=lambda o:o['map'],objective_first=True)
+                                        name=lambda o:o['map'])
         elif decision['actor']!=recipient or decision['selected']!=oid:
             raise ValueError('Mismatched scheduler decision')
         scores,selected=decision['scores'],decision['selected']

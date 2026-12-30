@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace as N
 from rpg_world.economy import (
-    AccountOperations, native_stock_quantity, native_offer_trade, offer_and_dispatch_trade,
+    AccountOperations, native_stock_quantity, offer_and_dispatch_trade,
     create_dispatch_trade, transfer_cash, write_action_economy_journal, local_market_lot,
     local_actor_sellers, procurement_balances, historical_need_world, historical_market_stat,
     reserve_procurement, reject_reservation_conflicts, persist_reservations,
@@ -56,8 +56,7 @@ class AccountingAudit(unittest.TestCase):
             self.assertEqual(native_stock_quantity(c,1,2),5.5)
             self.assertEqual(native_stock_quantity(c,1,2,location=5),4)
             self.assertEqual(native_stock_quantity(c,1,2,location=None),0)
-            self.assertIsNone(native_stock_quantity(c,2,2,zero_missing=False))
-            self.assertEqual(procurement_balances(c,[1],policy='truncate'),{'1':{'coin':7,'food':5}})
+            self.assertEqual(native_stock_quantity(c,2,2),0)
             with self.assertRaises(ValueError):procurement_balances(c,[1])
             self.assertEqual(AccountOperations().accounts(c)[142],
                              dict(enterprise=1,good=2,food=4,cash=7,location=5))
@@ -86,7 +85,7 @@ class AccountingAudit(unittest.TestCase):
             self.assertEqual(calls,[('offer',(1,8,2,2),{'metadata':{'source':'local'}}),
                 ('observe',(2,645,12)),('contract',(2,12,2),{'metadata':{'receipt':'a'}}),('dispatch',1)])
             calls.clear()
-            self.assertEqual(native_offer_trade(c,m,1,2,8,3,12),2)
+            self.assertEqual(offer_and_dispatch_trade(c,m,1,2,8,3,4),2)
             self.assertEqual(calls,[('offer',(1,8,3,4.0),{}),('contract',(2,12,3),{}),('dispatch',2)])
             calls.clear();m.shipment=77
             self.assertEqual(create_dispatch_trade(c,m,2,12,4,due_day=33,metadata={'route':'regional'}),(3,77))
@@ -159,9 +158,9 @@ class AccountingAudit(unittest.TestCase):
             """)
             before=digest(c)
             for target,amount in ((99,2),(2,float('inf')),(2,float('nan'))):
-                with self.assertRaises(AssertionError):transfer_cash(c,3,1,target,amount,'test',{},regional=True)
+                with self.assertRaises(AssertionError):transfer_cash(c,3,1,target,amount,'test',{})
                 self.assertEqual(digest(c),before)
-            transfer_cash(c,3,1,2,2.5,'test',{'x':1},regional=True,contract=33)
+            transfer_cash(c,3,1,2,2.5,'test',{'x':1},contract=33)
             self.assertEqual([tuple(r) for r in c.execute('select cash,updated_day from civilian_enterprises')],[(8.0,3),(2.5,3)])
             self.assertEqual(tuple(c.execute('select * from commercial_cash_transfers').fetchone()),
                              (3,1,2,2.5,'test',33,dump({'x':1})))
@@ -386,12 +385,14 @@ class ProcurementTests(unittest.TestCase):
         self.c=sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
         self.c.executescript('create table civilian_enterprises(id,cash); create table commercial_stock(enterprise_id,good_id,quantity); create table merchant_trade_contracts(id,status); insert into civilian_enterprises values(1,10.5),(2,20); insert into commercial_stock values(1,2,2.5),(1,2,1),(1,3,99);')
-    def test_policies(self):
-        self.assertEqual(procurement_balances(self.c,[1],policy='raw'),{'1':{'coin':10.5,'food':3.5}})
-        self.assertEqual(procurement_balances(self.c,[1],policy='truncate'),{'1':{'coin':10,'food':3}})
+    def test_exact_whole_unit_balances(self):
+        before=digest(self.c)
         with self.assertRaises(ValueError):procurement_balances(self.c,[1])
+        self.assertEqual(digest(self.c),before)
         self.assertEqual(procurement_balances(self.c,[2]),{'2':{'coin':20,'food':0}})
-        self.assertIsNone(procurement_balances(self.c,[2],policy='raw')['2']['food'])
+        self.c.execute('update civilian_enterprises set cash=10 where id=1')
+        self.c.execute('update commercial_stock set quantity=3 where enterprise_id=1 and quantity=2.5')
+        self.assertEqual(procurement_balances(self.c,[1]),{'1':{'coin':10,'food':4}})
     def test_settlement(self):
         class Merchant:
             def create_trade_contract(self,c,buyer,offer,quantity,metadata):
@@ -943,7 +944,7 @@ class WorkMigrationTest(unittest.TestCase):
                 insert into civilian_enterprises values(1,8.5,2),(2,0,2);
                 create table commercial_cash_transfers(day integer,
                     from_enterprise_id integer,to_enterprise_id integer,
-                    amount real,transfer_kind text,metadata_json text);
+                    amount real,transfer_kind text,trade_contract_id integer,metadata_json text);
             """)
             c.commit()
             before = digest(c)
@@ -957,10 +958,10 @@ class WorkMigrationTest(unittest.TestCase):
                                   {'questless_contract': 'C-0001'})
             self.assertEqual(c.execute(
                 'select id,cash,updated_day from civilian_enterprises order by id'
-            ).fetchall(), [(1, 4.5, 2), (2, 4.0, 2)])
+            ).fetchall(), [(1, 4.5, 3), (2, 4.0, 3)])
             self.assertEqual(c.execute(
                 'select * from commercial_cash_transfers'
-            ).fetchone(), (3, 1, 2, 4.0, 'escrow_funded',
+            ).fetchone(), (3, 1, 2, 4.0, 'escrow_funded', None,
                            dump({'questless_contract': 'C-0001'})))
             c.rollback()
             self.assertEqual(digest(c), before)

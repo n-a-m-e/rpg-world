@@ -367,7 +367,7 @@ def recovered_replay_main():
 def goal_replay_main():
     import sys as _sys
     from pathlib import Path as _Path
-    from rpg_world.characters import learn_checkpoint_memory
+    from rpg_world.characters import learn_memory_snapshot
     from rpg_world.runtime import selected_plan_step
     from rpg_world.state import backup, sha
     from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_checkpoint
@@ -378,15 +378,13 @@ def goal_replay_main():
     parser.add_argument("--source-root",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--fixture",type=Path,required=True)
-    parser.add_argument("--profile",choices=["deterministic","historical"],default="deterministic")
     parser.add_argument("--child",type=Path)
     parser.add_argument("--crash",action="store_true")
     a=parser.parse_args()
     r=a.source_root.resolve(strict=True)
     p=a.output.resolve()
     fixture=a.fixture.resolve(strict=True)
-    profile=a.profile
-    child_args=["--source-root",str(r),"--output",str(p),"--fixture",str(fixture),"--profile",profile]
+    child_args=["--source-root",str(r),"--output",str(p),"--fixture",str(fixture)]
     if a.child is None:p.mkdir(parents=True,exist_ok=False)
 
     sys.path[:0]=[str(r/'retest/src'/x) for x in ['Caerness-master','Maxim-main/src']]+[str(r/'replan/popsim-main/src')]
@@ -409,8 +407,8 @@ def goal_replay_main():
       record_integration_receipt(c,'goal:301:142:2',d,'prepare');agriculture._stock_upsert(c,buyer,5,2,-1,d);assert stock(buyer)==state['food']
       if crash:os._exit(73)
       person['condition'].update({k:state[k] for k in person['condition'] if k in state})
-      t=json.loads(blob)["saved_at"]+1 if profile=="deterministic" else None
-      learn,blob=learn_checkpoint_memory(NAc,blob,clock=t,signature='meal:142',outcome='prepared',valence=Valence.POSITIVE)
+      t=json.loads(blob)["saved_at"]+1
+      learn,blob=learn_memory_snapshot(NAc,(blob,sha(blob)),clock=t,signature='meal:142',outcome='prepared',valence=Valence.POSITIVE)
       result=dict(day=d,condition=person['condition'],stock=stock(buyer),supplier_stock=stock(seller),cash=[cash(seller),cash(buyer)],learning=learn,goal_satisfied=person['condition']['nourishment']>=70,elapsed_local_ticks=2)
       s['goal_execution']=result;persist_checkpoint_payload(c,s,memory=blob,checkpoint_id=1);c.commit();return True
 
@@ -428,8 +426,7 @@ def goal_replay_main():
       subprocess.run([*scenario_command('goal_replay'),*child_args,"--child",str(dest)],check=True)
      else:assert cycle(dest)
      after=inspect(dest);assert after['result']['goal_satisfied'];assert not cycle(dest);assert inspect(dest)==after;out[mode]=after
-    # Maxim serialisation can contain timestamps; compare semantic result and world records separately.
-    for k in ['day','result','stock','receipts']+(['memory_hash'] if profile=='deterministic' else []):assert out['continuous'][k]==out['recovered'][k],k
+    for k in ['day','result','stock','receipts','memory_hash']:assert out['continuous'][k]==out['recovered'][k],k
     (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
 
 if __name__ == "__main__":

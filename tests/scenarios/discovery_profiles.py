@@ -26,7 +26,7 @@ from rpg_world.story import (resolve_dream_projection,knowledge_gated_encounters
     register_ritual,register_ritual_obligation,ritual_consequences)
 from rpg_world.information import infer_known_facts,observe_testimony,carry_rumor
 from rpg_world.runtime import perceived_state
-from rpg_world.economy import (register_craft_order,production_totals,native_offer_trade,register_aging_assets,native_asset_quality_search)
+from rpg_world.economy import (register_craft_order,production_totals,offer_and_dispatch_trade,register_aging_assets,native_asset_quality_search)
 from rpg_world.world import file_entitlement_case
 from rpg_world.state import database_integrity_report,advance_to_native_day
 
@@ -226,7 +226,7 @@ def charcoal_trade(c,api):
     ent=c.execute("select id,location_id,cash from civilian_enterprises where name='Test charcoal workshop'").fetchone()
     stock=c.execute("select s.id,s.quantity,s.good_id from commercial_stock s join market_goods g on g.id=s.good_id where s.enterprise_id=? and g.good_key='test-charcoal'",(ent[0],)).fetchone()
     buyer=api.civilian.create_enterprise(c,'Test charcoal buyer','merchant_house',location_id=ent[1],cash=100)
-    contract=native_offer_trade(c,api.merchant,ent[0],buyer,stock[0],2,8,require_fulfilled=False)
+    contract=offer_and_dispatch_trade(c,api.merchant,ent[0],buyer,stock[0],2,4,require_fulfilled=False)
     r=dict(initial_stock=stock[1],status=c.execute('select status from merchant_trade_contracts where id=?',(contract,)).fetchone()[0],
            cash_before=ent[2]+100,cash_after=c.execute('select sum(cash) from civilian_enterprises where id in (?,?)',(ent[0],buyer)).fetchone()[0],
            stocks=[list(x) for x in c.execute('select enterprise_id,quantity from commercial_stock where good_id=?',(stock[2],))])

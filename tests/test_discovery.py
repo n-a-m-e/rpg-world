@@ -153,8 +153,8 @@ class DiscoveryConsequencesTest(unittest.TestCase):
                 r=smelting(self.c,dict(name=name,iron=2,fuel=4,ore=5),self.api)
                 self.assertEqual(r['order']['status'],expected)
                 self.assertIn(('recipe','lab-smelt','Smelt hematite',{'output_quantity':2}),self.calls)
-                self.assertEqual(r['produced'],2 if expected=='completed' else None)
-                self.assertEqual(r['consumed'],9 if expected=='completed' else None)
+                self.assertEqual(r['produced'],2 if expected=='completed' else 0)
+                self.assertEqual(r['consumed'],9 if expected=='completed' else 0)
                 self.assertEqual(self.api.simulation.current_day(self.c),304)
                 self.c.rollback()
 

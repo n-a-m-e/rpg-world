@@ -20,7 +20,7 @@ from io import StringIO
 from tests.scenarios.social import rivalry,political,cooperation,invitation
 from tests.fixtures import Memory
 from tests.scenarios.social import causal,character_plan,feedback,manor_projection,stack
-from tests.scenarios import historical_drama_recognition
+from rpg_world.story import recognize_relationships
 from tests.scenarios.expedition import resolve, apply, verify
 from tests.scenarios.expedition import identity_review
 from contextlib import closing
@@ -439,13 +439,14 @@ class DramaProfilesTest(unittest.TestCase):
         self.c=sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
         self.c.executescript("""
-          create table actors(id,current_location_id);insert into actors values(99,10);
+          create table actors(id,current_location_id,name default 'Character',actor_type default 'character',status default 'active');insert into actors(id,current_location_id) values(99,10),(1,9),(2,9),(3,8);
           create table locations(id);insert into locations values(10),(11),(12);
           create table travel_plans(id,status);
           create table calendar(day);insert into calendar values(100);
           create table events(id integer primary key,day,kind,data);
-          create table relationships(actor_a_id,actor_b_id,stance);
-          insert into relationships values(1,2,-11),(2,1,-20),(1,3,21),(2,3,20);
+          create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0);
+          insert into relationships(actor_a_id,actor_b_id,stance) values(1,2,-11),(2,1,-20),(1,3,21),(2,3,20);
+          update relationships set trust=-20 where actor_a_id=1 and actor_b_id=2;
         """)
         self.claims=[];self.effects=[];self.calls=[];self.advances=[]
         self.arrival=False
@@ -483,20 +484,20 @@ class DramaProfilesTest(unittest.TestCase):
         self.worker=worker
         self.plan=lambda m,available: ['travel'] if m['correct'] and available else []
 
-    def test_historical_projection_keeps_order_and_thresholds(self):
+    def test_native_relationship_projection_uses_trust_thresholds_and_direction(self):
         class Recognizer:
             def __init__(inner,w):
                 inner.p={x.id:x for x in w.town.residents}
                 self.assertEqual([x.id for x in inner.p[1].friends],[3])
-                self.assertEqual(inner.p[2].friends,[])
+                self.assertEqual([x.id for x in inner.p[2].friends],[3])
                 self.assertTrue(inner.p[1].dislikes(inner.p[2]))
                 self.assertFalse(inner.p[3].dislikes(inner.p[1]))
             def _excavate_rivalries(inner):
                 return [N(subjects=(inner.p[2],inner.p[1])),N(subjects=(inner.p[1],inner.p[2]))]
             def _excavate_asymmetric_friendships(inner):
                 return [N(subjects=(inner.p[3],inner.p[1]))]
-        self.assertEqual(historical_drama_recognition(self.c,Recognizer),
-                         {self.keys[0]:[[1,2],[1,2]],self.keys[1]:[[1,3]]})
+        patterns,_=recognize_relationships(self.c,Recognizer)
+        self.assertEqual(patterns,{self.keys[0]:[(1,2)],self.keys[1]:[(3,1)]})
 
     def test_fixture_plan_and_route_gate(self):
         for available in (False,True):
@@ -648,12 +649,12 @@ class Recognizer:
 class SocialRefreshTests(unittest.TestCase):
  def test_projection_and_rollback(self):
   with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('create table relationships(actor_a_id,actor_b_id,stance); insert into relationships values(1,2,-20),(2,1,-20),(140,645,30); create table actors(id,current_location_id); insert into actors values(1,9),(2,9); create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15034); create table integration_checkpoint(payload); insert into integration_checkpoint values(\'{}\'); create table integration_projection_registry(key,sha256);')
+   c.executescript('create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0); insert into relationships(actor_a_id,actor_b_id,stance) values(1,2,-20),(2,1,-20),(140,645,30); create table actors(id,current_location_id,name default "Character",actor_type default "character",status default "active"); insert into actors(id,current_location_id) values(1,9),(2,9); create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15034); create table integration_checkpoint(payload); insert into integration_checkpoint values(\'{}\'); create table integration_projection_registry(key,sha256);')
    ns={'StoryRecognizer':Recognizer}; self.assertEqual(recognize(c,ns),[(1,2)])
    result=social_refresh(c,ns); self.assertEqual(result['local_rivalries'],[(1,2)])
    self.assertEqual(json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['social_refresh_313']['day'],313)
    c.rollback(); self.assertEqual(c.execute('select payload from integration_checkpoint').fetchone()[0],'{}')
-   c.execute('insert into relationships values(140,645,-30)'); c.execute('insert into actors values(140,9),(645,9)')
+   c.execute('update relationships set stance=-30 where actor_a_id=140 and actor_b_id=645'); c.execute('insert into actors(id,current_location_id) values(140,9),(645,9)')
    with self.assertRaises(AssertionError): social_refresh(c,ns)
 
 # Story

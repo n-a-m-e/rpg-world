@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop
 from .upstream import source
-from .state import advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed
+from .state import advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -41,10 +41,10 @@ class Scheduler(Loop):
     def install(self,c):
         if schema_installed(c,'sched_config'):
             self.check(c);return
-        parent=digest(c)
-        assert self.clock(c)//48==self.sim.current_day(c)
-        c.executescript(SCHEMA)
-        c.execute('begin immediate')
+        def verify_parent(c):
+            integrity(c)
+            assert self.clock(c)//48==self.sim.current_day(c)
+        parent=begin_layer_install(c,SCHEMA,verify_parent)
         for actor,cash,food in [(142,4,8),(645,12,0)]:
             loc=actor_location(c,actor)
             name=val(c,'select name from actors where id=?',(actor,))
@@ -256,7 +256,7 @@ class Scheduler(Loop):
         self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
 
 # Ordered by increasing integration depth. Install/verification names are
-# explicit because the legacy checkpoint layers have different checks.
+# explicit because each layer has distinct integrity checks.
 _SCHEDULER_LAYERS={
     'scheduler':('sched_config','python -m rpg_world.runtime','install','check',None),
     'work':('work_config','python -m rpg_world.economy','install_work','check','summary'),

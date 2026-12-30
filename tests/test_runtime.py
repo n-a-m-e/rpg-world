@@ -43,7 +43,7 @@ from rpg_world.runtime import perceived_state
 from rpg_world.information import (infer_known_facts,completed_anonymous_mission,verify_pending_mission,
     note_anonymous_observation,publish_identity_allegation,unverified_policy_vote)
 from rpg_world.story import social_interaction_candidates
-from tests.scenarios import historical_social_projection
+from rpg_world.story import relationship_projection
 from rpg_world.economy import register_craft_order
 from rpg_world.upstream import identity_transmission_series
 from unittest.mock import Mock, patch
@@ -334,7 +334,7 @@ class RuntimeBoundaryTest(unittest.TestCase):
 class CandidateExtraction(unittest.TestCase):
     def test_supply_layer_compatibility(self):
         self.assertFalse(hasattr(information,'SupplyScheduler'))
-        for name in ('RegionalSupplyOperations','SUPPLY_PARENT','SUPPLY_SCHEMA','reconcile_supply_shipments'):
+        for name in ('RegionalSupplyOperations','SUPPLY_SCHEMA','reconcile_supply_shipments'):
             self.assertFalse(hasattr(economy,name),name)
         self.assertIs(information.NewsScheduler.__bases__[0],supply.SupplyScheduler)
         self.assertEqual(supply.SupplyScheduler.__bases__,(supply.RegionalSupplyOperations,story.StoryScheduler))
@@ -702,12 +702,12 @@ class Pass83(unittest.TestCase):
 
     def test_social_projection_excludes_unknown_location_and_keeps_direction(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table actors(id,current_location_id);insert into actors values(3,9),(2,9),(1,null),(4,null);create table relationships(actor_a_id,actor_b_id,stance);insert into relationships values(3,2,30),(1,4,-20),(4,1,-20)')
+            c.executescript('create table actors(id,current_location_id,name default "Character",actor_type default "character",status default "active");insert into actors(id,current_location_id) values(3,9),(2,9),(1,null),(4,null);create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0);insert into relationships(actor_a_id,actor_b_id,stance) values(3,2,30),(1,4,-20),(4,1,-20)')
             class Recognizer:
                 def __init__(self,w):self.people=w.town.residents
                 def _excavate_rivalries(self):return [N(subjects=(a,b)) for a in self.people for b in self.people if a.dislikes(b) and b.dislikes(a)]
                 def _excavate_asymmetric_friendships(self):return [N(subjects=(a,b)) for a in self.people for b in a.friends if a not in b.friends]
-            projection=historical_social_projection(c,Recognizer)
+            projection=relationship_projection(c,Recognizer)
             self.assertEqual(projection['rivalries'],[(1,4)])
             self.assertEqual(projection['local_rivalries'],[])
             self.assertEqual(projection['asymmetric_friendships'],[(3,2)])

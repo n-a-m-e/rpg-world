@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 from rpg_world.state import backup, connect, data, digest, dump, gameplay_digest, row, sha, val
 from rpg_world.economy import WorkScheduler
-from rpg_world.supply import SupplyScheduler, SUPPLY_PARENT
-from rpg_world.story import StoryScheduler, PARENT as STORY_PARENT
-from rpg_world.information import NewsScheduler, PARENT as NEWS_PARENT
+from rpg_world.supply import SupplyScheduler
+from rpg_world.story import StoryScheduler
+from rpg_world.information import NewsScheduler
 
 def verify_on_copies(argv, description, base_help, db_help, run_checks, *,
                      sort_keys=True, success_message=None):
@@ -165,10 +165,10 @@ def check_story(a):
   parent=digest(c);old=dict(c.execute('select id,result from sched_actions'));explore=dict(c.execute('select id,result from explore_runs'));initial=s.patterns(c);clock=s.clock(c)
   oldwork={t:[tuple(r) for r in c.execute('select * from '+t)] for t in ('work_contracts','work_jobs','work_events','work_config','work_sites')}
   initial_accounts=s.accounts(c);initial_raw=s.summary(c)['raw_remaining']
-  check('Exact previous canonical parent',parent==STORY_PARENT)
   check('Existing asymmetry is native, not seeded','asymmetric_attitudes:142:141' in initial)
  with connect(a.db) as c:
   s.verify_full(c);final=digest(c);summary=s.summary_story(c)
+  check('Exact supplied parent checkpoint retained',summary['story_parent']==parent)
   actions=[json.loads(r[0]) for r in c.execute("select result from sched_actions where id like 'story:%' order by tick_before,id")]
   check('All 126 prior scheduler receipts and exploration receipts unchanged',len(old)==126 and all(val(c,'select result from sched_actions where id=?',(k,))==v for k,v in old.items()) and all(val(c,'select result from explore_runs where id=?',(k,))==v for k,v in explore.items()))
   check('100 sequential committed scheduled actions share native clock',len(actions)==100 and actions[0]['tick_before']==clock and all(x['tick_after']==y['tick_before'] for x,y in zip(actions,actions[1:])) and actions[-1]['tick_after']==s.clock(c) and s.clock(c)//48==s.sim.current_day(c))
@@ -292,9 +292,9 @@ def check_supply(a):
  with connect(a.base) as c:
   original=digest(c);old=dict(c.execute('select id,result from sched_actions'));explore=dict(c.execute('select id,result from explore_runs'));packets=dict(c.execute('select action,packet from story_packets'));fields=[tuple(r) for r in c.execute('select * from agriculture_fields order by id')];harvests=[tuple(r) for r in c.execute('select * from agriculture_harvests order by id')];oldjobs=dict(c.execute('select contract,status from work_jobs'));startcoin=coin(c);startfood=physical(c);tick=s.clock(c)
   beforeqty={i:q for i,q in c.execute('select id,quantity from commercial_stock')};beforecash={i:q for i,q in c.execute('select id,cash from civilian_enterprises')}
-  check('Exact prior story checkpoint',original==SUPPLY_PARENT)
  with connect(a.db) as c:
   s.verify_full(c);final=digest(c);summary=s.summary_supply(c);actions=[json.loads(r[0]) for r in c.execute("select result from sched_actions where id like 'renewal:%' order by tick_before,id")]
+  check('Exact supplied story parent checkpoint retained',summary['supply_parent']==original)
   check('All 226 prior scheduler receipts unchanged',len(old)==226 and all(val(c,'select result from sched_actions where id=?',(k,))==v for k,v in old.items()))
   check('Prior exploration receipts and 100 story narration packets unchanged',all(val(c,'select result from explore_runs where id=?',(k,))==v for k,v in explore.items()) and len(packets)==100 and all(val(c,'select packet from story_packets where action=?',(k,))==v for k,v in packets.items()))
   check('Previous work fulfilled records retained',all(val(c,'select status from work_jobs where contract=?',(k,))==v for k,v in oldjobs.items()))
@@ -379,7 +379,7 @@ def check_news(a):
   tests.append(name);print('PASS',name,flush=True)
  with connect(a.base) as b,connect(a.db) as c:
   parent=digest(b);final=digest(c);summary=s.summary_news(c);s.verify_full(c)
-  check('Exact preceding checkpoint retained',parent==NEWS_PARENT==summary['news_parent'])
+  check('Exact preceding checkpoint retained',parent==summary['news_parent'])
   for tab in ['sched_actions','story_packets','explore_runs','explore_stages','explore_visits','explore_maps','explore_reports','explore_checks','explore_learning','supply_orders','supply_aid','sched_economy_journal']:
    # Some previously pending supply orders can complete; this parent has only allocated ones.
    rows=b.execute('select * from '+tab).fetchall()

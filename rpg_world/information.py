@@ -28,7 +28,6 @@ from unittest.mock import patch
 from .state import dump,row,val,sha, actor_location, actor_mind, schema_installed, begin_layer_install
 from .characters import attitude
 from .characters import local_contact_responses, best_scored_action
-PARENT='66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c'
 KIND='completed_paid_work'
 SCHEMA='''
 create table news_config(id integer primary key check(id=1),parent text not null,installed_tick integer not null);
@@ -46,7 +45,7 @@ class NewsScheduler(_SupplyScheduler):
     def installed_news(self,c):return schema_installed(c,'news_config')
     def install_news(self,c):
         if self.installed_news(c):self.verify_full(c);return
-        super().verify_full(c);h=begin_layer_install(c,PARENT,SCHEMA)
+        h=begin_layer_install(c,SCHEMA,super().verify_full)
         c.execute('insert into news_config values(1,?,?)',(h,self.clock(c)))
         self.origins(c);self.verify_full(c);c.commit()
     def origins(self,c):
@@ -363,10 +362,10 @@ def loom_verification_preview(c,actor,key,bonus,dc,*,day,tick,api):
     return dict(request=request,seed=seed,roll=result['roll'],degree=result['degree'])
 
 
-def objective_decision(runtime,c,actor,character,objectives,*,name=lambda o:'verify:'+str(o['map']),objective_first=False):
+def objective_decision(runtime,c,actor,character,objectives,*,name=lambda o:'verify:'+str(o['map'])):
     """Recover native Aevum competition between daily needs and investigations."""
     tick=runtime.clock(c)
-    actions=objective_actions(c,actor,objectives,name=name,objective_first=objective_first)
+    actions=objective_actions(c,actor,objectives,name=name)
     scores={a['name']:runtime.score_action(character,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
     return dict(actor=actor,tick=tick,scores=scores,selected=max(scores,key=scores.get))
 
@@ -431,16 +430,15 @@ def accepts_claim(c,actor,claim):
     return bool(row(c,"select 1 from actor_beliefs where actor_id=? and claim_id=? and stance='accepts'",(actor,claim)))
 
 
-def objective_actions(c,actor,objectives,*,name,preserve_order=False,objective_first=False):
+def objective_actions(c,actor,objectives,*,name):
     """Combine routine needs with actor-owned, pending, accepted objectives."""
     actions=[dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}),
              dict(name='meal',action_type='prepare',satisfies={'hunger':23}),
              dict(name='rest',action_type='sleep',satisfies={'fatigue':40})]
     verification=[dict(name=name(o),action_type='train',satisfies={'training_drive':40})
-                  for o in (objectives if preserve_order else sorted(objectives,key=lambda o:str(o['map'])))
+                  for o in sorted(objectives,key=lambda o:str(o['map']))
                   if o['actor']==actor and o['status']=='pending' and accepts_claim(c,actor,o['claim'])]
-    # Legacy standalone exploration chose the investigation first on ties.
-    return verification+actions[::-1] if objective_first else actions+verification
+    return actions+verification
 
 
 def carry_rumor(rumor,sender,recipient,elapsed_days,*,mutation_chance=0):

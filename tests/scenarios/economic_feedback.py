@@ -19,7 +19,7 @@ from types import SimpleNamespace as N
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import preserve_database_path
 from rpg_world.state import backup
-from rpg_world.economy import native_offer_trade,pair_totals
+from rpg_world.economy import offer_and_dispatch_trade,pair_totals
 from rpg_world.characters import apply_native_decision
 from rpg_world.environment import register_environmental_condition
 from rpg_world.supply import eligible_caravan_contracts as eligible_contracts,bounded_demand_offset
@@ -58,7 +58,8 @@ def quest_deliver(s,cid,q):
 
 
 def native_dispatch(c,api,seller,buyer,stock,qty,amount,cid,*,include_metadata=True,require_fulfilled=False):
-    return native_offer_trade(c,api.merchant,seller,buyer,stock,qty,amount,
+    if qty<=0:raise ValueError('Invalid quantity')
+    return offer_and_dispatch_trade(c,api.merchant,seller,buyer,stock,qty,amount/qty,
         offer_metadata={'questless_id':cid} if include_metadata else None,require_fulfilled=require_fulfilled)
 
 

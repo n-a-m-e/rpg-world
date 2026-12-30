@@ -28,7 +28,7 @@ def contract_board_replay_main():
     import sys as _sys
     from pathlib import Path as _Path
     from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, dispatch_trade, verify_procurement_ledger, historical_reservation_probe, local_stock_projection, reserve_procurement, reject_reservation_conflicts, native_stock_quantity
-    from rpg_world.characters import learn_checkpoint_memory, historical_procurement_scores
+    from rpg_world.characters import learn_memory_snapshot, historical_procurement_scores
     from rpg_world.characters import persist_memory
     from rpg_world.state import advance_native_day, backup, sha, digest
     from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload
@@ -62,7 +62,7 @@ def contract_board_replay_main():
      f=p/'world.db'
      backup(a.database, f)
      with sqlite3.connect(f) as c:
-      tick=c.execute('select tick from explore_clock').fetchone()[0]; actor='645'; loc=str(c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]); qty=native_stock_quantity(c,113,2,zero_missing=False); assert qty==12
+      tick=c.execute('select tick from explore_clock').fetchone()[0]; actor='645'; loc=str(c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]); qty=native_stock_quantity(c,113,2); assert qty==12
       e=local_stock_projection(Economy,actor,loc,'food:113',qty)
       e=reserve_procurement(e,operate,actor,'test-next-reservation','food:113',2,tick,tick+1)
       c.execute('begin immediate');persist_reservations(c,e,tick);c.commit();before=digest(c)
@@ -76,7 +76,7 @@ def contract_board_replay_main():
      with sqlite3.connect(a.database.resolve(strict=True).as_uri()+'?mode=ro',uri=True) as c:
       tick=c.execute('select tick from explore_clock').fetchone()[0]
       e=restore_reservations(c,Economy,tick);blob=c.execute('select payload from procurement_reservations').fetchone()[0]
-      assert e.holdings['food:113']['quantity']==native_stock_quantity(c,113,2,zero_missing=False);assert available(e,'food:113')==10
+      assert e.holdings['food:113']['quantity']==native_stock_quantity(c,113,2);assert available(e,'food:113')==10
       fail=reject_reservation_conflicts(e,operate,DomainConflict,'645','competitor',tick,tick+1,
         [('time','645',1),('stock','food:113',11)],snapshot=asdict)
       result={'day':tick//48,'stock':12,'reserved':2,'available':10,'conflicts':fail,'snapshot_bytes':len(blob),'fixture_reservation':True}; print(json.dumps(result)); (p/'results.json').write_text(json.dumps(result,indent=2))
@@ -117,7 +117,7 @@ def contract_board_replay_main():
       if a.profile!='actor-results': c.execute('begin immediate')
       if a.profile!='actor-results' and has_integration_receipt(c, 'contract-replay:303'):sys.exit(0)
       d,raw=c.execute('select day,payload from integration_checkpoint').fetchone();s=json.loads(raw);seller,buyer,offer=s['trade_fixture'];price=int(c.execute('select unit_price from merchant_trade_offers where id=?',(offer,)).fetchone()[0]);ids=list(map(str,[seller,buyer]))
-      def balances():return procurement_balances(c,(seller,buyer),policy="truncate")
+      def balances():return procurement_balances(c,(seller,buyer))
       owner=c.execute("select owner_actor_id from civilian_enterprises where id=?",(seller,)).fetchone()[0]; assert owner==645
       before=balances();w,board,tracker,ledger,npc=historical_procurement_world(before,ids,price,d);reports=[]
       # Two synthetic market observations, not actual elapsed campaign days.
@@ -140,9 +140,8 @@ def contract_board_replay_main():
        after=balances()
        if a.profile=="reservation":e.holdings[f"food:{seller}"]["quantity"]=after[str(seller)]["food"];e.reservations.clear();result["popsim"]["released"]=True;result["popsim"]["final_stock"]=e.holdings[f"food:{seller}"]["quantity"]
        verify_procurement_ledger(after,ledger,Asset,ids);result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN));original=c.execute('select sha256 from integration_checkpoint').fetchone()[0]; existing=c.execute('select memory,sha256 from explore_memory where actor=?',(owner,)).fetchone(); blob=existing[0] if existing else None; assert not existing or sha(blob)==existing[1]
-       result['learning'],blob=learn_checkpoint_memory(NAc,blob if blob else None,clock=float(w.tick*86400),
-           signature='procurement:C-0001',outcome='fulfilled',valence=Valence.POSITIVE,
-           verify_reload=True,stamp_link=a.profile!="actor-results")
+       result['learning'],blob=learn_memory_snapshot(NAc,existing,clock=float(w.tick*86400),
+           signature='procurement:C-0001',outcome='fulfilled',valence=Valence.POSITIVE)
        persist_memory(c,owner,blob); assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==original; result['investigator_unchanged']=True; result['memory_owner']=owner;s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed'
       else:assert not board.contracts;result['after']=balances()
       s['contract_clock_test']=result;s['day']=d+1;s['current_projection']={'day':d+1,'economic_projection':balances(),'plan_status':'invalidated','memory_status':'historical; not advanced','location_status':'requires refresh'};persist_checkpoint_payload(c,s,day=d+1,default=str)
@@ -156,7 +155,7 @@ def contract_procurement_main():
     import sys as _sys
     from pathlib import Path as _Path
     from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, dispatch_trade, verify_procurement_ledger
-    from rpg_world.characters import learn_checkpoint_memory, historical_procurement_scores
+    from rpg_world.characters import learn_memory_snapshot, historical_procurement_scores
     from rpg_world.state import advance_native_day, backup, sha
     from tests.scenarios import persist_checkpoint_payload
     import sys,os,sqlite3,json,hashlib
@@ -196,7 +195,7 @@ def contract_procurement_main():
      os.environ['CAERNESS_DB_PATH']=str(f)
      with db.connect() as c:
       d,raw=c.execute('select day,payload from integration_checkpoint').fetchone();s=json.loads(raw);seller,buyer,offer=s['trade_fixture'];price=int(c.execute('select unit_price from merchant_trade_offers where id=?',(offer,)).fetchone()[0]);ids=list(map(str,[seller,buyer]))
-      def balances():return procurement_balances(c,(seller,buyer),policy="truncate")
+      def balances():return procurement_balances(c,(seller,buyer))
       before=balances();w,board,tracker,ledger,npc=historical_procurement_world(before,ids,price,d);reports=[]
       # Contract profile uses synthetic observations; clock and learning advance Caerness.
       for tick in (d,d+1):
@@ -214,9 +213,9 @@ def contract_procurement_main():
        c.execute('begin immediate');cid=dispatch_trade(c,merchant,buyer,offer,ct.qty,metadata={'questless_contract':ct.id});after=balances();verify_procurement_ledger(after,ledger,Asset,ids);result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN))
        if learning:
         blob,h=c.execute('select memory,sha256 from integration_checkpoint').fetchone();assert sha(blob)==h
-        result['learning'],blob=learn_checkpoint_memory(NAc,blob,
+        result['learning'],blob=learn_memory_snapshot(NAc,(blob,h),
             clock=json.loads(blob)['saved_at']+86400,signature='procurement:C-0001',
-            outcome='fulfilled',valence=Valence.POSITIVE,verify_reload=True)
+            outcome='fulfilled',valence=Valence.POSITIVE)
         c.execute('update integration_checkpoint set memory=?,sha256=?',(blob,sha(blob)))
        s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed'
        if not clock: persist_checkpoint_payload(c,s,default=str)
@@ -306,7 +305,7 @@ def council_settlement(c,approved,simulation,merchant,Ledger,Asset,vote_worker,*
         c.execute("update enterprise_accounts set created_at=? where source_kind='merchant_contract' and source_id=?",(f'campaign-day-{d}',cid))
     result=native_council_settlement(c,merchant,Ledger,Asset,
         lambda mode,payload:vote_worker(payload['members'],payload['votes']),d,key,seller,buyer,offer,
-        [142,645,140],['yes' if approved else 'no','yes','no'],balance_policy='truncate',after_trade=after_trade)
+        [142,645,140],['yes' if approved else 'no','yes','no'],after_trade=after_trade)
     cid=result['contract'];after=result['after']
     s['settlement']=result
     s['current_projection'].update(plan_status='invalidated: inventory changed' if cid else 'invalidated: council rejected',
@@ -322,7 +321,7 @@ def need_projection(c,NeedTracker,Ledger,Asset,ContractBoard,check_board,ESCROW)
     seller,buyer,offer=json.loads(raw)['trade_fixture']
     price=c.execute('select unit_price from merchant_trade_offers where id=?',(offer,)).fetchone()[0]
     assert price>0
-    balances=procurement_balances(c,(seller,buyer),policy='truncate')
+    balances=procurement_balances(c,(seller,buyer))
     ledger=Ledger();ledger.open_account(ESCROW,{})
     for i,b in balances.items():ledger.open_account(i,{Asset(k):v for k,v in b.items()})
     ledger.seal()

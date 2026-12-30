@@ -14,7 +14,7 @@ import subprocess
 from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup
 from rpg_world.characters import social_character, social_tradeoff, observe_result
-from tests.scenarios import historical_drama_recognition
+from rpg_world.story import recognize_relationships
 from rpg_world.story import (manor_report_projection,manor_policy_snapshot,apply_manor_policy,
     apply_mediation_relationship_effects,present_joint_invitation)
 from rpg_world.information import observe_testimony,carry_rumor
@@ -240,7 +240,7 @@ def drama_profiles_main():
     if profile in ('stack','causal','rivalry'):
         from engine import relationships
         recognizer=load_story_recognizer(args.recognizer)
-        recognize=lambda c:historical_drama_recognition(c,recognizer)
+        recognize=lambda c:recognize_relationships(c,recognizer)[0]
     if profile in ('stack','causal'):
         from engine import belief
         from popsim.planning import BoundedPlanner,PerceivedState
@@ -287,7 +287,7 @@ def drama_profiles_main():
                 elif profile=='feedback':
                     result=feedback(c,eng,n,p/(label+'.json'),value,simulation,lord_options,resolve_lord,Valence,worker,args.parent_event)
                 elif profile=='rivalry':
-                    pairs=lambda c:{tuple(x) for x in historical_drama_recognition(c,recognizer,('_excavate_rivalries',))['_excavate_rivalries']}
+                    pairs=lambda c:{tuple(x) for x in recognize_relationships(c,recognizer,('_excavate_rivalries',))[0]['_excavate_rivalries']}
                     result=rivalry(c,n,simulation,relationships,pairs,worker,score_self_directed_action)
                 elif profile=='political':
                     result=political(c,label,previous_results[label],n,simulation,belief,Rumor,score_self_directed_action)
@@ -309,7 +309,7 @@ def social_interaction_main():
     import sys as _sys
     from pathlib import Path as _Path
     from rpg_world.characters import score_named_actions, observe_result
-    from tests.scenarios import historical_drama_recognition
+    from rpg_world.story import recognize_relationships
     from rpg_world.environment import actors_colocated
     from rpg_world.story import apply_mediation_relationship_effects
     from rpg_world.upstream import load_story_recognizer,run_worker
@@ -337,7 +337,7 @@ def social_interaction_main():
     recognizer=load_story_recognizer(r/'retest/src/talktown-master/drama.py')
 
     def recognize(c):
-        result=historical_drama_recognition(c,recognizer,methods=('_excavate_rivalries',))
+        result,_=recognize_relationships(c,recognizer,methods=('_excavate_rivalries',))
         return {tuple(pair) for pair in result['_excavate_rivalries']}
 
     fixture = a.fixture.resolve(strict=True)
