@@ -384,6 +384,8 @@ jobs:
               assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
               assert not c.execute("PRAGMA foreign_key_check").fetchall()
               first=logical_digest()
+              first_dump=list(c.iterdump())
+              first_sequences=sorted(tuple(r) for r in c.execute("SELECT name,seq FROM sqlite_sequence"))
               first_tables=table_digests()
               def snapshot(name):
                   quoted='"'+name.replace('"','""')+'"'
@@ -403,6 +405,12 @@ jobs:
               c.commit()
               assert current_day(c)==start+1
               second=logical_digest()
+              second_dump=list(c.iterdump())
+              second_sequences=sorted(tuple(r) for r in c.execute("SELECT name,seq FROM sqlite_sequence"))
+              from collections import Counter
+              print("Sequence differences",list((Counter(first_sequences)-Counter(second_sequences)).items()),list((Counter(second_sequences)-Counter(first_sequences)).items()),flush=True)
+              print("Dump statement differences",list((Counter(first_dump)-Counter(second_dump)).items())[:10],list((Counter(second_dump)-Counter(first_dump)).items())[:10],flush=True)
+              print("Dump statement multiset identical",Counter(first_dump)==Counter(second_dump),flush=True)
               print("Replay digests",first,second)
               second_tables=table_digests()
               print("Replay changed tables",[(k,first_tables.get(k),second_tables.get(k)) for k in sorted(first_tables.keys()|second_tables.keys()) if first_tables.get(k)!=second_tables.get(k)],flush=True)
