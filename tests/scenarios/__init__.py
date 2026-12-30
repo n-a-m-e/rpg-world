@@ -13,7 +13,6 @@ SCENARIO_MODULES = {
     'contract_board_replay': 'procurement',
     'contract_procurement': 'procurement',
     'cross_refresh': 'checkpoint',
-    'daily_progression': 'checkpoint',
     'deception_journey': 'investigation',
     'discovery_profiles': 'discovery_profiles',
     'drama_profiles': 'social',
@@ -30,7 +29,6 @@ SCENARIO_MODULES = {
     'qualification_tools': 'verification',
     'quest_lifecycle': 'procurement',
     'recovered_replay': 'replay',
-    'restore_checkpoint': 'checkpoint',
     'rumor_feedback': 'knowledge',
     'scale_npcs': 'social',
     'site_transition': 'movement',
@@ -138,17 +136,13 @@ def record_integration_receipt(c, event_key, day, result):
     """Record a legacy receipt; duplicate keys fail and caller owns commit."""
     return c.execute('insert into integration_receipts values(?,?,?)', (event_key, day, result))
 
-def database_digest(path,*,trailing_newline=False):
+def database_digest(path):
     """Read the logical SQL digest of an existing database without opening it for writes."""
     from contextlib import closing
     with closing(sqlite3.connect(Path(path).resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as c:
-        return sha('\n'.join(c.iterdump())+('\n' if trailing_newline else ''))
+        from rpg_world.state import digest
+        return digest(c)
 
-def historical_popsim_snapshot(c,expected_day,economy_type):
-    """Restore the legacy specialist projection at a verified native day."""
-    day,raw,checksum=c.execute('select * from integration_popsim').fetchone()
-    assert day==expected_day
-    return economy_type(**verified_json(raw,checksum))
 
 def historical_aevum_snapshot(c,expected_day,*,expected_tick=None):
     """Read the actor's legacy Aevum snapshot with calendar and checksum checks."""
@@ -171,16 +165,6 @@ def persist_historical_aeon(c,tick,result):
     c.execute('update integration_aeon set tick=?,snapshot=?,sha256=?',(tick,snapshot,sha(snapshot)))
     c.execute('update integration_aeon_rng set state=?,sha256=?',(rng,sha(rng)))
 
-def persist_historical_popsim(c,day,economy,*,mode):
-    """Store a legacy PopSim projection with the original sorted JSON encoding."""
-    from dataclasses import asdict
-    raw=json.dumps(asdict(economy),sort_keys=True)
-    if mode=='insert':
-        c.execute('insert into integration_popsim values(?,?,?)',(day,raw,sha(raw)))
-    elif mode=='replace':
-        c.execute('update integration_popsim set day=?,snapshot=?,sha256=?',(day,raw,sha(raw)))
-    else:raise ValueError('Unknown PopSim snapshot mode')
-    return len(raw)
 
 def persist_historical_aevum(c,tick,character,*,day=None):
     """Persist an observed actor projection using legacy snapshot serialization."""
@@ -242,43 +226,6 @@ def advance_historical_subday(c,day,tick,elapsed):
     c.execute('update integration_aevum set tick=?',(end,))
     return end
 
-def load_historical_board(c, expected_day):
-    """Restore a trusted legacy Questless snapshot after hash/calendar validation."""
-    import pickle
-    rows=c.execute('select * from integration_questless').fetchall()
-    if len(rows)!=1:raise ValueError('Expected one historical board snapshot')
-    day,blob,checksum=rows[0]
-    if day!=expected_day:raise ValueError('Historical board calendar differs')
-    if sha(blob)!=checksum:raise ValueError('Historical board checksum differs')
-    return pickle.loads(blob),len(blob)
-
-def persist_historical_board(c,day,snapshot,*,mode):
-    """Serialize the trusted legacy board tuple and checksum at the native day."""
-    import pickle
-    blob=pickle.dumps(snapshot,protocol=4)
-    if mode=='insert':
-        c.execute('insert into integration_questless values(?,?,?)',(day,blob,sha(blob)))
-    elif mode=='replace':
-        c.execute('update integration_questless set day=?,snapshot=?,sha256=?',(day,blob,sha(blob)))
-    else:raise ValueError('Unknown board snapshot mode')
-    return len(blob)
-
-def persist_fixture_memory(c, actor, blob, *, mode='upsert'):
-    """Persist historical verification memory using the fixture's storage policy."""
-    h = sha(blob)
-    if mode == 'upsert':
-        sql = 'insert into integration_actor_memory values(?,?,?) on conflict(actor_id) do update set memory=excluded.memory,sha256=excluded.sha256'
-    elif mode == 'insert':
-        sql = 'insert into integration_actor_memory values(?,?,?)'
-    elif mode == 'replace':
-        sql = 'insert or replace into integration_actor_memory values(?,?,?)'
-    elif mode == 'update':
-        c.execute('update integration_actor_memory set memory=?,sha256=? where actor_id=?', (blob,h,actor))
-        return h
-    else:
-        raise ValueError('Unsupported memory persistence mode')
-    c.execute(sql, (actor,blob,h))
-    return h
 
 
 def scheduler_replay_digest(c):

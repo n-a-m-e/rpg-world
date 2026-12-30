@@ -28,11 +28,10 @@ def contract_board_replay_main():
     import sys as _sys
     from pathlib import Path as _Path
     from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, dispatch_trade, verify_procurement_ledger, historical_reservation_probe, local_stock_projection, reserve_procurement, reject_reservation_conflicts, native_stock_quantity
-    from tests.scenarios import load_historical_board, persist_historical_board
     from rpg_world.characters import learn_checkpoint_memory, historical_procurement_scores
-    from tests.scenarios import persist_fixture_memory
+    from rpg_world.characters import persist_memory
     from rpg_world.state import advance_native_day, backup, sha, digest
-    from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, historical_popsim_snapshot, persist_historical_popsim
+    from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload
     import sys,os,sqlite3,json,hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -58,25 +57,29 @@ def contract_board_replay_main():
     from popsim.primitives import operate,DomainConflict,available
 
     def reservation_restore():
+     from rpg_world.economy import persist_reservations
      if a.crash: parser.error('reservation-restore has no crash injection')
      f=p/'world.db'
      backup(a.database, f)
      with sqlite3.connect(f) as c:
-      day=c.execute('select day from integration_checkpoint').fetchone()[0]; actor='645'; loc=str(c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]); qty=native_stock_quantity(c,113,2,zero_missing=False); assert qty==12
+      tick=c.execute('select tick from explore_clock').fetchone()[0]; actor='645'; loc=str(c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]); qty=native_stock_quantity(c,113,2,zero_missing=False); assert qty==12
       e=local_stock_projection(Economy,actor,loc,'food:113',qty)
-      e=reserve_procurement(e,operate,actor,'test-next-reservation','food:113',2,day*48,day*48+1)
-      c.execute('create table if not exists integration_popsim(day integer primary key,snapshot text,sha256 text)'); persist_historical_popsim(c,day,e,mode='insert'); c.commit(); before=digest(c)
+      e=reserve_procurement(e,operate,actor,'test-next-reservation','food:113',2,tick,tick+1)
+      c.execute('begin immediate');persist_reservations(c,e,tick);c.commit();before=digest(c)
      import subprocess
      subprocess.run([*scenario_command('contract_board_replay'),'--source-root',str(r),'--output',str(p),'--database',str(f),'--profile','reservation-restore','--restore-only'],check=True)
      with sqlite3.connect(f.resolve().as_uri()+'?mode=ro',uri=True) as c:
       assert digest(c)==before; assert_database_integrity(c)
 
     def verify_restored_reservation_probe():
+     from rpg_world.economy import restore_reservations
      with sqlite3.connect(a.database.resolve(strict=True).as_uri()+'?mode=ro',uri=True) as c:
-      day=c.execute('select day from integration_checkpoint').fetchone()[0]; e=historical_popsim_snapshot(c,day,Economy); blob=c.execute('select snapshot from integration_popsim').fetchone()[0]; assert e.holdings['food:113']['quantity']==native_stock_quantity(c,113,2,zero_missing=False); assert available(e,'food:113')==10
-      fail=reject_reservation_conflicts(e,operate,DomainConflict,'645','competitor',day*48,day*48+1,
+      tick=c.execute('select tick from explore_clock').fetchone()[0]
+      e=restore_reservations(c,Economy,tick);blob=c.execute('select payload from procurement_reservations').fetchone()[0]
+      assert e.holdings['food:113']['quantity']==native_stock_quantity(c,113,2,zero_missing=False);assert available(e,'food:113')==10
+      fail=reject_reservation_conflicts(e,operate,DomainConflict,'645','competitor',tick,tick+1,
         [('time','645',1),('stock','food:113',11)],snapshot=asdict)
-      result={'day':day,'stock':12,'reserved':2,'available':10,'conflicts':fail,'snapshot_bytes':len(blob),'fixture_reservation':True}; print(json.dumps(result)); (p/'results.json').write_text(json.dumps(result,indent=2))
+      result={'day':tick//48,'stock':12,'reserved':2,'available':10,'conflicts':fail,'snapshot_bytes':len(blob),'fixture_reservation':True}; print(json.dumps(result)); (p/'results.json').write_text(json.dumps(result,indent=2))
 
     if a.profile=='reservation-restore':
      if a.restore_only: verify_restored_reservation_probe()
@@ -92,7 +95,7 @@ def contract_board_replay_main():
     from questless.contracts.provenance import verify
     from questless.sim.ledger import Asset,Ledger
     from questless.sim.entities import ESCROW,TOWN,OUTSIDE,Profession
-    import tempfile, pickle
+    import tempfile
     from questless.contracts.model import Status
     sys.path[:0]=[str(r/"retest/src/Aevum-main/src"),str(r/"retest/src/Maxim-main/src")]
     from aevum.character.decision import score_self_directed_action
@@ -128,29 +131,19 @@ def contract_board_replay_main():
        assert len(board.contracts)==1;ct=next(iter(board.contracts.values()));assert not verify(w,ct);scores=historical_procurement_scores(score_self_directed_action,w.tick); result["scores"]=scores; result['actor']=owner; assert c.execute('select current_location_id from actors where id=?',(owner,)).fetchone()[0]==c.execute('select location_id from civilian_enterprises where id=?',(seller,)).fetchone()[0];
        if a.profile=="reservation":e,reservation=historical_reservation_probe(c,owner,seller,buyer,ct,w.tick,before);result["popsim"]=reservation
        board.accept(w,ct.id,ids[0]);
-       # Trusted local snapshot of native objects; no independent world simulation.
-       if a.profile not in ("actor","actor-results"):
-        c.execute('create table if not exists integration_questless(day integer primary key, snapshot blob, sha256 text)')
-        persist_historical_board(c,w.tick,(board,tracker,ledger,npc,w.stats),mode='insert')
-        (board,tracker,ledger,npc,stats),_=load_historical_board(c,w.tick)
-        w.ledger=ledger;w.needs=tracker;w.npcs={n.id:n for n in npc};w.stats=stats;ct=board.contracts[ct.id]
-        assert ct.status==Status.ACCEPTED;check_board(w,board);assert not verify(w,ct)
-        result['accepted_board_restored']=True
-        fulfil_historical_procurement(w,board,ct,ids[0],check_board)
-        persist_historical_board(c,w.tick,(board,tracker,ledger,npc,w.stats),mode='replace')
-        assert ct.reward==ct.qty*price
-       else:fulfil_historical_procurement(w,board,ct,ids[0],check_board);assert ct.reward==ct.qty*price
+       assert ct.status==Status.ACCEPTED;check_board(w,board);assert not verify(w,ct)
+       fulfil_historical_procurement(w,board,ct,ids[0],check_board);assert ct.reward==ct.qty*price
        if a.profile=="actor-results": c.execute("begin immediate")
        cid=dispatch_trade(c,merchant,buyer,offer,ct.qty,metadata={'questless_contract':ct.id});
        if a.crash:os._exit(76)
        if a.profile!="actor-results": c.execute("update enterprise_accounts set created_at=? where source_kind='merchant_contract' and source_id=?",(f'campaign-day-{w.tick}',cid))
        after=balances()
        if a.profile=="reservation":e.holdings[f"food:{seller}"]["quantity"]=after[str(seller)]["food"];e.reservations.clear();result["popsim"]["released"]=True;result["popsim"]["final_stock"]=e.holdings[f"food:{seller}"]["quantity"]
-       verify_procurement_ledger(after,ledger,Asset,ids);result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN));original=c.execute('select sha256 from integration_checkpoint').fetchone()[0]; existing=c.execute('select memory,sha256 from integration_actor_memory where actor_id=?',(owner,)).fetchone(); blob=existing[0] if existing else None; assert not existing or sha(blob)==existing[1]
+       verify_procurement_ledger(after,ledger,Asset,ids);result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN));original=c.execute('select sha256 from integration_checkpoint').fetchone()[0]; existing=c.execute('select memory,sha256 from explore_memory where actor=?',(owner,)).fetchone(); blob=existing[0] if existing else None; assert not existing or sha(blob)==existing[1]
        result['learning'],blob=learn_checkpoint_memory(NAc,blob if blob else None,clock=float(w.tick*86400),
            signature='procurement:C-0001',outcome='fulfilled',valence=Valence.POSITIVE,
            verify_reload=True,stamp_link=a.profile!="actor-results")
-       persist_fixture_memory(c,owner,blob,mode='replace'); assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==original; result['investigator_unchanged']=True; result['memory_owner']=owner;s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed'
+       persist_memory(c,owner,blob); assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==original; result['investigator_unchanged']=True; result['memory_owner']=owner;s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed'
       else:assert not board.contracts;result['after']=balances()
       s['contract_clock_test']=result;s['day']=d+1;s['current_projection']={'day':d+1,'economic_projection':balances(),'plan_status':'invalidated','memory_status':'historical; not advanced','location_status':'requires refresh'};persist_checkpoint_payload(c,s,day=d+1,default=str)
       if a.profile!="actor-results": c.execute('update world_state set updated_at=?',(f'campaign-day-{d+1}',));c.execute('update process_execution_log set created_at=? where day=?',(f'campaign-day-{d+1}',d+1));record_integration_receipt(c,'contract-replay:303',d+1,'contract')
@@ -285,7 +278,7 @@ def run_council(args,p,r):
         cmd=exploration_command(args.worker,mode,*values)
         if args.worker_source_root:
             cmd.extend(['--source-root',str(args.worker_source_root.resolve())])
-            if mode=='spy':cmd.extend(['--spy-profile','council'])
+            if mode=='spy':cmd.extend(['--spy-actor','142','--spy-name','Aven'])
         return json.loads(subprocess.check_output(cmd))
     out=[]
     with preserve_database_path():
@@ -374,7 +367,7 @@ def settlement_driver(args,p,r):
     def snap(f):
         with closing(sqlite3.connect(f.resolve().as_uri()+'?mode=ro',uri=True)) as c:
             assert_database_integrity(c)
-        return database_digest(f,trailing_newline=True)
+        return database_digest(f)
     if args.settlement_child:
         act(args.settlement_child.resolve(strict=True),True,args.crash);return
     p.mkdir(parents=True,exist_ok=False)
@@ -500,7 +493,7 @@ def compete(p, fixtures, q):
        n=NAc();path=fixtures/('delayed/delayed-memory.json' if actor==140 else 'buyer_response/loyalty-645.json');n.load(str(path),apply_decay=False);links=n.get_links_for_event('partner:142' if actor==140 else 'supplier:140');v=links[0].predicted_value if links else .5
        char={'needs':{'hunger':needs[actor],'connection':50},'traits':{'rule_obedience':0},'activity_preferences':{'work':100*v,'family_duty':50},'recent_actions':[]};candidates.append((actor,char,v))
       adapter=N(score_action=lambda ch,w,act:score_self_directed_action(ch,w,act)['score'])
-      ranked=procurement_candidates(adapter,{'day':day,'hour':10},candidates,historical=True)
+      ranked=procurement_candidates(adapter,{'day':day,'hour':10},candidates)
       scores=ranked['candidates'];winner=ranked['winner'];assert winner is not None
       if not c.in_transaction:c.execute('begin immediate')
       proposal=competitive_procurement(c,opportunity,142,winner,cid,ct.qty,ct.reward,'food');pid=proposal['proposal'];iid=proposal['interaction'];apply_player_response(c,iid,winner,'accept',day);s.accept(cid)

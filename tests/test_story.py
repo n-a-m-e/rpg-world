@@ -212,7 +212,7 @@ def get_challenge_resolution(state):
                 x=subprocess.run([*scenario_command('exploration_worker'),*args,'--source-root',str(p)],capture_output=True,text=True)
                 self.assertEqual(x.returncode,0,x.stderr);return json.loads(x.stdout)
             self.assertEqual(run('spy','5')['actor'],99)
-            self.assertEqual(run('spy','1','--spy-profile','council')['actor'],142)
+            self.assertEqual(run('spy','1','--spy-actor','142','--spy-name','Aven')['actor'],142)
             self.assertEqual(run('vote','142','645','140','yes','yes','no'),'adopted')
             self.assertEqual(run('vote','142','645','140','no','yes','no'),'rejected')
             self.assertEqual(run('map','5'),dict(recorded=[20,30],correct=True,value=10))

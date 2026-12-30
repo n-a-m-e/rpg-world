@@ -31,7 +31,7 @@ from rpg_world.supply import eligible_caravan_contracts as eligible_contracts
 import tempfile
 from rpg_world.state import digest, sha
 from rpg_world.characters import restore_memory, observe_memory_snapshot
-from tests.scenarios import persist_fixture_memory
+from rpg_world.characters import persist_memory
 
 # Drama profiles
 def worker_call(worker,source_root,mode,value):
@@ -313,7 +313,7 @@ def social_interaction_main():
     from rpg_world.environment import actors_colocated
     from rpg_world.story import apply_mediation_relationship_effects
     from rpg_world.upstream import load_story_recognizer,run_worker
-    from tests.scenarios import persist_fixture_memory
+    from rpg_world.characters import persist_memory
     from rpg_world.state import backup, sha
     from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry, verify_checkpoint
     import sys, os, json, sqlite3, subprocess, hashlib
@@ -374,25 +374,25 @@ def social_interaction_main():
             after = recognize(c)
             n = NAc()
             if profile == 'cross':
-                old = c.execute('select memory from integration_actor_memory where actor_id=?', (a,)).fetchone()
+                old = c.execute('select memory from explore_memory where actor=?', (a,)).fetchone()
                 mp = p / f'{skill}.json'
                 mp.write_bytes(old[0]) if old else None
                 n.load(str(mp), apply_decay=False) if old else None
                 v = observe_result(n,f'rivalry:{b}','resolution',Valence.POSITIVE if success else Valence.NEGATIVE).predicted_value
                 n.save(str(p / f'{skill}.json'), overwrite=True)
                 mem = (p / f'{skill}.json').read_bytes()
-                c.execute('create table if not exists integration_actor_memory(actor_id integer primary key references actors(id), memory blob, sha256 text)')
+                c.execute('create table if not exists explore_memory(actor integer primary key references actors(id), memory blob, sha256 text)')
                 assert a != 142
-                persist_fixture_memory(c,a,mem,mode='replace')
+                persist_memory(c,a,mem)
                 result = dict(skill=skill, day=d, pair=pair, location=loc(a), scores=scores, social=social, before=len(before), after=len(after), resolved=sorted(before - after), expectation=v)
                 s['current_projection']['political'] = {'rivalries': sorted(after), 'last_encounter': result}
             else:
                 v = observe_result(n,f'rivalry:{b}','resolution',Valence.POSITIVE if success else Valence.NEGATIVE).predicted_value
                 n.save(str(p / f'{skill}.json'), overwrite=True)
                 mem = (p / f'{skill}.json').read_bytes()
-                c.execute('create table if not exists integration_actor_memory(actor_id integer primary key references actors(id), memory blob, sha256 text)')
+                c.execute('create table if not exists explore_memory(actor integer primary key references actors(id), memory blob, sha256 text)')
                 assert a != 142
-                persist_fixture_memory(c,a,mem,mode='insert')
+                persist_memory(c,a,mem)
                 result = dict(skill=skill, day=d, pair=pair, location=loc(a), scores=scores, social=social, before=len(before), after=len(after), resolved=sorted(before - after), expectation=v)
                 s['social'] = result
             persist_checkpoint_payload(c,s,checkpoint_id=1)
@@ -400,7 +400,7 @@ def social_interaction_main():
         with db.connect() as c:
             assert c.execute('pragma integrity_check').fetchone()[0] == 'ok'
             assert not c.execute('pragma foreign_key_check').fetchall()
-            m, h2 = c.execute('select memory,sha256 from integration_actor_memory where actor_id=?', (a,)).fetchone()
+            m, h2 = c.execute('select memory,sha256 from explore_memory where actor=?', (a,)).fetchone()
             assert sha(m) == h2
             assert c.execute('select sha256 from integration_checkpoint').fetchone()[0] == h
             assert recognize(c) == after
@@ -622,7 +622,7 @@ def learn(c,receipt,profile,NAc,Valence):
     if c.execute('select 1 from integration_learning where receipt=?',(receipt,)).fetchone(): return False
     if profile=='purchase':
         actor=c.execute('select owner_actor_id from civilian_enterprises where id=113').fetchone()[0]
-    old=c.execute('select memory,sha256 from integration_actor_memory where actor_id=?',(actor,)).fetchone()
+    old=c.execute('select memory,sha256 from explore_memory where actor=?',(actor,)).fetchone()
     if profile=='purchase' and old is None: raise ValueError('missing purchase memory')
     with tempfile.TemporaryDirectory() as tmp:
         m=Path(tmp)/'memory.json'; n=restore_memory(NAc,old,m)
@@ -633,7 +633,7 @@ def learn(c,receipt,profile,NAc,Valence):
         blob=m.read_bytes()
         if profile=='exploration':
             z=NAc(); z.load(str(m),apply_decay=False); assert z.get_links_for_event(key)[0].predicted_value==v
-    h=persist_fixture_memory(c,actor,blob,mode='upsert' if profile=='exploration' else 'update')
+    h=persist_memory(c,actor,blob)
     c.execute('insert into integration_learning values(?,?,?,?,?)',(receipt,actor,tick,v,h)); return True
 
 

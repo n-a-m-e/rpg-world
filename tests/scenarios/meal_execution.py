@@ -2,25 +2,19 @@
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
-from rpg_world.characters import (score_named_actions,preparation_scores,
+from rpg_world.characters import (score_named_actions,
     colocated_kin,resolve_family_activity,learn_historical_activity,observe_result)
 from rpg_world.runtime import perceived_state
-from rpg_world.economy import dispatch_trade,native_offer_trade
+from rpg_world.economy import dispatch_trade
 from tests.scenarios import preserve_database_path
 from rpg_world.state import assert_database_integrity
 from tests.scenarios import historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, persist_historical_aevum
 from rpg_world.characters import restore_memory
-from tests.scenarios import persist_fixture_memory
+from rpg_world.characters import persist_memory
 from rpg_world.state import backup, sha
 from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, verify_projection_registry, verify_checkpoint
-import argparse, os, sys, sqlite3, json, pickle, tempfile
+import argparse, os, sys, sqlite3, json, tempfile
 from pathlib import Path
-from dataclasses import asdict
-
-def meal_scores(score_action, character, day, tick, profile):
- hour=0 if profile in ('306','feedback') else (tick%48)/2
- names=('prepare','alternative') if profile=='feedback' else ('prepare',)
- return preparation_scores(score_action,character,day,hour,names=names)
 
 def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
     """Reproduce the historical family action in the caller's transaction."""
@@ -74,14 +68,14 @@ def family_feedback(c,note_perception,NAc,Valence):
         note_perception(mem,str(y),c.execute('select name from actors where id=?',(y,)).fetchone()[0],
                         str(loc),name,'unknown','co-location proxy',day,day)
         perceptions[str(x)]=mem
-    old,h=c.execute('select memory,sha256 from integration_actor_memory where actor_id=?',(a,)).fetchone()
+    old,h=c.execute('select memory,sha256 from explore_memory where actor=?',(a,)).fetchone()
     with tempfile.TemporaryDirectory() as tmp:
         m=Path(tmp)/'memory.json'
         n=restore_memory(NAc,(old,h),m)
         clock=json.loads(old)['saved_at']+10800
         v=learn_historical_activity(n,m,signature='family:140',outcome='duty_completed',valence=Valence.POSITIVE,
                                     clock=clock,delay=10800,stamp_link=True)
-        persist_fixture_memory(c,a,m.read_bytes(),mode='update')
+        persist_memory(c,a,m.read_bytes())
     result=dict(day=day,tick=tick,perceptions=perceptions,expectation=v,actor=a,spouse=b,location=loc)
     s['family_social_feedback']=result
     verify_projection_registry(c,s)
@@ -286,7 +280,7 @@ def run_unified_food(a):
 
 def main():
  parser=argparse.ArgumentParser(description=__doc__)
- parser.add_argument('--profile', choices=['feed','recovery','305','feedback','306','307','308','scarcity','purchase','purchase-close','family','family-feedback','plan','unified-meal','motivation'], default='308')
+ parser.add_argument('--profile', choices=['family','family-feedback','plan','unified-meal','motivation'], default='unified-meal')
  parser.add_argument('--database', type=Path, required=True)
  parser.add_argument('--source', type=Path, action='append', required=True, help='Pinned upstream import directory; repeat for each dependency')
  parser.add_argument('--initialize-from', type=Path)
@@ -301,8 +295,8 @@ def main():
   if a.motivation_restore and a.profile!='motivation':parser.error('Invalid restore mode')
   return run_unified_food(a)
  if a.motivation_restore:parser.error('Motivation profile required')
- if a.crash and a.profile in ('feed','purchase','family-feedback'): parser.error('Historical profile has no crash injection')
- if a.profile in ('308','scarcity','purchase','purchase-close','family') and (not a.aeon_worker or not a.aeon_worker.is_file()): parser.error('Existing Aeon worker required')
+ if a.crash and a.profile=='family-feedback': parser.error('Family feedback has no crash injection')
+ if a.profile=='family' and (not a.aeon_worker or not a.aeon_worker.is_file()): parser.error('Existing Aeon worker required')
  if any(not x.is_dir() for x in a.source): parser.error('Source directories must exist')
  f=a.database.resolve(); output=a.output.resolve()
  if output.exists() or output==f: parser.error('Output must be a new separate file')
@@ -312,103 +306,7 @@ def main():
   if not f.is_file(): parser.error('Database must exist')
  sys.path[:0]=[str(x.resolve()) for x in a.source]
  if a.profile=='family-feedback' and not a.initialize_from: parser.error('family-feedback requires a separate initialized database')
- if a.profile in ('family','family-feedback'): return run_family(a,f,output)
- feedback=a.profile=='feedback'
- learned=a.profile in ('306','307','308','scarcity','purchase','purchase-close')
- day=308 if a.profile in ('scarcity','purchase','purchase-close') else 304 if a.profile in ('feed','recovery') else 305 if feedback else int(a.profile)
- receipt=f'{"learned-meal" if learned or feedback else "meal"}:{day}:645'
- if a.profile=='purchase-close': receipt='purchase-close:24'
- if a.profile=='purchase': receipt='scarcity-purchase:15034'
- from engine import simulation,agriculture
- from questless.sim.ledger import Asset
- from popsim.resources import Economy
- from popsim.planning import BoundedPlanner,PerceivedState,expand,initial
- from popsim.people import new_person,goal
- from maxim.decisions.nac import NAc,Valence
- from aevum.character.decision import score_self_directed_action,record_recent_action
- if a.initialize_from:
-  backup(a.initialize_from, f)
- with sqlite3.connect(f) as c:
-  c.row_factory=sqlite3.Row;c.execute('begin immediate');
-  if a.profile not in ('feed','scarcity') and has_integration_receipt(c,receipt): print('duplicate no-op');sys.exit(0)
-  d,raw=c.execute('select day,payload from integration_checkpoint').fetchone();assert d==simulation.current_day(c);assert (d>=day if a.profile in ('scarcity','purchase','purchase-close') else d==day)
-  stock=lambda:c.execute('select sum(quantity) from commercial_stock where enterprise_id=113 and good_id=2').fetchone()[0]
-  _,b,h=c.execute('select * from integration_questless').fetchone();assert sha(b)==h;board,tracker,ledger,npcs,stats=pickle.loads(b)
-  _,b,h=c.execute('select * from integration_popsim').fetchone();assert sha(b.encode())==h;e=Economy(**json.loads(b))
-  actor,_,tick,b,h=c.execute('select * from integration_aevum').fetchone();assert sha(b.encode())==h;ch=json.loads(b);assert actor==645
-  if learned or feedback or a.profile=='purchase':
-   with tempfile.TemporaryDirectory() as tmp:
-    blob,h=c.execute('select memory,sha256 from integration_actor_memory where actor_id=645').fetchone();mf=Path(tmp)/'m.json';n=restore_memory(NAc,(blob,h),mf);expectation=n.get_links_for_event('meal:645')[0].predicted_value
-  if a.profile=='purchase':
-   from engine import merchant
-   before=stock();assert before==0
-   cash,loc=c.execute('select cash,location_id from civilian_enterprises where id=113').fetchone()
-   sid,qty,sloc=c.execute('select id,quantity,location_id from commercial_stock where enterprise_id=114 and good_id=2').fetchone();assert loc==sloc
-   person=new_person('645');person['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue']);vals={'cash':cash,'food':before,'raw':0,'position':'bakery','shop_stock':qty,'household_food':0,'social_partners':[],'worker':False}
-   v=perceived_state(PerceivedState,'645',tick,person,vals,[goal('645','nourishment','pressure',30,70)],source='Caerness projection',budget=3,commitment={'due':32,'fulfilled':True})
-   plan=BoundedPlanner().choose(v)['selected']['steps'];print(plan,flush=True);assert plan[0]['recipe']=='purchase';state,err=expand(v,initial(v),plan[0],3);assert state is not None,err
-   cid=native_offer_trade(c,merchant,114,113,sid,2,4)
-   ledger.transfer('113','114',Asset.COIN,4,tick=d,reason='scarcity purchase');ledger.transfer('114','113',Asset.FOOD,2,tick=d,reason='scarcity purchase');ledger.check_conservation()
-   e.holdings['food:113']['quantity']=stock();assert stock()==state['food']==ledger.balance('113',Asset.FOOD)==2
-   ch['needs']['hunger']=100-state['nourishment'];ch['needs']['fatigue']=100-state['rest'];record_recent_action(ch,{'day':d,'hour':(tick%48)/2},'purchase',0.5)
-   c.execute('update integration_clock set tick=?',(tick+1,));c.execute('update integration_aevum set tick=?',(tick+1,))
-  else:
-   if learned or feedback:
-    if a.profile=='purchase-close':
-     for i in (113,114):
-      cash,owner,loc=c.execute('select cash,owner_actor_id,location_id from civilian_enterprises where id=?',(i,)).fetchone()
-      qty=c.execute('select sum(quantity) from commercial_stock where enterprise_id=? and good_id=2',(i,)).fetchone()[0]
-      assert qty==ledger.balance(str(i),Asset.FOOD) and cash==ledger.balance(str(i),Asset.COIN)
-      e.holdings[f'food:{i}']=dict(id=f'food:{i}',owner=str(owner),resource='food',quantity=qty,location=str(loc),carrier=None)
-      e.positions[str(owner)]={'node':str(loc)}
-    import copy
-    profile=copy.deepcopy(ch);profile['activity_preferences'].update(prepare=expectation*100)
-    if feedback: profile['activity_preferences']['alternative']=60
-    scores=meal_scores(score_self_directed_action,profile,d,tick,a.profile);assert max(scores,key=scores.get)=='prepare',scores
-   before=stock();assert before==ledger.balance('113',Asset.FOOD)==e.holdings['food:113']['quantity'];person=new_person('645');person['condition'].update(nourishment=100-ch['needs']['hunger'],rest=100-ch['needs']['fatigue']);vals={'cash':12 if a.profile=='purchase-close' else 16,'food':before,'raw':0,'position':'bakery','shop_stock':4 if a.profile=='purchase-close' else 0,'household_food':0,'social_partners':[],'worker':False};v=perceived_state(PerceivedState,'645',tick,person,vals,[goal('645','nourishment','pressure',30,70)],source='Caerness projection',budget=3,commitment={'due':32,'fulfilled':True});plan=BoundedPlanner().choose(v)['selected']['steps'];print(plan,flush=True);assert plan[0]['recipe']=='prepare';state,err=expand(v,initial(v),plan[0],3);assert state is not None,err
-   agriculture._stock_upsert(c,113,5,2,-1,d);ledger.consume('113',Asset.FOOD,1,tick=d,reason='meal:645');ledger.check_conservation();
-   if a.crash: os._exit(77)
-   e.holdings['food:113']['quantity']=stock();assert stock()==state['food']==ledger.balance('113',Asset.FOOD)==before-1
-   ch['needs']['hunger']=100-state['nourishment'];ch['needs']['fatigue']=100-state['rest']
-   if learned:
-    record_recent_action(ch,{'day':d,'hour':(0 if a.profile=='306' else (tick%48)/2)},'prepare',0.5)
-    if a.profile!='306': c.execute('update integration_clock set tick=?',(tick+1,))
-    c.execute('update integration_aevum set tick=?',(tick+1,))
-  if a.profile in ('308','scarcity','purchase','purchase-close'):
-   import subprocess
-   _,snap,rng=historical_aeon_snapshot(c,expected_tick=tick)
-   x=json.loads(subprocess.check_output([sys.executable,str(a.aeon_worker.resolve())],input=json.dumps(dict(snapshot=snap,rng=rng,tick=tick+1)),text=True))
-   if a.profile in ('scarcity','purchase','purchase-close'): print('mission results',x['results'])
-   else: assert not x['results']
-   persist_historical_aeon(c,tick+1,x)
-  for table,obj in [('integration_popsim',asdict(e)),('integration_aevum',ch)]:
-   b=json.dumps(obj,sort_keys=True);c.execute(f'update {table} set snapshot=?,sha256=?',(b,sha(b.encode())))
-  b=pickle.dumps((board,tracker,ledger,npcs,stats),protocol=4);c.execute('update integration_questless set snapshot=?,sha256=?',(b,sha(b)))
-  if a.profile=='purchase':
-   s=json.loads(raw);balances={str(i):{'coin':c.execute('select cash from civilian_enterprises where id=?',(i,)).fetchone()[0],'food':c.execute('select sum(quantity) from commercial_stock where enterprise_id=? and good_id=2',(i,)).fetchone()[0]} for i in (113,114)}
-   result=dict(day=d,tick=tick+1,plan=plan,balances=balances,contract=cid,needs=ch['needs']);s['current_projection']['economic_projection']=balances;s['current_projection']['action_tick']=tick+1;s['current_projection']['plan_status']='invalidated';s['scarcity_purchase']=result
-   verify_projection_registry(c,s)
-  else:
-   with tempfile.TemporaryDirectory() as tmp:
-    b,h=c.execute('select memory,sha256 from integration_actor_memory where actor_id=645').fetchone();assert sha(b)==h;mf=Path(tmp)/'m.json';mf.write_bytes(b)
-    clock=None if a.profile=='feed' else json.loads(b)['saved_at']+(1800 if learned or feedback else 86400)
-    n=NAc();n.load(str(mf),apply_decay=False)
-    learn=learn_historical_activity(n,mf,signature='meal:645',outcome='prepared',valence=Valence.POSITIVE,
-                                    clock=clock,stamp_link=a.profile!='feed')
-    b=mf.read_bytes();persist_fixture_memory(c,645,b,mode='update')
-   result=dict(day=d,actor=actor,stock_before=before,stock_after=stock(),needs=ch['needs'],plan=plan,learning=learn)
-   s=json.loads(raw)
-   if learned:
-    result=dict(expectation_before=expectation,scores=scores,**result)
-    s['current_projection']['economic_projection']['113']['food']=stock();s['current_projection']['action_tick']=tick+1;s['current_projection']['plan_status']='invalidated'
-    s[f'meal_{tick}' if a.profile in ('scarcity','purchase-close') else f'meal_day{day}']=result
-    verify_projection_registry(c,s)
-    if a.profile=='purchase-close': s['purchase_close']={'contract':24,'completed_steps':['purchase','prepare'],'tick':tick+1}
-    if a.profile=='scarcity': receipt=f'learned-meal:{d}:{tick}:645'
-   else:
-    if feedback: result=dict(expectation_before=expectation,scores=scores,**result)
-    s['current_projection']={'day':d,'status':'meal committed; other projections require refresh','supplier_food':stock()};s['feed']=result
-  persist_checkpoint_payload(c,s);record_integration_receipt(c,receipt,d,'purchase' if a.profile=='purchase' else 'prepare');assert_database_integrity(c);c.commit();print(json.dumps(result));output.write_text(json.dumps(result,indent=2))
+ return run_family(a,f,output)
 
 if __name__ == "__main__":
  main()

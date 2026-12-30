@@ -274,7 +274,9 @@ class WorkScheduler(Scheduler):
     def board(self,c):
         b=self.Board()
         for cid,p in c.execute('select id,payload from work_contracts order by id'):
-            d=json.loads(p);q=d.pop('provenance');q['chain']=tuple(self.Evidence(**e) for e in q['chain'])
+            d=json.loads(p)
+            if d['id']!=cid:raise ValueError('Contract row identity differs from payload')
+            q=d.pop('provenance');q['chain']=tuple(self.Evidence(**e) for e in q['chain'])
             d.update(provenance=self.Provenance(**q),kind=self.Kind(d['kind']),status=self.Status(d['status']),good=self.Asset(d['good']),dedup_key=tuple(d['dedup_key']))
             b.contracts[cid]=self.Contract(**d)
         b.next_id=1+max([int(i.split('-')[-1]) for i in b.contracts] or [0])

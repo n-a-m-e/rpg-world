@@ -307,16 +307,14 @@ def main():
         ids=v['members']
         print(json.dumps(majority_tally(tally,ids,v['votes'])))
     elif mode=='espionage':
-        pattern=v.get('checkout_pattern','aeon-*')
-        if pattern not in ('aeon-*','aeon*'):raise ValueError('Invalid Aeon checkout pattern')
-        sys.path.insert(0,repo(pattern))
+        sys.path.insert(0,repo('aeon-*'))
         from engine.espionage.system import EspionageSystem,MissionType
         from engine.utils.rng import RNG
         system=EspionageSystem(RNG(v['seed']))
         agent=system.recruit_spy(v['actor'],v['name'],**v['skills'])
         mission=system.assign_mission(agent.spy_id,MissionType.GATHER_INTEL,target_entity_id=v['target'],difficulty=v['difficulty'],duration_days=v['duration'])
         system.update(v['duration'],v['duration']*86400)
-        print(json.dumps(mission.to_dict(),**({} if v.get('strict_json') else {'default':str})))
+        print(json.dumps(mission.to_dict(),default=str))
     elif mode=='mediation':
         sys.path.insert(0,repo('voidnodes*'))
         from engine import social
@@ -348,34 +346,28 @@ def main():
         world.day=v['day']
         response=world.resolve_interventions()[0]
         print(json.dumps(dict(noticed=response.noticed,interpretation=response.interpretation)))
-    elif mode in ('espionage_progress','espionage_pending_benchmark'):
+    elif mode=='espionage_progress':
         sys.path.insert(0,repo('aeon-*'))
         from engine.espionage.system import EspionageSystem,MissionType
         from engine.utils.rng import RNG
         t=v['tick']*1800
-        pending=mode=='espionage_pending_benchmark'
         if 'snapshot' in v:
             system=EspionageSystem.from_dict(v['snapshot'])
-            if pending:assert system.to_dict()==v['snapshot']
-            else:
-                system.rng=RNG(v.get('seed',7))
-                if 'rng' in v:
-                    def tup(x):return tuple(map(tup,x)) if isinstance(x,list) else x
-                    system.rng.set_state(tup(v['rng']))
+            assert json.loads(json.dumps(system.to_dict()))==v['snapshot']
+            system.rng=RNG(v.get('seed',7))
+            if 'rng' in v:
+                def tup(x):return tuple(map(tup,x)) if isinstance(x,list) else x
+                system.rng.set_state(tup(v['rng']))
         else:
-            system=EspionageSystem(RNG(7 if pending else v['seed']))
-        assignment=({**v,'duration':7} if 'snapshot' not in v else None) if pending else v.get('assignment')
+            system=EspionageSystem(RNG(v['seed']))
+        assignment=v.get('assignment')
         if assignment is not None:
             a=assignment
             agent=system.recruit_spy(a['actor'],a['name'],current_tick=t)
             mission=system.assign_mission(agent.spy_id,MissionType.GATHER_INTEL,target_location=None,duration_days=a['duration'],current_tick=t,description='Investigate anonymous report '+str(a['claim']))
             assert mission is not None
         results=system.update(0,t)
-        if pending:
-            assert not results
-            print(json.dumps(system.to_dict(),sort_keys=True))
-        else:
-            print(json.dumps(dict(snapshot=system.to_dict(),rng=system.rng.get_state(),results=[int(x) for x in results]),sort_keys=True))
+        print(json.dumps(dict(snapshot=system.to_dict(),rng=system.rng.get_state(),results=[int(x) for x in results]),sort_keys=True))
     elif mode=='metallurgy':
         sys.path.insert(0,str(source(root,'genesis-engine-*')/'runtime'))
         from engine.metallurgy import smelt,MetallurgyState,teach_practice
@@ -591,7 +583,7 @@ def prepare_reviewed_sources(archives,destination,manifest_path):
             raise ValueError('Archive collides with preparation evidence')
         destination.mkdir(parents=True,exist_ok=False)
         (destination/'source-manifest.json').write_text(json.dumps(dict(
-            historical_manifest=str(Path(manifest_path).resolve()),files=verified,
+            reviewed_manifest=str(Path(manifest_path).resolve()),files=verified,
             archive_hashes_verified=True,python=sys.version,platform=platform.platform()),indent=2))
         # Compatible with provenance gates in historical benchmark/replay tools.
         (destination/'reviewed-sources.json').write_text(json.dumps(checkouts,indent=2))

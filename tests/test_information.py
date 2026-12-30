@@ -184,7 +184,7 @@ class InformationAudit(unittest.TestCase):
         api=N(build_demo_world=lambda:N(player_id=1),Fact=N,FactInferenceRule=N,MysteryGraph=N(infer_events=infer))
         self.assertEqual(information.anonymous_report_inference(api,'report',100),['followup'])
         self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True),[])
-        self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True,historical_unused_culprit_rule=True),[])
+        self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True),[])
         with connect(':memory:') as c:
             c.executescript('create table actors(id,current_location_id);insert into actors values(1,5),(2,6);create table locations(id,name);insert into locations values(5,"home")')
             memory={}
@@ -221,11 +221,11 @@ class EspionageSystem:
   return []
 """)
             assignment=dict(actor=1,name='Observer',claim=48)
-            pending=run_worker(d,'espionage_pending_benchmark',dict(tick=100,**assignment))
             native=run_worker(d,'espionage_progress',dict(tick=100,seed=7,assignment=dict(assignment,duration=7)))
-            self.assertEqual(pending,native['snapshot']);self.assertEqual(native['results'],[])
+            pending=native['snapshot']
+            self.assertEqual(native['results'],[])
             self.assertEqual(pending['missions']['1']['description'],'Investigate anonymous report 48')
-            self.assertEqual(run_worker(d,'espionage_pending_benchmark',dict(tick=100,snapshot=pending)),pending)
+            self.assertEqual(run_worker(d,'espionage_progress',dict(tick=100,seed=7,snapshot=pending,rng=native['rng'])),native)
             result=run_worker(d,'espionage_progress',dict(tick=436,seed=7,snapshot=pending,rng=native['rng']))
             self.assertEqual(result['results'],[1]);self.assertEqual(result['rng'],[7,1])
             repeat=run_worker(d,'espionage_progress',dict(tick=436,seed=7,snapshot=result['snapshot'],rng=result['rng']))
