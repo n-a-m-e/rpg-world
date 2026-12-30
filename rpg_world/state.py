@@ -14,9 +14,92 @@ def actor_location(c, actor, *, required=True):
     return result[0] if required or result is not None else None
 
 
+# The state of equal physiological quantities is stored once when actors
+# are aggregated. Native identity, locations, plans, knowledge and all
+# actor-specific payload fields stay with their existing owners.
+DETAIL_SCHEMA = """
+create table if not exists sched_need_states(id text primary key);
+create table if not exists sched_need_values(
+    state text not null references sched_need_states(id),
+    need text not null, number_text text not null,
+    primary key(state,need));
+create table if not exists sched_actor_detail(
+    actor integer primary key references actors(id),
+    policy text not null check(policy in ('auto','aggregate','detailed')),
+    mode text not null check(mode in ('aggregate','detailed')),
+    need_state text references sched_need_states(id),
+    changed_tick integer not null,
+    check(need_state is null or mode='aggregate'));
+create index if not exists sched_detail_need_state on sched_actor_detail(need_state,actor);
+create table if not exists sched_detail_events(
+    actor integer not null references actors(id),
+    tick integer not null, sequence integer not null,
+    from_mode text not null, to_mode text not null, reason text not null,
+    primary key(actor,tick,sequence));
+"""
+
+
+def detail_record(c,actor):
+    if not schema_installed(c,'sched_actor_detail'):return None
+    return row(c,'select policy,mode,need_state,changed_tick from sched_actor_detail where actor=?',(actor,))
+
+
+def shared_needs(c,state):
+    """Rehydrate only the exact physiological quantities, not a second mind."""
+    if not row(c,'select 1 from sched_need_states where id=?',(state,)):
+        raise ValueError('Missing aggregate physiological state')
+    needs={k:json.loads(v) for k,v in c.execute(
+        'select need,number_text from sched_need_values where state=? order by need',(state,))}
+    if sha(dump(needs))!=state:raise ValueError('Aggregate physiological state hash mismatch')
+    return needs
+
+
+def intern_needs(c,needs):
+    """Content-addressed relational numeric values; preserve int/float spelling exactly."""
+    import math
+    if not isinstance(needs,dict) or any(not isinstance(k,str) or not k or type(v) not in (int,float)
+            or not math.isfinite(v) for k,v in needs.items()):
+        raise ValueError('Aggregate physiology requires finite named numeric needs')
+    key=sha(dump(needs))
+    if not row(c,'select 1 from sched_need_states where id=?',(key,)):
+        c.execute('insert into sched_need_states values(?)',(key,))
+        c.executemany('insert into sched_need_values values(?,?,?)',[(key,k,dump(v)) for k,v in sorted(needs.items())])
+    elif dump(shared_needs(c,key))!=dump(needs):raise ValueError('Aggregate physiological state collision')
+    return key
+
+
+def prune_need_states(c,keys):
+    """An immutable state is retained precisely while an identified member uses it."""
+    for key in sorted({k for k in keys if k is not None}):
+        if not row(c,'select 1 from sched_actor_detail where need_state=? limit 1',(key,)):
+            c.execute('delete from sched_need_values where state=?',(key,))
+            c.execute('delete from sched_need_states where id=?',(key,))
+
+
+def move_need_members(c,actors,needs):
+    """Copy-on-write for any set of equivalent actors; no actor advances twice."""
+    actors=sorted(set(actors))
+    if not actors:return
+    previous=[]
+    for actor in actors:
+        d=detail_record(c,actor)
+        if d is None or d[1]!='aggregate':raise ValueError('Physiological member is not aggregate')
+        previous.append(d[2])
+    key=intern_needs(c,needs)
+    c.executemany('update sched_actor_detail set need_state=? where actor=?',[(key,a) for a in actors])
+    prune_need_states(c,previous)
+
+
 def actor_mind_payload(c, actor):
-    """Read the exact stored snapshot, including its original JSON encoding."""
-    return val(c, 'select payload from explore_minds where actor=?', (actor,))
+    """Canonical full mind projection, irrespective of processing representation."""
+    raw=val(c, 'select payload from explore_minds where actor=?', (actor,))
+    d=detail_record(c,actor)
+    if d is None or d[2] is None:return raw
+    character=json.loads(raw)
+    if d[1]!='aggregate' or 'needs' in character:
+        raise ValueError('Duplicate authoritative physiological state')
+    character['needs']=shared_needs(c,d[2])
+    return dump(character)
 
 
 def actor_mind(c, actor):
@@ -24,8 +107,71 @@ def actor_mind(c, actor):
 
 
 def persist_actor_mind(c, actor, character):
-    """Update only the existing actor projection in the caller's transaction."""
+    """Update the existing mind; aggregate member changes split only that member."""
+    d=detail_record(c,actor)
+    if d is not None and d[1]=='aggregate':
+        if 'needs' not in character:raise ValueError('Aggregate mind requires physiological quantities')
+        move_need_members(c,[actor],character['needs'])
+        character={k:v for k,v in character.items() if k!='needs'}
     c.execute('update explore_minds set payload=? where actor=?', (dump(character), actor))
+
+
+def actor_detail(c,actor):
+    """Administrative read-only execution representation, not character perception."""
+    if not row(c,"select 1 from actors where id=? and actor_type='character'",(actor,)):
+        raise ValueError('Unknown character')
+    d=detail_record(c,actor)
+    mind=row(c,'select 1 from explore_minds where actor=?',(actor,)) is not None
+    native=row(c,'select tier from simulation_profiles where actor_id=?',(actor,)) if schema_installed(c,'simulation_profiles') else None
+    mode=d[1] if d else ('detailed' if mind or (native and native[0]=='ACTIVE') else 'aggregate')
+    state=d[2] if d else None
+    return {'actor':actor,'policy':d[0] if d else 'auto','mode':mode,'need_state':state,
+            'physiology_members':val(c,'select count(*) from sched_actor_detail where need_state=?',(state,)) if state else (1 if mind else 0),
+            'provider':'specialist' if mind else ('native' if native else 'unconfigured'),
+            'native_tier':native[0] if native else None}
+
+
+def transition_detail(c,actor,mode,*,policy,reason):
+    """Change only representation, not native tier, state, goals or time.
+
+    Identified characters remain identified in both directions. An actor
+    with no specialist physiology still participates in its existing native
+    provider; no biological facts are fabricated by selecting a detail mode.
+    """
+    if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
+    if mode not in ('aggregate','detailed') or policy not in ('auto','aggregate','detailed'):
+        raise ValueError('Invalid resolution mode or policy')
+    if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+        raise ValueError('Unknown or inactive character')
+    before=actor_detail(c,actor)
+    tick=val(c,'select tick from explore_clock')
+    mind=row(c,'select 1 from explore_minds where actor=?',(actor,))
+    current=detail_record(c,actor)
+    if current and current[0]==policy and before['mode']==mode and (not mind or mode=='detailed' or before['need_state'] is not None):
+        return before
+    # Mutation is transactional. Read the complete projection before moving
+    # ownership; there is never a committed duplicate or missing needs row.
+    character=actor_mind(c,actor) if mind else None
+    old=before['need_state']
+    key=None
+    if mode=='aggregate' and character is not None:
+        if 'needs' not in character:raise ValueError('Cannot aggregate a mind without needs')
+        key=intern_needs(c,character['needs'])
+        raw=dump({k:v for k,v in character.items() if k!='needs'})
+    elif character is not None:
+        raw=dump(character)
+    if mind:c.execute('update explore_minds set payload=? where actor=?',(raw,actor))
+    d=detail_record(c,actor)
+    if d is None:
+        c.execute('insert into sched_actor_detail values(?,?,?,?,?)',(actor,policy,mode,key,tick))
+    else:
+        c.execute('update sched_actor_detail set policy=?,mode=?,need_state=?,changed_tick=? where actor=?',
+            (policy,mode,key,tick if mode!=before['mode'] else d[3],actor))
+    prune_need_states(c,[old])
+    if mode!=before['mode']:
+        seq=val(c,'select coalesce(max(sequence),0)+1 from sched_detail_events where actor=? and tick=?',(actor,tick))
+        c.execute('insert into sched_detail_events values(?,?,?,?,?,?)',(actor,tick,seq,before['mode'],mode,reason))
+    return actor_detail(c,actor)
 
 
 def exploration_time(c):

@@ -5,7 +5,8 @@ to one actor without creating another person. Resolved slots are archival;
 native actor life state alone determines subsequent survival.
 """
 from unittest.mock import patch
-from .state import row, val, schema_installed
+import json
+from .state import row, val, dump, schema_installed
 
 
 def reconcile_partition(c, partition, day, *, advance_due=False):
@@ -85,7 +86,6 @@ def resolve_background(c,partition,uid,*,reason):
     from engine import background_population as native, person_ecology, resolution_controller
     day=val(c,'select current_day from world_state where id=1')
     profile=row(c,'select * from background_person_profiles where partition_id=? and local_uid=?',(partition,uid))
-    if profile is None:raise ValueError('Unknown background identity')
     link=row(c,'select status,actor_id,latent_entity_id from background_population_identity_links where partition_id=? and local_uid=?',(partition,uid))
     if link is not None and link['actor_id'] is not None:
         actor=link['actor_id']
@@ -93,10 +93,26 @@ def resolve_background(c,partition,uid,*,reason):
             raise ValueError('Background identity is deceased')
         return actor
     _,state=native.load_partition(c,partition)
-    if not state.snapshot(uid)['alive'] or profile['status']!='background' or (link and link['status'] in ('dead','retired')):
+    if not state.snapshot(uid)['alive'] or (profile is not None and profile['status']!='background') or (link and link['status'] in ('dead','retired')):
         raise ValueError('Background identity is not living and available')
-    if link and link['latent_entity_id'] is not None:
-        latent=row(c,"select * from latent_entities where id=? and status in ('latent','partially_crystallized')",(link['latent_entity_id'],))
+    # Unprofiled sample identities and adolescents use Caerness's other
+    # native resolution ladder. PERSONECO01's direct resolver writes an
+    # invalid adolescent stage in this pin; latent resolution uses youth.
+    age=None if profile is None else (day-int(profile['birth_day']))//365
+    latent_id=link['latent_entity_id'] if link else None
+    if latent_id is None and (profile is None or 13<=age<18):
+        latent_id=native.promote_identity_to_latent(c,partition,uid,reason=reason,
+            archetype=None if profile is None else f"resolved_{profile['occupation_domain']}")
+        if profile is not None:
+            # The pre-existing richer profile, not a new random draw, owns
+            # these known facts. Project them to the native latent resolver.
+            constraints=json.loads(val(c,'select constraints_json from latent_entities where id=?',(latent_id,)))
+            constraints.update(name=person_ecology._unique_actor_name(c,profile),birth_day=profile['birth_day'],
+                demographic_sex=profile['demographic_sex'],open_core=bool(profile['open_core']),stage=profile['current_stage'])
+            c.execute('update latent_entities set constraints_json=?,location_id=? where id=?',
+                (dump(constraints),profile['current_location_id'],latent_id))
+    if latent_id is not None:
+        latent=row(c,"select * from latent_entities where id=? and status in ('latent','partially_crystallized')",(latent_id,))
         if latent is None:raise ValueError('Background identity has an inconsistent latent link')
         actor=resolution_controller._materialize_latent_person(c,latent,day,0.0,{'causal_resolution':1.0})
         if actor is None:raise ValueError('Native latent identity is not an individual')
@@ -104,8 +120,6 @@ def resolve_background(c,partition,uid,*,reason):
         # The upstream resolver accepts a ranked candidate rather than a UID.
         # Supply exactly the validated native profile to the existing mutation
         # path; no copied person generator or alternate identity store.
-        age=(day-int(profile['birth_day']))//365
-        if 13<=age<18:raise ValueError('Pinned native person resolver has no valid adolescent life stage')
         with patch.object(person_ecology,'find_background_candidate',return_value=profile):
             actor=person_ecology.resolve_background_person(c,reason=reason,demand_kind='causal_resolution')
         if actor is None:raise ValueError('Native background resolution failed')
@@ -165,7 +179,13 @@ def group_view(c,cohort):
     if group is None:raise ValueError('Unknown ecological cohort')
     members=val(c,"select count(*) from cohort_memberships where cohort_id=? and membership_status='member'",(cohort,))
     if members>group['population_estimate']:raise ValueError('Resolved members exceed native population')
-    return dict(group)|{'resolved':members,'anonymous':group['population_estimate']-members}
+    # Both identified representations are included in the native count.
+    # Neither can be sampled a second time by anonymous mortality.
+    aggregate=val(c,"""select count(*) from cohort_memberships m
+        join sched_actor_detail d on d.actor=m.actor_id
+        where m.cohort_id=? and m.membership_status='member' and d.mode='aggregate'""",(cohort,)) if schema_installed(c,'sched_actor_detail') else 0
+    return dict(group)|{'resolved':members,'identified_aggregate':aggregate,'identified_detailed':members-aggregate,
+        'anonymous':group['population_estimate']-members}
 
 
 def reconcile_group_deaths(c,day):

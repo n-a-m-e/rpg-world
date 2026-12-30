@@ -227,13 +227,26 @@ def qualify(sources,opening,destination):
                     assert scheduler.native_view(c,actor)['self_state']['id']==actor
                     assert scheduler.native_choices(c,actor)['actions']==[]
                     assert digest(c)==before
+                    mind=actor_mind(c,actor)
+                    assert scheduler.set_group_detail(c,group,1,'aggregate')['actor']==actor
                     view=group_view(c,group)
-                    assert (view['anonymous'],view['resolved'],view['population_estimate'])==(10,1,11)
+                    assert (view['anonymous'],view['resolved'],view['identified_aggregate'],view['population_estimate'])==(10,1,1,11)
+                    assert scheduler.set_group_detail(c,group,1,'detailed')['actor']==actor
+                    assert group_view(c,group)['identified_detailed']==1
+                    assert actor_mind(c,actor)==mind
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
                 creatures[model]=actor
             c.commit()
-            for _ in range(8):
-                c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+            for offset in range(8):
+                c.execute('begin immediate')
+                if offset==4:
+                    for model in ('wolf','ogre'):
+                        actor=creatures[model];before=actor_mind(c,actor)
+                        running=tuple(c.execute("select action,started_tick,due_tick from sched_activities where actor=? and status='running'",(actor,)).fetchone())
+                        scheduler.set_group_detail(c,groups[model],1,'aggregate')
+                        assert actor_mind(c,actor)==before
+                        assert tuple(c.execute("select action,started_tick,due_tick from sched_activities where actor=? and status='running'",(actor,)).fetchone())==running
+                scheduler.simulate_tick(c);c.commit()
             for model,duration in [('human',16),('wolf',8),('ogre',24)]:
                 actor=creatures[model]
                 activity=c.execute("select kind,started_tick,due_tick,status from sched_activities where actor=?",(actor,)).fetchone()
@@ -425,6 +438,105 @@ def qualify(sources,opening,destination):
         assert promote_and_step()==(actor,first)
         commit_world_tick(c)
         print('PASS native background identity promotion, native demotion, single mortality owner and deterministic replay',part,uid,actor,first)
+
+        # Every existing living native character accepts both policies,
+        # independent of origin, subtype or specialist enrollment. A change
+        # of representation alone must not modify any authoritative fact.
+        from rpg_world.state import actor_detail
+        assert branch_world_tick(c,opening_commit,'all_character_resolution')==tick
+        natives=[a for a, in c.execute("select id from actors where actor_type='character' and status not in ('dead','deceased') order by id")]
+        assert len(natives)>=784
+        native_before=[tuple(r) for r in c.execute('select * from actors order by id')]
+        profile_before=[tuple(r) for r in c.execute('select * from simulation_profiles order by actor_id')]
+        start_minds={a:actor_mind(c,a) for a, in c.execute('select actor from explore_minds order by actor')}
+        c.execute('begin immediate')
+        for a in natives:
+            assert scheduler.set_detail(c,a,'aggregate')['mode']=='aggregate'
+            assert scheduler.set_detail(c,a,'detailed')['mode']=='detailed'
+            assert scheduler.set_detail(c,a,'aggregate')['mode']=='aggregate'
+        assert profile_before==[tuple(r) for r in c.execute('select * from simulation_profiles order by actor_id')]
+        assert native_before==[tuple(r) for r in c.execute('select * from actors order by id')]
+        assert all(actor_detail(c,a)['mode']=='aggregate' for a in natives)
+        assert start_minds=={a:actor_mind(c,a) for a in start_minds}
+        c.commit()
+        commit_world_tick(c)
+        print('PASS bidirectional detail policy for every living native identity',len(natives))
+
+        def canonical_gameplay_hash():
+            # Test-only projection normalization. Strip only resolution
+            # representation/audit rows; leave all native state and all
+            # individual action receipts and minds in the digest.
+            c.execute('savepoint canonical_resolution')
+            try:
+                for a, in c.execute('select actor from sched_actor_detail where need_state is not null order by actor').fetchall():
+                    scheduler.set_detail(c,a,'detailed')
+                assert val(c,'select count(*) from sched_need_states')==0
+                c.execute('delete from sched_detail_events')
+                c.execute('delete from sched_actor_detail')
+                return digest(c)
+            finally:
+                c.execute('rollback to canonical_resolution')
+                c.execute('release canonical_resolution')
+
+        def run_detail_frontier(variable):
+            c.execute('begin immediate')
+            for a in actors:
+                scheduler.set_detail(c,a,'aggregate' if variable else 'detailed')
+                scheduler.instruct(c,f'resolution-sleep:{a}',a,'sleep',ticks=48,priority=100)
+            if variable:
+                assert actor_detail(c,actors[0])['physiology_members']==2
+                assert actor_detail(c,actors[0])['need_state']==actor_detail(c,actors[1])['need_state']
+            c.commit()
+            for offset in range(40):
+                c.execute('begin immediate')
+                if variable and offset in (4,8):
+                    a=actors[0];before=actor_mind(c,a)
+                    activity=tuple(c.execute("select action,started_tick,due_tick from sched_activities where actor=? and status='running'",(a,)).fetchone())
+                    scheduler.set_detail(c,a,'detailed' if offset==4 else 'aggregate')
+                    assert actor_mind(c,a)==before
+                    assert tuple(c.execute("select action,started_tick,due_tick from sched_activities where actor=? and status='running'",(a,)).fetchone())==activity
+                    assert scheduler.clock(c)==tick+offset
+                scheduler.simulate_tick(c)
+                c.commit()
+            assert scheduler.clock(c)==tick+40
+            assert_database_integrity(c)
+            before=digest(c)
+            logical=canonical_gameplay_hash()
+            assert digest(c)==before
+            return before,logical
+
+        assert branch_world_tick(c,opening_commit,'detail_variable')==tick
+        first=run_detail_frontier(True)
+        commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'detail_variable_replay')==tick
+        assert run_detail_frontier(True)==first
+        commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'detail_individual_reference')==tick
+        reference=run_detail_frontier(False)
+        assert reference[1]==first[1],(reference,first)
+        commit_world_tick(c)
+        print('PASS exact aggregate/detailed physiology, mid-activity transitions, cross-day gameplay equivalence and DoltLite replay',first)
+
+        assert branch_world_tick(c,opening_commit,'background_youth_resolution')==tick
+        c.execute('begin immediate')
+        youth=c.execute("""select p.* from background_person_profiles p
+            left join background_population_identity_links l on l.partition_id=p.partition_id and l.local_uid=p.local_uid
+            where p.status='background' and p.birth_day<=? and p.birth_day>? and l.actor_id is null
+            and l.latent_entity_id is null and (l.status is null or l.status='background')
+            order by p.partition_id,p.local_uid limit 1""",(day-14*365,day-18*365)).fetchone()
+        assert youth is not None
+        a=scheduler.set_background_detail(c,youth['partition_id'],youth['local_uid'],'detailed')['actor']
+        assert val(c,'select birth_day from actor_life_profiles where actor_id=?',(a,))==youth['birth_day']
+        assert val(c,'select life_stage from actor_life_profiles where actor_id=?',(a,))=='youth'
+        assert scheduler.set_background_detail(c,youth['partition_id'],youth['local_uid'],'aggregate')['actor']==a
+        assert scheduler.set_background_detail(c,youth['partition_id'],youth['local_uid'],'detailed')['actor']==a
+        c.commit()
+        assert_database_integrity(c)
+        commit_world_tick(c)
+        print('PASS native youth resolution and reversible identity continuity',a)
+
+
+
 
 
 

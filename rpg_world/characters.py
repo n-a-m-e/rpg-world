@@ -3,7 +3,7 @@ import tempfile
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from unittest.mock import patch
-from .state import row, sha, val, actor_location, actor_mind, persist_actor_mind
+from .state import row, sha, val, actor_location, actor_mind, persist_actor_mind, schema_installed, shared_needs, move_need_members
 
 @contextmanager
 def learning_clock(clock):
@@ -487,23 +487,46 @@ def observe_result(memory,signature,outcome,valence,*,delay=1.,event_type='socia
 
 
 def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None,skip_actors=()):
-    """Advance integrated actors' need projections once for elapsed native ticks."""
+    """Apply the same pinned physiological kernels to individual or shared state.
+
+    The pinned Aevum awake/sleep kernels read and mutate only needs. Equivalent
+    aggregate members share one invocation for their exact state and rate.
+    Individual decisions, resource effects and learned preferences do not batch.
+    """
     import json
     sleepers=set(sleep_actors)
     skips=set(skip_actors)
     if skip_actor is not None:skips.add(skip_actor)
     if sleep_actor is not None:sleepers.add(sleep_actor)
-    for actor,raw in c.execute('select actor,payload from explore_minds order by actor').fetchall():
+    if schema_installed(c,'sched_actor_detail'):
+        rows=c.execute("""select m.actor,m.payload,d.need_state from explore_minds m
+            left join sched_actor_detail d on d.actor=m.actor order by m.actor""").fetchall()
+    else:rows=[(*r,None) for r in c.execute('select actor,payload from explore_minds order by actor')]
+    batches={}
+    def integrate(character,sleeping,configured,scale):
+        enabled=set(character['needs']) if configured else None
+        (sleep if sleeping else awake)(character,ticks/2*scale)
+        if configured:character['needs']={k:v for k,v in character['needs'].items() if k in enabled}
+    for actor,raw,state in rows:
         if actor in skips:continue
-        character=json.loads(raw)
         sleeping=sleep is not None and actor in sleepers
         configured=actor in (rates or {})
         scale=(rates or {}).get(actor,(1,1))[int(sleeping)]
-        enabled=set(character['needs']) if configured else None
-        (sleep if sleeping else awake)(character,ticks/2*scale)
-        if configured:
-            character['needs']={k:v for k,v in character['needs'].items() if k in enabled}
-        persist_actor_mind(c,actor,character)
+        if state is not None:
+            # The representation was already split from the actor's other
+            # payload fields. A state can diverge if sleep/rates differ.
+            if 'needs' in json.loads(raw):raise ValueError('Duplicate authoritative physiological state')
+            batches.setdefault((state,sleeping,configured,scale),[]).append(actor)
+        else:
+            character=json.loads(raw)
+            integrate(character,sleeping,configured,scale)
+            persist_actor_mind(c,actor,character)
+    # Groups are created in first actor-ID order and each membership is
+    # captured before any updates. No newly moved member can be advanced twice.
+    for (state,sleeping,configured,scale),actors in batches.items():
+        character={'needs':shared_needs(c,state)}
+        integrate(character,sleeping,configured,scale)
+        move_need_members(c,actors,character['needs'])
 
 
 def apply_daily_need_cycle(character,awake,sleep,*,awake_hours,sleep_hours):

@@ -10,7 +10,7 @@ from .characters import CharacterOperations, advance_actor_minds, read_actor_mem
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups
-from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
+from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record
 
 SCHEMA="""
 create table if not exists sched_biology(
@@ -63,7 +63,7 @@ create table if not exists sched_clock_events(tick integer primary key,day integ
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
-"""
+"""+DETAIL_SCHEMA
 def allowed_activity(c,actor,activity):
     """Only an explicit capability can limit a configured biology model.
 
@@ -280,8 +280,70 @@ def advance_native_with_instructions(simulation,c,day):
     enforce_stay_constraints(c,day*48)
     return events
 
+def auto_detail_mode(c,actor,tick):
+    """Choose representation from causal urgency, not who is observing."""
+    view=actor_detail(c,actor)
+    if view['provider']!='specialist':
+        return 'detailed' if view['native_tier']=='ACTIVE' else 'aggregate'
+    if actor_mind(c,actor)['needs'].get('hunger',0)>=100:return 'detailed'
+    request=row(c,"""select 1 from sched_instructions where actor=? and kind='once'
+        and activates_tick<=? and (expires_tick is null or expires_tick>?)
+        and cancelled_tick is null and interrupted_tick is null
+        and consumed_action is null and consumed_decision is null
+        and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
+             or (window_start>window_end and (?%48>=window_start or ?%48<window_end))) limit 1""",
+        (actor,tick,tick,tick,tick,tick,tick))
+    return 'detailed' if request else 'aggregate'
+
+
+def synchronize_detail(c,tick):
+    """Automatic split/merge at the same decision frontier as every actor."""
+    for actor, in c.execute("""select a.id from actors a join
+        (select actor from explore_minds union select actor from sched_actor_detail where policy='auto') x on x.actor=a.id
+        where a.actor_type='character' and a.status not in ('dead','deceased') order by a.id""").fetchall():
+        d=detail_record(c,actor)
+        if d and d[0]!='auto':
+            # A native-only identity may acquire its configured biology later.
+            if d[1]=='aggregate' and d[2] is None and row(c,'select 1 from explore_minds where actor=?',(actor,)):
+                transition_detail(c,actor,'aggregate',policy='aggregate',reason='configured physiology available')
+            continue
+        mode=auto_detail_mode(c,actor,tick)
+        if d is None or d[1]!=mode or (mode=='aggregate' and d[2] is None and
+                row(c,'select 1 from explore_minds where actor=?',(actor,))):
+            transition_detail(c,actor,mode,policy='auto',reason='automatic causal attention')
+
+
 class InstructionOperations:
     """Instructions and actor-relative observations require only native state."""
+    def set_detail(self,c,actor,policy):
+        if policy not in ('aggregate','detailed','auto'):raise ValueError('Unknown detail policy')
+        mode=auto_detail_mode(c,actor,val(c,'select tick from explore_clock')) if policy=='auto' else policy
+        if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
+        c.execute('savepoint set_detail_policy')
+        try:result=transition_detail(c,actor,mode,policy=policy,reason='explicit detail policy')
+        except BaseException:
+            c.execute('rollback to set_detail_policy')
+            c.execute('release set_detail_policy')
+            raise
+        c.execute('release set_detail_policy')
+        return result
+
+    def _set_resolved_detail(self,c,resolve,policy):
+        if not c.in_transaction:raise ValueError('Population resolution requires a transaction')
+        if policy not in ('aggregate','detailed','auto'):raise ValueError('Unknown detail policy')
+        c.execute('savepoint resolved_detail')
+        try:result=self.set_detail(c,resolve(),policy)
+        except BaseException:
+            c.execute('rollback to resolved_detail')
+            c.execute('release resolved_detail')
+            raise
+        c.execute('release resolved_detail')
+        return result
+
+    def set_background_detail(self,c,partition,uid,policy):
+        from .population import resolve_background
+        return self._set_resolved_detail(c,lambda:resolve_background(c,partition,uid,reason='causal detail resolution'),policy)
+
     def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None,window=None):
         """Persist an instruction for any living native character, not a camera actor."""
         if not isinstance(id,str) or not id:raise ValueError('Instruction ID required')
@@ -409,9 +471,8 @@ class InstructionOperations:
         profile=row(c,"""select p.tier,p.forced_tier,p.forced_until_day from simulation_profiles p
             join actors a on a.id=p.actor_id where p.actor_id=? and a.actor_type='character'
             and a.status not in ('dead','deceased')""",(actor,))
-        if profile is None and not row(c,"""select 1 from sched_roster r join actors a on a.id=r.actor
-                where a.id=? and a.actor_type='character' and a.status not in ('dead','deceased')""",(actor,)):
-            raise ValueError('No native or specialist review profile for living character')
+        if profile is None and not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+            raise ValueError('Unknown or inactive character')
         day,tick=divmod(val(c,'select tick from explore_clock'),48)
         tier=None if profile is None else (profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0])
         # Caerness generates an actor-context cache as part of candidate
@@ -453,6 +514,9 @@ class Scheduler(Loop,InstructionOperations):
     def instruct_group(self,c,id,cohort,ordinal,choice=None,ticks=None,**terms):
         """Select an anonymous cohort member and use the common instruction API."""
         return self._instruct_resolved(c,lambda:resolve_group_member(self,c,cohort,ordinal),id,choice,ticks,terms)
+
+    def set_group_detail(self,c,cohort,ordinal,policy):
+        return self._set_resolved_detail(c,lambda:resolve_group_member(self,c,cohort,ordinal),policy)
 
     def configure_activity_kernels(self):
         """Load the same pinned core activity kernels for the runtime and qualification."""
@@ -611,6 +675,7 @@ class Scheduler(Loop,InstructionOperations):
         if not c.in_transaction:raise ValueError('Simulation tick requires a transaction')
         tick=self.clock(c)
         self.refresh_roster(c)
+        synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
         self.prepare_frontier(c)
@@ -1078,6 +1143,10 @@ def scheduler_cli(argv, factories, *, default_layer):
     group.add_argument('--birth-ppm',type=int,required=True);group.add_argument('--death-ppm',type=int,required=True)
     census=s.add_parser('group-view');census.add_argument('cohort',type=int)
     member=s.add_parser('resolve-group-member');member.add_argument('cohort',type=int);member.add_argument('ordinal',type=int)
+    dv=s.add_parser('detail-view');dv.add_argument('--actor',type=int,required=True)
+    detail=s.add_parser('set-detail');detail.add_argument('policy',choices=('aggregate','detailed','auto'))
+    dt=detail.add_mutually_exclusive_group(required=True);dt.add_argument('--actor',type=int)
+    dt.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));dt.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'))
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -1103,7 +1172,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
-    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes','set-detail','detail-view') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
         with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
@@ -1133,6 +1202,24 @@ def scheduler_cli(argv, factories, *, default_layer):
                 else:result=w.instruct(c,a.id,a.actor,a.choice,a.ticks,**terms)
             elif a.cmd=='resume-autonomy':result=w.resume_autonomy(c,a.actor)
             else:result=w.cancel_instruction(c,a.id,a.actor)
+            if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
+        print(dump(result));return
+    if a.cmd=='detail-view':
+        with contextlib.closing(open_campaign()) as c:
+            c.execute('pragma query_only=on')
+            print(dump(actor_detail(c,a.actor)))
+        return
+    if a.cmd=='set-detail':
+        with contextlib.closing(open_campaign()) as c,c:
+            c.execute('begin immediate')
+            w=InstructionOperations()
+            if a.background is not None:
+                sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
+                result=w.set_background_detail(c,*a.background,a.policy)
+            elif a.group is not None:
+                w=factories[layer](a.sources)
+                result=w.set_group_detail(c,*a.group,a.policy)
+            else:result=w.set_detail(c,a.actor,a.policy)
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='group-view':

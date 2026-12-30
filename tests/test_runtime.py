@@ -977,6 +977,73 @@ class SchedulerMigrationTest(unittest.TestCase):
         fresh['meal_seller']['enterprise']=4
         self.assertFalse(runtime.same_meal_intention(start,fresh))
 
+    def test_bidirectional_aggregate_physiology_copy_on_write_and_batch(self):
+        from rpg_world.state import actor_detail,shared_needs
+        scheduler=runtime.InstructionOperations()
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active'),
+                    (4,'character','active'),(5,'character','deceased'),(6,'institution','active');
+                create table explore_clock(tick integer);insert into explore_clock values(16);
+                create table explore_minds(actor integer primary key,payload text);
+            """)
+            c.execute('begin immediate')
+            for actor in (1,2,3):
+                c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':{'hunger':20,'fatigue':80.0},
+                    'traits':{'identity':actor},'recent_actions':[actor]})))
+            original={a:actor_mind(c,a) for a in (1,2,3)}
+            c.execute('savepoint before_modes')
+            for a in (1,2):
+                scheduler.set_detail(c,a,'aggregate')
+                self.assertEqual(actor_mind(c,a),original[a])
+                self.assertNotIn('needs',json.loads(val(c,'select payload from explore_minds where actor=?',(a,))))
+            self.assertEqual(val(c,'select count(*) from sched_need_states'),1)
+            self.assertEqual(actor_detail(c,1)['physiology_members'],2)
+            self.assertEqual(actor_detail(c,1)['need_state'],actor_detail(c,2)['need_state'])
+            self.assertEqual(shared_needs(c,actor_detail(c,1)['need_state']),original[1]['needs'])
+            def drift(ch,hours):
+                ch['needs']['hunger']+=hours*2
+                ch['needs']['fatigue']+=hours
+            awake=Mock(side_effect=drift)
+            advance_actor_minds(c,2,awake)
+            self.assertEqual(awake.call_count,2,'one shared invocation plus the detailed control')
+            for a in (1,2,3):
+                self.assertEqual(actor_mind(c,a)['needs'],{'hunger':22.0,'fatigue':81.0})
+                self.assertEqual(actor_mind(c,a)['traits'],original[a]['traits'])
+            # Individual action effects split only the affected member.
+            mind=actor_mind(c,1);mind['needs']['hunger']=5
+            persist_actor_mind(c,1,mind)
+            self.assertEqual(actor_mind(c,2)['needs']['hunger'],22.0)
+            self.assertEqual(val(c,'select count(*) from sched_need_states'),2)
+            scheduler.set_detail(c,1,'detailed')
+            self.assertEqual(actor_mind(c,1),mind)
+            self.assertIsNone(actor_detail(c,1)['need_state'])
+            self.assertEqual(val(c,'select count(*) from sched_need_states'),1)
+            mind['needs']=actor_mind(c,2)['needs']
+            persist_actor_mind(c,1,mind)
+            scheduler.set_detail(c,1,'aggregate')
+            self.assertEqual(actor_detail(c,1)['need_state'],actor_detail(c,2)['need_state'])
+            # No specialist provider is fabricated for a native-only identity.
+            self.assertEqual(scheduler.set_detail(c,4,'detailed')['mode'],'detailed')
+            self.assertEqual(scheduler.set_detail(c,4,'aggregate')['provider'],'unconfigured')
+            for a in (5,6,99):
+                with self.assertRaises(ValueError):scheduler.set_detail(c,a,'detailed')
+            # Auto mode promotes for an individual instruction, later merges.
+            scheduler.set_detail(c,1,'auto')
+            scheduler.instruct(c,'wake',1,'sleep',ticks=8)
+            runtime.synchronize_detail(c,16)
+            self.assertEqual(actor_detail(c,1)['mode'],'detailed')
+            scheduler.cancel_instruction(c,'wake',1)
+            runtime.synchronize_detail(c,16)
+            self.assertEqual(actor_detail(c,1)['mode'],'aggregate')
+            self.assertEqual(actor_mind(c,1),mind)
+            self.assertGreater(val(c,'select count(*) from sched_detail_events'),0)
+            c.execute('rollback to before_modes')
+            self.assertEqual({a:actor_mind(c,a) for a in (1,2,3)},original)
+            self.assertEqual(val(c,'select count(*) from sched_need_states'),0)
+            c.execute('release before_modes')
+
     def test_concurrent_frontier_sleep_and_idle_replay(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.sim=N(current_day=lambda c:scheduler.clock(c)//48)
