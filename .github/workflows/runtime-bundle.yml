@@ -56,7 +56,8 @@ jobs:
                               names = archive_members(clean,name,claimed)
                               clean.extractall(root/"engines")
                           if name == "popsim":
-                              old=names[0]
+                              assert len(names)==1
+                              old=next(iter(names))
                               new="popsim-"+rev
                               if old != new:
                                   (root/"engines"/old).rename(root/"engines"/new)
