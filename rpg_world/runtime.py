@@ -132,7 +132,10 @@ class Scheduler(Loop):
         scores={a['name']:self.score_action(ch,world,a) for a in actions}
         # Idle is a fallback, not a scored rest action with phantom rewards.
         scores['idle']=-100
+        # Cancellation is player-controlled; it must not alter autonomous preferences.
         selected=best_scored_action(scores)
+        travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
+        if travel is not None:scores['travel:cancel']=-101
         return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
@@ -228,7 +231,7 @@ class Scheduler(Loop):
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
             d['requested_choice']=choice;d['selected']=selected=choice
-        if selected not in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect') and not selected.startswith(('verify:','survey:','work:','social:','news:exchange:')):
+        if selected not in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel') and not selected.startswith(('verify:','survey:','work:','social:','news:exchange:')):
             raise ValueError(f'No action handler for {selected}')
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
         return actor,d,tick,selected
@@ -266,6 +269,10 @@ class Scheduler(Loop):
         elif selected=='sleep':
             # Single authoritative time passage; sleeping actor uses native sleep recovery.
             self.advance(c,4,sleep_actor=actor);out=dict(status='completed',duration=4)
+        elif selected=='travel:cancel':
+            plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
+            self.api.ecology.cancel_travel(c,plan)
+            self.advance(c,1);out=dict(status='cancelled',plan=plan,duration=1)
         elif selected=='idle':self.advance(c,1);out=dict(status='completed',duration=1)
         else:raise ValueError(f'No action handler for {selected}')
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
