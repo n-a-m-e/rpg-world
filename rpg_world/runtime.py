@@ -29,7 +29,7 @@ create table if not exists sched_instructions(
 create index if not exists sched_instruction_actor on sched_instructions(actor,priority desc,issued_tick,id);
 create table if not exists sched_activities(
     action text primary key references sched_actions(id), actor integer not null references actors(id),
-    kind text not null check(kind in ('idle','sleep','meal')),
+    kind text not null,
     started_tick integer not null, due_tick integer not null,
     start_location integer, status text not null check(status in ('running','completed','interrupted','invalidated')),
     finished_tick integer, unique(actor,started_tick),
@@ -40,6 +40,16 @@ create table if not exists sched_economy_journal(action text references sched_ac
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
 """
+def urgent_choice(decision):
+    """At the physical hunger floor, prefer an actually feasible food action.
+
+    This rule applies to every mind that reports this need, and never creates
+    access to food or money. Other species/needs require their own parameters.
+    """
+    if decision.get('needs',{}).get('hunger',0)<100:return None
+    return next((k for k in ('meal','market:delivery','aid:collect') if k in decision['scores']),None)
+
+
 def instruction_selection(c, actor, tick, candidates):
     """Resolve instructions against feasible candidates, never synthesize an action.
 
@@ -171,6 +181,28 @@ class Scheduler(Loop):
             commits.append(commit)
         return commits
 
+    def prepare_frontier(self,c):
+        """Layer-specific refreshes before selecting any free actor."""
+
+    def close_frontier(self,c):
+        """Layer-specific daily projections after all completions."""
+
+    def finish_frontier_action(self,c,action,result):
+        self.complete_action(c,action,result)
+
+    def waking_duration(self,c,actor,kind):
+        """Consult the pinned Aevum resolution on disposable character state."""
+        mind=actor_mind(c,actor)
+        mind['name']=val(c,'select name from actors where id=?',(actor,))
+        tick=self.clock(c)
+        request={'action':kind,'action_type':'family_duty' if kind=='family' else kind,
+            'action_data':{'satisfies':{'family_responsibility':40}} if kind=='family' else {}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            result=self.resolve_action({'day':tick//48,'hour':tick%48/2},mind,request)
+        duration=result['duration_hours']*2
+        if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
+        return int(duration)
+
     def simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
 
@@ -180,14 +212,22 @@ class Scheduler(Loop):
         """
         if not c.in_transaction:raise ValueError('Simulation tick requires a transaction')
         tick=self.clock(c)
+        self.prepare_frontier(c)
+        for action,actor,start in c.execute("""select action,actor,started_tick from sched_activities
+                where status='running' and kind='sleep' order by actor""").fetchall():
+            if row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)) and urgent_choice(self.decide(c,actor)):
+                c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
+                self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected='sleep',tick_before=start,tick_after=tick,
+                    native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':'urgent feasible food action','duration':tick-start},
+                    needs=actor_mind(c,actor)['needs']))
         for actor, in c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
                 where a.status not in ('dead','deceased') and not exists
                 (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
                 order by r.actor""").fetchall():
             action=f'frontier:{tick}:{actor}'
             actor,d,_,selected=self.register_action(c,action,actor,12)
-            if selected=='sleep':duration=4
-            elif selected=='idle':duration=1
+            if selected in ('sleep','family'):duration=self.waking_duration(c,actor,selected)
+            elif selected in ('idle','market:bid','market:delivery','aid:collect','travel:cancel') or selected.startswith(('work:','social:','news:exchange:')):duration=1
             elif selected=='meal':duration=len(d['meal']['steps'])
             else:raise ValueError(f'Activity {selected} has not been converted to frontier scheduling')
             c.execute("""insert into sched_activities
@@ -205,21 +245,42 @@ class Scheduler(Loop):
                 outcome={'status':'interrupted','reason':'death or native location changed'}
             elif now<due:
                 continue
-            elif kind=='meal':
-                # Revalidate at completion; earlier actors' committed resource
-                # allocations take precedence in the deterministic actor order.
+            elif kind in ('sleep','idle'):
+                outcome={'status':'completed'}
+            else:
+                # Revalidate at completion; earlier actors' committed allocations
+                # take precedence in deterministic actor order.
                 d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
                 fresh=self.decide(c,actor)
-                if fresh.get('meal')!=d.get('meal') or fresh.get('meal_seller')!=d.get('meal_seller'):
-                    outcome={'status':'invalidated','reason':'meal plan changed before completion'}
-                else:
-                    outcome=self.meal(c,action,actor,fresh,advance_clock=False)
-            else:
-                outcome={'status':'completed'}
-            status=outcome['status'];outcome['duration']=now-start
+                fresh['selected']=kind
+                if kind not in fresh['scores']:
+                    outcome={'status':'invalidated','reason':'activity no longer feasible'}
+                elif kind=='meal':
+                    if fresh.get('meal')!=d.get('meal') or fresh.get('meal_seller')!=d.get('meal_seller'):
+                        outcome={'status':'invalidated','reason':'meal plan changed before completion'}
+                    else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
+                elif kind=='family':
+                    kin=self.partners(c,actor)
+                    if not kin:outcome={'status':'invalidated','reason':'kin no longer colocated'}
+                    else:
+                        self.reward_need(c,actor,'family_responsibility',40,'family_duty',(now-start)/2)
+                        outcome=self.finish_family(c,action,actor,kin,now-start)
+                elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=False)
+                elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=False)
+                elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=False)
+                elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=False)
+                elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=False)
+                elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=False)
+                elif kind=='travel:cancel':
+                    plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
+                    self.api.ecology.cancel_travel(c,plan);outcome={'status':'cancelled','plan':plan}
+                else:raise AssertionError(kind)
+            status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
+            outcome['duration']=now-start
             c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
-            self.complete_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
+            self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
                 tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
+        self.close_frontier(c)
         self.check(c)
 
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
@@ -289,7 +350,7 @@ class Scheduler(Loop):
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
-        return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
+        return dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
     def meal(self,c,action,actor,decision,*,advance_clock=True):
@@ -358,6 +419,9 @@ class Scheduler(Loop):
         with contextlib.redirect_stdout(io.StringIO()):
             outcome,n=resolve_family_activity(self.resolve_action,self.recent,ch,tick//48,tick)
         persist_actor_mind(c,actor,ch);self.advance(c,n,skip_actor=actor)
+        return self.finish_family(c,action,actor,kin,n)
+
+    def finish_family(self,c,action,actor,kin,n):
         loc=actor_location(c,actor);name=val(c,'select name from locations where id=?',(loc,))
         for target in kin:
             if actor_location(c,target)!=loc:continue
@@ -447,7 +511,10 @@ class Scheduler(Loop):
             d['requested_choice']=choice
         if 'scores' in d:
             allowed,request=instruction_selection(c,actor,tick,d['scores'])
-            if request:
+            urgent=urgent_choice(d)
+            if urgent:
+                selected=urgent;d['interruption']='urgent feasible food action'
+            elif request:
                 id,selected,kind=request
                 d['instruction']=id
                 if kind=='once':instruction=id

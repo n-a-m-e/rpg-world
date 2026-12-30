@@ -126,7 +126,7 @@ class RegionalSupplyOperations:
         if other is None:return None
         return {'seller':other['enterprise'],'stock':other['stock_id'],'quantity':2,'price':2,'total':4,
                 'seller_quantity':other['native_food'],'seller_cash':other['native_cash'],'location':loc}
-    def food_delivery(self,c,action,a,d):
+    def food_delivery(self,c,action,a,d,*,advance_clock=True):
         offer=self.delivery_offer(c,a);assert offer and offer==d['delivery'];me=self.accounts(c)[a];e=offer['seller'];L=self.Ledger();A=self.Asset
         source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(offer['seller_quantity']),A.COIN:math.floor(offer['seller_cash'])});L.open_account(target,{A.FOOD:me['food'],A.COIN:me['cash']});L.seal()
         project_ledger_purchase(L,A,target,source,2,4,tick=self.clock(c),reason=action);L.check_conservation()
@@ -137,7 +137,8 @@ class RegionalSupplyOperations:
         assert math.floor(self.qty(c,e,2))==L.balance(source,A.FOOD) and math.floor(self.cash(c,e))==L.balance(source,A.COIN)
         write_action_economy_journal(c,action,L)
         self.supply_event(c,'local_paid_delivery',None,{'action':action,'actor':a,'trade_contract':ci,'quantity':2,'paid':4,'seller':e,'meal_eaten':False})
-        self.advance(c,1);return {'status':'completed','native_contract':ci,'seller':e,'quantity':2,'paid':4,'duration':1,'before':me,'after':self.accounts(c)[a],'meal_eaten':False}
+        if advance_clock:self.advance(c,1)
+        return {'status':'completed','native_contract':ci,'seller':e,'quantity':2,'paid':4,'duration':1,'before':me,'after':self.accounts(c)[a],'meal_eaten':False}
     def aid_offer(self,c,a):
         v=self.market_signal(c,a);cfg=self.cfg(c);day=self.sim.current_day(c)
         if v['hunger']<100 or not v['need'] or not v['unaffordable'] or not self.eligible(c,a) or self.qty(c,cfg['employer'],2)<1:return None
@@ -145,7 +146,7 @@ class RegionalSupplyOperations:
         job=next((x for x in board.live() if x.status is self.Status.OPEN),None)
         if not job or row(c,'select 1 from supply_aid where actor=? and (day=? or contract=?)',(a,day,job.id)):return None
         return {'contract':job.id,'source':cfg['employer'],'quantity':1,'purpose':'existing emergency work ration at physical floor; no guaranteed acceptance or advance wage'}
-    def aid_action(self,c,action,a,d):
+    def aid_action(self,c,action,a,d,*,advance_clock=True):
         offer=self.aid_offer(c,a);assert offer and offer==d['aid'];cfg=self.cfg(c);me=self.accounts(c)[a];e=cfg['employer'];day=self.sim.current_day(c);L=self.Ledger();A=self.Asset
         source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(self.qty(c,e,2))});L.open_account(target,{A.FOOD:me['food']});L.seal()
         before=self.qty(c,e,2);L.transfer(source,target,A.FOOD,1,tick=self.clock(c),reason='existing emergency work ration');L.check_conservation()
@@ -155,7 +156,8 @@ class RegionalSupplyOperations:
         ev=self.sim.log_event(c,self.sim.SimEvent(day,'work:ration','Existing grain ration received','A local employer released one owned portion to a hungry prospective worker. No work or meal is assumed.',source_actor_id=a,location_id=cfg['location'],visibility='private'))
         c.execute('insert into supply_aid values(?,?,?,?,?,?,1,?)',(action,a,offer['contract'],day,e,me['enterprise'],ev))
         self.supply_event(c,'aid_ration',None,{'action':action,'actor':a,'work_contract':offer['contract'],'quantity':1,'employer_before':before,'employer_after':self.qty(c,e,2),'not_eaten':True})
-        self.advance(c,1);return {'status':'completed','event':ev,'quantity':1,'work_contract':offer['contract'],'food_received':1,'duration':1,'meal_eaten':False,'wages_paid':0}
+        if advance_clock:self.advance(c,1)
+        return {'status':'completed','event':ev,'quantity':1,'work_contract':offer['contract'],'food_received':1,'duration':1,'meal_eaten':False,'wages_paid':0}
     def decide(self,c,a):
         d=super().decide(c,a);sgn=self.market_signal(c,a);d['market_signal']=sgn
 
@@ -176,10 +178,11 @@ class RegionalSupplyOperations:
         if aid:
             add_food_candidate('aid:collect', aid=aid)
         return d
-    def market_bid(self,c,action,a,d):
+    def market_bid(self,c,action,a,d,*,advance_clock=True):
         v=self.market_signal(c,a);assert v['need'] and not v['unaffordable'] and self.no_local_seller(c,a) and self.meal_view(c,a,self.accounts(c)) is None
         ev=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'market:unfilled','Local food request unfilled','A funded local food request could not be met.',source_actor_id=a,location_id=d['location'],visibility='private'))
-        self.advance(c,1);return {'status':'unfilled','quantity':2,'event':ev,'duration':1}
+        if advance_clock:self.advance(c,1)
+        return {'status':'unfilled','quantity':2,'event':ev,'duration':1}
     def tracker(self,c):
         t=self.NeedTracker();j=data(c,'select payload from supply_tracker where id=1');t.poverty_days=collections.Counter({self.Asset(k):v for k,v in j['poverty_days'].items()})
         for r in j['states']:
@@ -215,6 +218,10 @@ class RegionalSupplyOperations:
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         super().advance(c,n,sleep_actor,skip_actor)
         if self.supply_installed(c):self.collect_supply(c)
+    def prepare_frontier(self,c):
+        self.collect_supply(c);self.procure(c);super().prepare_frontier(c)
+    def close_frontier(self,c):
+        self.daily_needs(c);super().close_frontier(c)
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
         self.collect_supply(c);self.procure(c);out=super().step(c,action,actor,dc,choice=choice)

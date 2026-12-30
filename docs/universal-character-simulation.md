@@ -39,7 +39,7 @@ Example: `instruct rest-request --actor ID --choice native:hold:current_commitme
 Use `--kind prefer` or `--kind avoid` for persistent behaviour, `--delay N`
 for time-based activation, and `cancel-instruction ID --actor ID` to cancel.
 These are action-key preferences/restrictions, not semantic goals or spatial
-constraints. Exact location restrictions, general semantic goals and urgent need interruption remain future work. Explicit specialist `step --choice` requests are submitted as one-tick instructions rather than bypassing conflict resolution.
+constraints. Exact location restrictions and general semantic goals remain future work. A hunger-at-100 rule interrupts sleep and overrides action preferences when an actual food candidate exists; species-specific safety rules remain to be developed. Explicit specialist `step --choice` requests are submitted as one-tick instructions rather than bypassing conflict resolution.
 
 ## Next scheduling milestone
 
@@ -61,8 +61,7 @@ is made by this milestone.
 half-hour. Free specialist-roster actors are evaluated in actor-ID order, and
 each receives a persisted activity with an authoritative start and due tick.
 All sleep activities recover for the same elapsed interval while other minds
-receive awake drift. Idle finishes in one tick, sleep in the prior calibrated
-four ticks, and meals reserve elapsed time per planner recipe. Meal settlement
+receive awake drift. Idle finishes in one tick, sleep in the pinned Aevum eight-hour duration, and meals reserve elapsed time per planner recipe. Meal settlement
 runs the existing native-commerce/Questless conservation handler atomically at
 completion, after revalidating its plan and supplier against current balances.
 Simultaneous completions settle in actor-ID order. Changed plans or native
@@ -70,12 +69,8 @@ location/death interrupts terminate without falsely marking the instruction
 consumed. Completion receipts and the activity rows live in the same versioned
 database. A failed tick is rolled back by the existing checkpoint transaction.
 
-The old synchronous action handlers are not yet all converted; the frontier
-explicitly rejects an unconverted selection instead of inventing an idle
-activity. The old direct step path cannot run while a frontier activity is
-active. This is not a completed universal scheduler: family/exploration,
-work, supply and social handlers must be split into durable stages and
-integrated with their layer-specific refresh and narration logic. The
+Family and one-tick work, commerce, aid, social, news and travel-cancellation operations now use the same frontier and call their existing domain handlers at completion without advancing time independently. Native work-order due dates remain authoritative. This does not yet enforce occupation for the full native craft order lifetime. The frontier explicitly rejects unconverted exploration selections instead of inventing an idle activity. The old direct step path cannot run while a frontier activity is
+active. This is not a completed universal scheduler: multi-stage exploration must be split into durable stages, and native craft/travel occupation must be reconciled with activity state. Layer-specific refresh and narration hooks are wired but not yet qualified on a complete specialist campaign. The
 specialist roster and human-centric mind initialization are still calibrated
 fixtures, not universal registration. Native actor reviews continue on the
 native daily timeline while specialist activities use the half-hour frontier.

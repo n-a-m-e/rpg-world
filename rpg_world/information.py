@@ -112,13 +112,14 @@ class NewsScheduler(_SupplyScheduler):
                 d['scores'][k]=score+(v['own_stance']+v['own_trust'])/20-12*v['prior_contacts']+bias
                 d['news_context']['candidates'][k]=v
         d['selected']=best_scored_action(d['scores']);return d
-    def news_action(self,c,action,a,d):
+    def news_action(self,c,action,a,d,*,advance_clock=True):
         b=int(d['selected'].split(':')[-1]);v=self.news_candidates(c,a).get(b)
         assert v and v==d['news_context']['candidates'][d['selected']]
         t=self.clock(c);day=t//48
         i=self.interactions.create_interaction(c,a,b,'conversation',day,urgency=2,stakes=1,terms={'purpose':'voluntary exchange of shareable local paid-work experiences','news_exchange':True},rationale='Own contact relationship and desire to exchange local news',response_due_day=day+1)
         c.execute('insert into news_contacts(interaction,action,actor,target,invitation_tick) values(?,?,?,?,?)',(i,action,a,b,t))
-        self.advance(c,1);return {'status':'invited','interaction':i,'target':b,'due_day':day+1,'duration':1,'physical_meeting':False}
+        if advance_clock:self.advance(c,1)
+        return {'status':'invited','interaction':i,'target':b,'due_day':day+1,'duration':1,'physical_meeting':False}
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         if not self.installed_news(c):return super().advance(c,n,sleep_actor,skip_actor)
         with local_contact_responses(self.interactions,self.relationships,'news_contacts',
@@ -178,6 +179,10 @@ class NewsScheduler(_SupplyScheduler):
     def pending_news_cues(self,c,a,limit):
         out=[v for v in self.scene(c,a)['visible_work_reports'] if not row(c,'select 1 from news_deliveries where actor=? and claim=?',(a,v['claim']))]
         return out[:limit]
+    def prepare_frontier(self,c):
+        self.origins(c);super().prepare_frontier(c)
+    def close_frontier(self,c):
+        self.origins(c);super().close_frontier(c)
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
         self.origins(c);out=super().step(c,action,actor,dc,choice=choice);self.origins(c);self.check(c);return out

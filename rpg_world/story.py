@@ -145,7 +145,7 @@ class StoryScheduler(WorkScheduler):
                 d['social_context']['candidates'][name]=v
             d['selected']=best_scored_action(d['scores'])
         return d
-    def social_action(self,c,action,a,d):
+    def social_action(self,c,action,a,d,*,advance_clock=True):
         target=int(d['selected'].split(':')[-1]);v=self.candidates(c,a).get(target)
         assert v==d['social_context']['candidates'][d['selected']]
         tick=self.clock(c);day=tick//48
@@ -154,7 +154,7 @@ class StoryScheduler(WorkScheduler):
         i=self.interactions.create_interaction(c,a,target,'conversation',day,urgency=2,stakes=1,terms={'purpose':'a voluntary social check-in','story_local_invitation':True},rationale='Own favorable familiar relationship plus current social motivation',response_due_day=day+1)
         assert val(c,'select status from interactions where id=?',(i,))=='pending'
         c.execute('insert into story_contacts(interaction,action,actor,target,invitation_tick) values(?,?,?,?,?)',(i,action,a,target,tick))
-        self.advance(c,1)
+        if advance_clock:self.advance(c,1)
         return {'status':'invited','interaction':i,'target':target,'due_day':day+1,'duration':1,'physical_meeting':False}
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         if self.story_installed(c):
@@ -238,6 +238,12 @@ class StoryScheduler(WorkScheduler):
         payload={'scene':scene,'new_cues':new,'news_cues':news,'narration_envelope':envelope,'narration':narration}
         c.execute('insert into story_packets values(?,?,?,?)',(action,a,self.clock(c),dump(payload)))
         return {'new_cues':new,'news_cues':news,'mood':scene['mood']['pad'],'narration':narration}
+    def finish_frontier_action(self,c,action,result):
+        self.refresh_patterns(c)
+        if result['outcome']['status']!='interrupted':
+            result['story']=self.packet(c,action,result['actor'],result)
+        super().finish_frontier_action(c,action,result)
+
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
         out=super().step(c,action,actor,dc,choice=choice)

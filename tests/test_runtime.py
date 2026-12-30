@@ -914,33 +914,52 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler.api=N(apply_awake_need_drift=lambda mind,hours:mind['needs'].__setitem__('fatigue',mind['needs']['fatigue']+hours))
         scheduler.sleep=lambda mind,hours:mind['needs'].__setitem__('fatigue',mind['needs']['fatigue']-hours)
         scheduler.check=lambda c:None
+        scheduler.resolve_action=lambda world,mind,request:{'duration_hours':8}
         scheduler.decide=lambda c,a:{'selected':'sleep' if a==1 else 'idle','scores':{'sleep':10,'idle':-100}}
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+"""
-                create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
-                insert into actors values(1,'character','active',7),(2,'character','active',7);
+                create table actors(id integer primary key,actor_type text,status text,current_location_id integer,name text);
+                insert into actors values(1,'character','active',7,'one'),(2,'character','active',7,'two');
                 create table explore_clock(tick integer);
-                insert into explore_clock values(40);
+                insert into explore_clock values(16);
                 create table explore_minds(actor integer primary key,payload text);
                 insert into explore_minds values(1,'{"needs":{"fatigue":20}}'),(2,'{"needs":{"fatigue":20}}');
-                insert into sched_roster values(2,40),(1,40);
+                insert into sched_roster values(2,16),(1,16);
                 insert into sched_config values(1,1,'fixture');
             """)
             before=digest(c)
             def run():
-                for _ in range(4):scheduler.simulate_tick(c)
-                self.assertEqual(scheduler.clock(c),44)
-                self.assertEqual(tuple(c.execute("select started_tick,finished_tick from sched_activities where actor=1").fetchone()),(40,44))
-                self.assertEqual(val(c,"select count(*) from sched_activities where actor=2 and status='completed'"),4)
-                self.assertEqual(actor_mind(c,1)['needs']['fatigue'],18)
-                self.assertEqual(actor_mind(c,2)['needs']['fatigue'],22)
+                for _ in range(16):scheduler.simulate_tick(c)
+                self.assertEqual(scheduler.clock(c),32)
+                self.assertEqual(tuple(c.execute("select started_tick,finished_tick from sched_activities where actor=1").fetchone()),(16,32))
+                self.assertEqual(val(c,"select count(*) from sched_activities where actor=2 and status='completed'"),16)
+                self.assertEqual(actor_mind(c,1)['needs']['fatigue'],12)
+                self.assertEqual(actor_mind(c,2)['needs']['fatigue'],28)
             c.execute('savepoint replay')
             run();first=digest(c)
             c.execute('rollback to replay')
             self.assertEqual(digest(c),before)
             run();self.assertEqual(digest(c),first)
             c.execute('release replay')
+
+    def test_physical_floor_overrides_requested_sleep_only_when_food_feasible(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active');
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+                insert into sched_roster values(1,40);
+                insert into sched_config values(1,1,'fixture');
+            """)
+            scheduler.instruct(c,'rest',1,'sleep',10,priority=999)
+            scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'meal':1,'idle':-100},'needs':{'hunger':100}}
+            self.assertEqual(scheduler.register_action(c,'urgent',1,12)[3],'meal')
+            self.assertIsNone(val(c,'select consumed_action from sched_instructions where id=?',('rest',)))
+            scheduler.decide=lambda c,a:{'selected':'idle','scores':{'sleep':10,'idle':-100},'needs':{'hunger':100}}
+            self.assertEqual(scheduler.register_action(c,'feasible',1,12)[3],'sleep')
 
     def test_instruction_lifecycle_and_universal_native_identity(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
