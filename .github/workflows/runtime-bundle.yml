@@ -278,6 +278,42 @@ jobs:
           cut -d " " -f1 "$CAERNESS_SQL_TRACE" | sort | uniq -c
           cp "$CAERNESS_SQL_TRACE" "$GITHUB_WORKSPACE/bundle/caerness-sqlite-runtime.txt"
           rm -rf "$scratch"
+      - name: Probe Caerness through DoltLite offline
+        run: |
+          src=$(find bundle/engines -maxdepth 1 -type d -name 'Caerness-*')
+          scratch=$(mktemp -d)
+          cp -a "$src" "$scratch/caerness"
+          export CAERNESS_TEST_MODE=1 CAERNESS_DB_PATH="$scratch/world.db"
+          cp "$scratch/caerness/data/caerness.db" "$CAERNESS_DB_PATH"
+          cd "$scratch/caerness"
+          set +e
+          /tmp/rpg-offline/bin/python - <<'PY' > "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt" 2>&1
+          import doltlite
+          import sqlite3
+          from engine.db import connect
+          from engine.simulation import advance_connection,current_day
+          c=connect()
+          try:
+              start=current_day(c)
+              print("Opening day",start,flush=True)
+              c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()
+              c.commit()
+              advance_connection(c,1)
+              c.commit()
+              assert current_day(c)==start+1
+              assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+              assert not c.execute("PRAGMA foreign_key_check").fetchall()
+              print("Tick commit",c.execute("SELECT dolt_commit('-A','-m','day')").fetchone())
+              c.commit()
+              print("PASS")
+          finally:
+              c.close()
+          PY
+          status=$?
+          set -e
+          echo "Exit status: $status" >> "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt"
+          cat "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt"
+          rm -rf "$scratch"
       - name: Record bundle identity and checksums
         run: |
           printf 'commit=%s\npython=%s\nplatform=linux-x86_64\nqualification=core-only\n' "$GITHUB_SHA" "$(python -V)" > bundle/runtime.txt
