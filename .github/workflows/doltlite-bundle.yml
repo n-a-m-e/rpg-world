@@ -91,7 +91,7 @@ jobs:
               def cli(*args):
                   return json.loads(subprocess.check_output(command+list(args),env=env,text=True))
               assert cli("checkpoint")["commit"]==replayed
-              assert cli("rollback","0","cli_replay")=={"tick":0,"branch":"cli_replay"}
+              assert cli("rollback","0","--branch","cli_replay")=={"tick":0,"branch":"cli_replay"}
               c=sqlite3.connect(pathlib.Path(tmp)/"world.db",isolation_level=None)
               assert digest(c)==initial
               c.close()
