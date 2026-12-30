@@ -262,7 +262,7 @@ jobs:
       - name: Qualify available isolated engine workers
         run: |
           RPG_WORLD_ENGINE_ENVS=/tmp/rpg-engine-envs python - <<'PY'
-          import pathlib,subprocess,sys,os,json,signal
+          import pathlib,os,json
           root=pathlib.Path("bundle/engines").resolve()
           cases={
               "memory_retention":{"actor":1,"event":"test","seeds":[1,2]},
@@ -286,8 +286,10 @@ jobs:
               "mediation":{"partner":2,"partner_name":"B","name":"A","seed":1,"default_skill":5},
               "espionage":{"seed":1,"actor":1,"name":"A","skills":{},"target":2,"difficulty":1,"duration":2},
               "metallurgy":{"intelligence":0.5,"conscientiousness":0.5,"tick":1,"ore_kind":"iron","ore":1,"furnace":"bloomery"},
+              "material_aging":{"time":1,"instances":[]},
+              "material_aging_sequence":{"times":[1,2,3],"instances":[]},
           }
-          from rpg_world.upstream import WORKER_ENGINES
+          from rpg_world.upstream import WORKER_ENGINES,run_worker
           report=[f"{mode}: NOT TESTED (fixture required)" for mode in sorted(set(WORKER_ENGINES)-set(cases))]
           for mode,value in cases.items():
               engine=WORKER_ENGINES[mode]
@@ -296,7 +298,6 @@ jobs:
                   report.append(f"{mode}: MISSING environment")
                   continue
               try:
-                  from rpg_world.upstream import run_worker
                   first=run_worker(root,mode,value,timeout=120)
                   second=run_worker(root,mode,value,timeout=120)
                   canonical=lambda x:json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)
