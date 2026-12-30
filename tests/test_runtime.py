@@ -959,6 +959,29 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_mixed_population_frontier_kernel_equivalence(self):
+        from rpg_world.population import advance_execution_subsets
+        def drift(mind,hours):mind['needs']['fatigue']+=hours*4
+        def recover(mind,hours):mind['needs']['fatigue']-=hours*10
+        awake=Mock(side_effect=drift)
+        sleep=Mock(side_effect=recover)
+        def run():
+            a,b=runtime.frontier_physiology_kernels(awake,sleep)
+            with connect(':memory:') as c:
+                c.execute('create table explore_minds(actor integer primary key,payload text)')
+                c.executemany('insert into explore_minds values(?,?)',[(i,dump({'needs':{'fatigue':80},'identity':i})) for i in range(1,101)])
+                advance_actor_minds(c,1,a,sleep=b,sleep_actors=range(1,51))
+                states=advance_execution_subsets([(600,{'needs':{'fatigue':80},'activity':{'kind':'sleep','started_tick':0,'due_tick':4}}),(400,{'needs':{'fatigue':80}})],0,1,a,b)
+                self.assertEqual(sum(n for n,_ in states),1000)
+                self.assertEqual(sorted((n,s['needs']['fatigue']) for n,s in states),[(400,82),(600,75)])
+                for i,raw in c.execute('select actor,payload from explore_minds order by actor'):
+                    self.assertEqual(json.loads(raw),{'identity':i,'needs':{'fatigue':75 if i<=50 else 82}})
+                return dump([list(map(tuple,c.execute('select * from explore_minds order by actor'))),states])
+        first=run()
+        self.assertEqual((awake.call_count,sleep.call_count),(1,1))
+        self.assertEqual(run(),first)
+        self.assertEqual((awake.call_count,sleep.call_count),(2,2))
+
     def test_execution_subset_activity_divergence(self):
         from rpg_world.population import advance_execution_subsets,feed_execution_subsets,extract_execution_member,reconcile_execution_subsets
         sleeping={'needs':{'fatigue':80,'hunger':80},'activity':{'kind':'sleep','started_tick':0,'due_tick':4}}

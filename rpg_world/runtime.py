@@ -145,6 +145,21 @@ def urgent_choice(decision):
     return next(iter(owned),None) or next((k for k in ('meal','market:delivery','aid:collect') if k in decision['scores']),None)
 
 
+def frontier_physiology_kernels(awake,sleep):
+    """Share pure physiological results for one frontier only."""
+    cache={}
+    def wrap(kernel,mode):
+        def apply(character,hours):
+            key=(mode,hours,dump(character['needs']))
+            if key not in cache:
+                projection={'needs':json.loads(key[2])}
+                kernel(projection,hours)
+                cache[key]=dump(projection['needs'])
+            character['needs']=json.loads(cache[key])
+        return apply
+    return wrap(awake,'awake'),wrap(sleep,'sleep')
+
+
 def select_instruction(candidates, requests):
     """Shared deterministic policy for every instruction target."""
     allowed=set(candidates)
@@ -1303,18 +1318,7 @@ class Scheduler(Loop,InstructionOperations):
         rates={a:(awake,sleep) for a,awake,sleep in c.execute('select a.actor,b.awake_scale,b.sleep_scale from sched_actor_biology a join sched_biology b on b.id=a.model order by a.actor')}
         dead={a for a, in c.execute("select id from actors where status in ('dead','deceased','historical') order by id")}
         # Disposable frontier-local kernel results shared by every representation.
-        physiology_cache={}
-        def cached_kernel(kernel,mode):
-            def apply(character,hours):
-                key=(mode,hours,dump(character['needs']))
-                if key not in physiology_cache:
-                    projection={'needs':json.loads(key[2])}
-                    kernel(projection,hours)
-                    physiology_cache[key]=dump(projection['needs'])
-                character['needs']=json.loads(physiology_cache[key])
-            return apply
-        awake_kernel=cached_kernel(self.api.apply_awake_need_drift,'awake')
-        sleep_kernel=cached_kernel(self.sleep,'sleep')
+        awake_kernel,sleep_kernel=frontier_physiology_kernels(self.api.apply_awake_need_drift,self.sleep)
         advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
