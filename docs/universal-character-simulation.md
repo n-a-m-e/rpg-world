@@ -168,3 +168,22 @@ the shared frontier keeps needs progressing and schedules other characters.
 Explicit travel cancellation remains a feasible instruction. Local activities
 are interrupted if native travel starts while they are running. Stalled travel
 is not treated as moving; residents at a stop may satisfy available local needs.
+
+### Work integration and native cadence
+
+The grain procurement provider now binds existing native employer, escrow,
+recipe, location and worksites rather than creating them from fixed actor or
+enterprise IDs. Its raw input budget is the observed initial native quantity.
+Use the work installation API with explicit bindings, or the work CLI's
+`install --base BASE --work-bindings CONFIG` option. This is still a specific
+two-unit food processing contract provider; a general employment system is
+not implied by the interface. The native work order owns production due dates.
+
+The initial Caerness opening has 784 living native characters and descriptive
+subtypes, not a species taxonomy. No uncalibrated additional native review
+was observed during the first seven-day specialist test. The subsequent
+qualification explicitly makes a third native actor's existing review due,
+then checks that it runs autonomously while specialist actors progress. This
+validates shared clock integration at a scheduled review, not daily individual
+activity for all 784 actors. The native review cadence and full-world resource
+access remain major unresolved architecture issues.

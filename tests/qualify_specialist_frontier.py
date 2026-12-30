@@ -23,7 +23,7 @@ def qualify(sources,opening,destination):
         c.execute('pragma foreign_keys=on')
         scheduler.install(c)
         print('Native living characters',val(c,"select count(*) from actors where actor_type='character' and status not in ('dead','deceased')"))
-        print('Native character subtypes',dict(c.execute("select coalesce(subtype,'(unspecified)'),count(*) from actors where actor_type='character' group by 1 order by 1")))
+        print('Distinct descriptive native subtypes',val(c,"select count(distinct subtype) from actors where actor_type='character'"))
         assert val(c,'select count(*) from sched_roster')==0
         assert val(c,'select count(*) from sched_accounts')==0
         assert val(c,'select count(*) from explore_sites')==0
@@ -55,10 +55,17 @@ def qualify(sources,opening,destination):
                 (f'qualification stock {actor}','other',actor,location,0,0,dump({'authority':'TEST_CALIBRATION'}),day,day)).lastrowid
             scheduler.agriculture._stock_upsert(c,enterprise,location,2,64,day)
             scheduler.bind_account(c,actor,enterprise,2)
+        # The opening world's native review cadence may be longer than a week.
+        # Make one unrelated native review due during the test, as a fixture,
+        # without giving that character a specialist mind or any instruction.
+        independent=val(c,"""select a.id from actors a join simulation_profiles p on p.actor_id=a.id
+            where a.actor_type='character' and a.status='active' and a.id not in (?,?) order by a.id limit 1""",actors)
+        assert independent is not None
+        c.execute('update simulation_profiles set next_review_day=? where actor_id=?',(day+1,independent))
         opening_commit=commit_world_tick(c)
         initial=digest(c)
         def run():
-            native_before=val(c,'select count(*) from decisions where actor_id not in (?,?)',actors)
+            native_before=val(c,'select count(*) from decisions where actor_id=?',(independent,))
             c.execute('begin immediate')
             for actor in actors:scheduler.instruct(c,f'stay:{actor}',actor,ticks=336,kind='stay',location=location)
             # Eight hours sleeping concurrently with ordinary autonomous
@@ -73,7 +80,7 @@ def qualify(sources,opening,destination):
                     assert within_location(c,val(c,'select current_location_id from actors where id=?',(actor,)),location)
                 if (offset+1)%48==0:commit_world_tick(c)
                 else:c.commit()
-            assert val(c,'select count(*) from decisions where actor_id not in (?,?)',actors)>native_before
+            assert val(c,'select count(*) from decisions where actor_id=?',(independent,))>native_before
             assert val(c,'select count(*) from sched_clock_events')==7
             for actor in actors:
                 counts=dict(c.execute("select kind,count(*) from sched_activities where actor=? and status='completed' group by kind",(actor,)))

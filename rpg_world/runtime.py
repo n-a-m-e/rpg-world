@@ -76,7 +76,9 @@ def allowed_activity(c,actor,activity):
 
 def capability_decision(c,actor,decision):
     if 'scores' not in decision:return decision
-    scores={key:score for key,score in decision['scores'].items() if allowed_activity(c,actor,key)}
+    traveling=active_native_travel(c,actor)
+    scores={key:score for key,score in decision['scores'].items() if allowed_activity(c,actor,key)
+        and (not traveling or key in ('idle','travel:cancel'))}
     if not scores:raise ValueError('No feasible activity, including the safe fallback')
     selected=decision.get('selected') if decision.get('selected') in scores else best_scored_action(scores)
     return {**decision,'scores':scores,'selected':selected}
@@ -699,9 +701,6 @@ class Scheduler(Loop,InstructionOperations):
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
-        if active_native_travel(c,actor):
-            scores={k:v for k,v in scores.items() if k in ('idle','travel:cancel')}
-            selected='idle'
         return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need

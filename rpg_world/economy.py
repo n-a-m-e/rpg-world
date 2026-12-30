@@ -278,8 +278,9 @@ class WorkScheduler(Scheduler):
         cfg=self.cfg(c);A=self.Asset;L=self.Ledger();em=cfg['employer'];benef=f'enterprise:{em}'
         # Food at the worksite is reserved for delivery; wage account is the actor's personal account.
         mapping={benef:(em,em),self.ESCROW:(cfg['escrow'],cfg['escrow'])}
+        accounts=self.accounts(c)
         for actor,site in c.execute('select actor,enterprise from work_sites order by actor'):
-            mapping[str(actor)]=(self.accounts(c)[actor]['enterprise'],site)
+            mapping[str(actor)]=(accounts[actor]['enterprise'],site)
         for k,(coin,food) in mapping.items():L.open_account(k,{A.COIN:math.floor(self.cash(c,coin)),A.FOOD:math.floor(self.qty(c,food,2))})
         L.seal()
         # Native contract-history analytics require daily Questless market histories: not synthesized.
