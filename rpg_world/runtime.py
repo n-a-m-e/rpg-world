@@ -49,6 +49,10 @@ create table if not exists sched_collective_instructions(
     id text primary key, cohort integer not null references cohorts(id),
     choice text, terms text not null, issued_tick integer not null,
     activates_tick integer not null, expires_tick integer, cancelled_tick integer);
+create table if not exists sched_collective_outcomes(
+    instruction text references sched_collective_instructions(id), tick integer not null,
+    status text not null, anonymous_count integer not null check(anonymous_count>=0),
+    location integer references locations(id), primary key(instruction,tick));
 create table if not exists sched_collective_members(
     instruction text references sched_collective_instructions(id),
     actor integer references actors(id), execution text unique references sched_instructions(id),
@@ -621,6 +625,35 @@ class InstructionOperations:
             c.execute('insert into sched_collective_members values(?,?,?)',(id,actor,execution))
         synchronize_native_goals(c,tick)
 
+    def collective_outcomes(self,c,cohort):
+        """Read collective requests and actual anonymous frontier observations."""
+        group_view(c,cohort)
+        return dict(target={'cohort':cohort},instructions=[dict(r) for r in c.execute(
+            'select * from sched_collective_instructions where cohort=? order by issued_tick,id',(cohort,))],
+            outcomes=[dict(r) for r in c.execute("""select o.* from sched_collective_outcomes o
+                join sched_collective_instructions i on i.id=o.instruction
+                where i.cohort=? order by o.tick,o.instruction""",(cohort,))])
+
+    def observe_collective_frontier(self,c,before,after):
+        """Record actual anonymous stay compliance; unsupported actions remain pending.
+
+        No movement, food, sleep or goal completion is invented for anonymous
+        populations. A stay observation is not a completed once action.
+        """
+        if not schema_installed(c,'sched_collective_instructions'):return
+        seen=set()
+        for id,cohort,payload in c.execute("""select id,cohort,terms from sched_collective_instructions
+            where cancelled_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?)
+            order by cohort,json_extract(terms,'$.priority') desc,issued_tick,id""",(before,before)).fetchall():
+            terms=json.loads(payload)
+            if terms['kind']!='stay' or cohort in seen:continue
+            seen.add(cohort)
+            group=group_view(c,cohort)
+            if not group['anonymous']:continue
+            status='within_area' if within_location(c,group['location_id'],terms['location']) else 'outside_area'
+            c.execute('insert into sched_collective_outcomes values(?,?,?,?,?)',
+                (id,after,status,group['anonymous'],group['location_id']))
+
     def _instruct_resolved(self,c,resolve,id,choice,ticks,terms):
         """Resolve an already represented identity and submit atomically."""
         if not c.in_transaction:raise ValueError('Resolved instruction requires a transaction')
@@ -1027,7 +1060,9 @@ class Scheduler(Loop,InstructionOperations):
         dead={a for a, in c.execute("select id from actors where status in ('dead','deceased','historical') order by id")}
         advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
-        if n:advance_groups(c,new)
+        if n:
+            advance_groups(c,new)
+            self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
         if row(c,"select 1 from sched_biology where id='native/unknown'"):self.refresh_roster(c)
@@ -1412,6 +1447,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     group.add_argument('--population',type=int,required=True);group.add_argument('--cadence-ticks',type=int,required=True)
     group.add_argument('--birth-ppm',type=int,required=True);group.add_argument('--death-ppm',type=int,required=True)
     census=s.add_parser('group-view');census.add_argument('cohort',type=int)
+    co=s.add_parser('collective-outcomes');co.add_argument('cohort',type=int)
     member=s.add_parser('resolve-group-member');member.add_argument('cohort',type=int);member.add_argument('ordinal',type=int)
     dv=s.add_parser('detail-view');dv.add_argument('--actor',type=int,required=True)
     detail=s.add_parser('set-detail');detail.add_argument('policy',choices=('aggregate','detailed','auto'))
@@ -1492,6 +1528,11 @@ def scheduler_cli(argv, factories, *, default_layer):
             else:result=w.set_detail(c,a.actor,a.policy)
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
+    if a.cmd=='collective-outcomes':
+        with contextlib.closing(open_campaign()) as c:
+            c.execute('pragma query_only=on')
+            print(dump(InstructionOperations().collective_outcomes(c,a.cohort)))
+        return
     if a.cmd=='group-view':
         with contextlib.closing(open_campaign()) as c:
             c.execute('pragma query_only=on')
