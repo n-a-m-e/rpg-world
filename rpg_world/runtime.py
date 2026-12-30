@@ -1128,7 +1128,7 @@ class Scheduler(Loop,InstructionOperations):
         store_execution_subsets(c,cohort,updated,tick)
 
 
-    def schedule_subset_sleep(self,c,cohort,tick,model,scale,threshold):
+    def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
         updated=[]
@@ -1150,42 +1150,15 @@ class Scheduler(Loop,InstructionOperations):
         return any(state.get('activity') is not None for _,state in updated)
 
     def start_collective_activities(self,c,tick):
-        """Schedule supported anonymous actions on the common frontier."""
+        """Schedule each counted execution state once on the common frontier."""
         if not schema_installed(c,'sched_population_groups'):return
         for cohort,model,scale,threshold in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold
             from sched_population_groups g join sched_biology b on b.id=g.model
             join cohorts x on x.id=g.cohort
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
-            if row(c,"select 1 from sched_activities where cohort=? and status='running' and due_tick>?",(cohort,tick)):continue
-            states,frontier=load_execution_subsets(c,cohort)
-            if frontier!=tick:raise ValueError('Activity subset frontier mismatch')
-            # Sleep instructions use per-subset receipts; other requests retain
-            # their existing handlers until those actions are converted.
-            if not row(c,"select 1 from sched_instructions where cohort=? and cancelled_tick is null and (expires_tick is null or expires_tick>?) and (choice!='sleep' or kind not in ('once','prefer','avoid'))",(cohort,tick)):
-                if self.schedule_subset_sleep(c,cohort,tick,model,scale,threshold):continue
-                # Do not replay a completed subset sleep via the cohort handler.
-                if row(c,"select 1 from sched_instructions where cohort=? and choice='sleep' and kind in ('once','prefer','avoid') and cancelled_tick is null and (expires_tick is null or expires_tick>?)",(cohort,tick)):continue
-            needs=max((state['needs'] for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
-            mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
-            actions=self.basic_activity_candidates(needs)
-            if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
-                actions=[a for a in actions if a['name']!='sleep']
-            food=self.collective_food_candidates(c,cohort) if needs.get('hunger',0)>=15 else []
-            if food and row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('eat','*')",(model,)):
-                actions.extend(dict(name=f"eat:{f['item']}",action_type='eat',
-                    satisfies={'hunger':self.recovery['consume'][1]}) for f in food)
-            scores=self.score_activity_candidates(c,mind,actions,threshold)
-            allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores)
-            id=None
-            if request is not None:id,kind,mode=request
-            else:kind=best_scored_action({key:scores[key] for key in allowed})
-            if kind=='sleep':duration=self.activity_duration(c,mind,kind,scale)
-            elif kind.startswith('eat:'):duration=self.activity_duration(c,mind,'eat')
-            else:continue
-            action=f'cohort:{cohort}:{tick}'
-            c.execute("""insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,start_location,status)
-                values(?,?,?,?,?,?,?,'running')""",(action,cohort,id,kind,tick,tick+duration,group_view(c,cohort)['location_id']))
+            self.schedule_subset_activities(c,cohort,tick,model,scale,threshold)
+
 
     def simulate_tick(self,c):
         """Scope disposable scoring memoization to one simulation frontier."""
