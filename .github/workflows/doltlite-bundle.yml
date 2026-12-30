@@ -85,6 +85,17 @@ jobs:
               print("Production checkpoint lookup and replay PASS")
               print("SQLite:",sqlite3.sqlite_version)
               c.close()
+              import subprocess,sys,os,json
+              command=[sys.executable,"-c","import doltlite; from rpg_world.runtime import main; main()", "--sources",tmp,"--db",str(pathlib.Path(tmp)/"world.db")]
+              env=dict(os.environ,LD_PRELOAD=str(doltlite.libdoltlite_path()))
+              def cli(*args):
+                  return json.loads(subprocess.check_output(command+list(args),env=env,text=True))
+              assert cli("checkpoint")["commit"]==replayed
+              assert cli("rollback","0","cli_replay")=={"tick":0,"branch":"cli_replay"}
+              c=sqlite3.connect(pathlib.Path(tmp)/"world.db",isolation_level=None)
+              assert digest(c)==initial
+              c.close()
+              print("Independent CLI checkpoint and rollback PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
