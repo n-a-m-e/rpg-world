@@ -30,7 +30,7 @@ create table if not exists sched_config(id integer primary key check(id=1),next_
 create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
 create table if not exists sched_actions(id text primary key,actor integer references actors(id),tick_before integer,decision text not null,result text);
 create table if not exists sched_instructions(
-    id text primary key, actor integer not null references actors(id),
+    id text primary key, actor integer references actors(id), cohort integer references cohorts(id),
     choice text not null, kind text not null check(kind in ('once','prefer','avoid','stay','goal')),
     native_goal integer unique references goals(id),
     target_location integer references locations(id),
@@ -39,22 +39,19 @@ create table if not exists sched_instructions(
     expires_tick integer, cancelled_tick integer, interrupted_tick integer, interruption_reason text,
     consumed_action text references sched_actions(id), consumed_decision integer references decisions(id),
     check((window_start is null and window_end is null) or (window_start is not null and window_end is not null and window_start<>window_end and kind in ('once','prefer','avoid'))),
+    check((actor is null) <> (cohort is null)),
     check(activates_tick>=issued_tick),
     check(expires_tick is null or expires_tick>activates_tick),
     check(cancelled_tick is null or cancelled_tick>=issued_tick),
     check(consumed_action is null or consumed_decision is null),
     check((kind='stay' and target_location is not null and expires_tick is not null) or (kind<>'stay' and target_location is null)),
     check((interrupted_tick is null and interruption_reason is null) or (interrupted_tick>=issued_tick and interruption_reason is not null)));
-create table if not exists sched_collective_instructions(
-    id text primary key, cohort integer not null references cohorts(id),
-    choice text, terms text not null, issued_tick integer not null,
-    activates_tick integer not null, expires_tick integer, cancelled_tick integer);
 create table if not exists sched_collective_outcomes(
-    instruction text references sched_collective_instructions(id), tick integer not null,
+    instruction text references sched_instructions(id), tick integer not null,
     status text not null, anonymous_count integer not null check(anonymous_count>=0),
     location integer references locations(id), primary key(instruction,tick));
 create table if not exists sched_collective_members(
-    instruction text references sched_collective_instructions(id),
+    instruction text references sched_instructions(id),
     actor integer references actors(id), execution text unique references sched_instructions(id),
     primary key(instruction,actor));
 create table if not exists sched_constraint_events(
@@ -64,7 +61,7 @@ create table if not exists sched_constraint_events(
 create index if not exists sched_instruction_actor on sched_instructions(actor,priority desc,issued_tick,id);
 create table if not exists sched_activities(
     action text primary key, actor integer references actors(id),
-    cohort integer references cohorts(id), instruction text references sched_collective_instructions(id),
+    cohort integer references cohorts(id), instruction text references sched_instructions(id),
     kind text not null,
     started_tick integer not null, due_tick integer not null,
     start_location integer, status text not null check(status in ('running','completed','interrupted','invalidated')),
@@ -167,9 +164,9 @@ def instruction_selection(c, actor, tick, candidates):
 def collective_instruction_selection(c,cohort,tick,candidates):
     """Use the same policy for feasible anonymous collective activities."""
     requests=[]
-    for id,choice,payload in c.execute("""select id,choice,terms from sched_collective_instructions
+    for id,choice,payload in c.execute("""select id,choice,json_object('kind',kind,'window',case when window_start is null then null else json_array(window_start,window_end) end) from sched_instructions
         where cohort=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
-        and cancelled_tick is null order by json_extract(terms,'$.priority') desc,issued_tick,id""",
+        and cancelled_tick is null order by priority desc,issued_tick,id""",
         (cohort,tick,tick)):
         terms=json.loads(payload);kind=terms['kind']
         if kind not in ('once','prefer','avoid'):continue
@@ -200,7 +197,7 @@ def synchronize_native_goals(c,tick):
     day=tick//48
     for id,actor,description,priority,activation,expiry,cancelled,goal in c.execute("""select
             id,actor,choice,priority,activates_tick,expires_tick,cancelled_tick,native_goal
-            from sched_instructions where kind='goal' order by priority desc,issued_tick,id""").fetchall():
+            from sched_instructions where actor is not null and kind='goal' order by priority desc,issued_tick,id""").fetchall():
         active=activation<=tick and (expiry is None or tick<expiry) and cancelled is None
         if active and goal is None:
             if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(actor,)):
@@ -314,7 +311,7 @@ def advance_native_with_instructions(simulation,c,day):
     return events
 
 def pending_detail_instructions(c,tick):
-    return {a for a, in c.execute("""select distinct actor from sched_instructions where kind='once'
+    return {a for a, in c.execute("""select distinct actor from sched_instructions where actor is not null and kind='once'
         and activates_tick<=? and (expires_tick is null or expires_tick>?)
         and cancelled_tick is null and interrupted_tick is null
         and consumed_action is null and consumed_decision is null
@@ -544,7 +541,7 @@ class InstructionOperations:
                 return self.instruct_collective(c,id,actor['cohort'],choice,ticks,kind=kind,
                     priority=priority,delay=delay,location=location,window=window)
             else:raise ValueError('Unknown instruction target')
-        if schema_installed(c,'sched_collective_instructions') and row(c,'select 1 from sched_collective_instructions where id=?',(id,)):
+        if schema_installed(c,'sched_instructions') and row(c,'select 1 from sched_instructions where cohort is not null and id=?',(id,)):
             raise ValueError('Instruction ID belongs to a collective target')
         if not isinstance(id,str) or not id:raise ValueError('Instruction ID required')
         if kind not in ('once','prefer','avoid','stay','goal'):
@@ -609,29 +606,29 @@ class InstructionOperations:
                 or any(type(x) is not int or not 0<=x<48 for x in window) or window[0]==window[1]):raise ValueError('Invalid window')
         terms=dict(kind=kind,priority=priority,delay=delay,location=location,window=window,ticks=ticks)
         payload=dump(terms)
-        old=row(c,'select cohort,choice,terms from sched_collective_instructions where id=?',(id,))
+        old=row(c,'select cohort,choice,kind,priority,activates_tick-issued_tick,target_location,window_start,window_end,expires_tick-activates_tick from sched_instructions where id=?',(id,))
         if old:
-            if tuple(old)!=(cohort,choice,payload):raise ValueError('Conflicting instruction ID')
+            if tuple(old)!=(cohort,choice,kind,priority,delay,location,*(window or (None,None)),ticks):raise ValueError('Conflicting instruction ID')
         else:
             if row(c,'select 1 from sched_instructions where id=?',(id,)):raise ValueError('Conflicting instruction ID')
             tick=val(c,'select tick from explore_clock')
-            c.execute('insert into sched_collective_instructions values(?,?,?,?,?,?,?,null)',
-                (id,cohort,choice,payload,tick,tick+delay,None if ticks is None else tick+delay+ticks))
+            c.execute('insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end) values(?,?,?,?,?,?,?,?,?,?,?)',
+                (id,cohort,choice,kind,priority,tick,tick+delay,None if ticks is None else tick+delay+ticks,location,*(window or (None,None))))
         self.refresh_collective_instructions(c)
         return dict(id=id,target={'cohort':cohort},choice=choice,kind=kind)
 
     def refresh_collective_instructions(self,c):
         """Project requests onto identified members without resolving anonymous ones."""
-        if not schema_installed(c,'sched_collective_instructions') or not row(c,'select 1 from sched_collective_instructions limit 1'):return
+        if not schema_installed(c,'sched_instructions') or not row(c,'select 1 from sched_instructions where cohort is not null limit 1'):return
         tick=val(c,'select tick from explore_clock')
         # Membership departure terminates inherited execution, not direct requests.
         c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
             and id in (select x.execution from sched_collective_members x
-                join sched_collective_instructions i on i.id=x.instruction
+                join sched_instructions i on i.id=x.instruction
                 where not exists(select 1 from cohort_memberships m where m.cohort_id=i.cohort
                     and m.actor_id=x.actor and m.membership_status='member'))""",(tick,))
-        for id,actor,choice,payload,activation,expiry,issued in c.execute("""select i.id,m.actor_id,i.choice,i.terms,i.activates_tick,i.expires_tick,i.issued_tick
-            from sched_collective_instructions i join cohort_memberships m on m.cohort_id=i.cohort
+        for id,actor,choice,payload,activation,expiry,issued in c.execute("""select i.id,m.actor_id,i.choice,json_object('kind',i.kind,'priority',i.priority,'location',i.target_location,'window',case when i.window_start is null then null else json_array(i.window_start,i.window_end) end,'ticks',null),i.activates_tick,i.expires_tick,i.issued_tick
+            from sched_instructions i join cohort_memberships m on m.cohort_id=i.cohort
             join actors a on a.id=m.actor_id
             where i.cancelled_tick is null and (i.expires_tick is null or i.expires_tick>?)
             and m.membership_status='member' and a.status not in ('dead','deceased','historical')
@@ -649,9 +646,9 @@ class InstructionOperations:
         """Read collective requests and actual anonymous frontier observations."""
         group_view(c,cohort)
         return dict(target={'cohort':cohort},instructions=[dict(r) for r in c.execute(
-            'select * from sched_collective_instructions where cohort=? order by issued_tick,id',(cohort,))],
+            'select * from sched_instructions where cohort=? order by issued_tick,id',(cohort,))],
             outcomes=[dict(r) for r in c.execute("""select o.* from sched_collective_outcomes o
-                join sched_collective_instructions i on i.id=o.instruction
+                join sched_instructions i on i.id=o.instruction
                 where i.cohort=? order by o.tick,o.instruction""",(cohort,))])
 
     def observe_collective_frontier(self,c,before,after):
@@ -660,11 +657,11 @@ class InstructionOperations:
         No movement, food, sleep or goal completion is invented for anonymous
         populations. A stay observation is not a completed once action.
         """
-        if not schema_installed(c,'sched_collective_instructions'):return
+        if not schema_installed(c,'sched_instructions'):return
         seen=set()
-        for id,cohort,payload in c.execute("""select id,cohort,terms from sched_collective_instructions
-            where cancelled_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?)
-            order by cohort,json_extract(terms,'$.priority') desc,issued_tick,id""",(before,before)).fetchall():
+        for id,cohort,payload in c.execute("""select id,cohort,json_object('kind',kind,'location',target_location) from sched_instructions
+            where cohort is not null and cancelled_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?)
+            order by cohort,priority desc,issued_tick,id""",(before,before)).fetchall():
             terms=json.loads(payload)
             if terms['kind']!='stay' or cohort in seen:continue
             seen.add(cohort)
@@ -699,10 +696,10 @@ class InstructionOperations:
             if set(actor)=={'actor'}:actor=actor['actor']
             elif set(actor)=={'cohort'}:
                 cohort=actor['cohort']
-                instruction=row(c,'select cohort,cancelled_tick from sched_collective_instructions where id=?',(id,))
+                instruction=row(c,'select cohort,cancelled_tick from sched_instructions where id=?',(id,))
                 if instruction is None or instruction[0]!=cohort:raise ValueError('Unknown instruction for cohort')
                 tick=instruction[1] if instruction[1] is not None else val(c,'select tick from explore_clock')
-                c.execute('update sched_collective_instructions set cancelled_tick=? where id=?',(tick,id))
+                c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
                 c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
                     and id in (select execution from sched_collective_members where instruction=?)""",(tick,id))
                 synchronize_native_goals(c,val(c,'select tick from explore_clock'))
@@ -723,7 +720,7 @@ class InstructionOperations:
             elif set(actor)=={'cohort'}:
                 group_view(c,actor['cohort'])
                 tick=val(c,'select tick from explore_clock')
-                ids=[r[0] for r in c.execute("""select id from sched_collective_instructions
+                ids=[r[0] for r in c.execute("""select id from sched_instructions
                     where cohort=? and cancelled_tick is null and (expires_tick is null or expires_tick>?)
                     order by id""",(actor['cohort'],tick))]
                 for id in ids:self.cancel_instruction(c,id,actor)
