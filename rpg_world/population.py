@@ -299,6 +299,27 @@ def partition_physiology(states, portions, recover):
     return [(count,json.loads(key)) for key,count in sorted(result.items())]
 
 
+def reconcile_physiological_subsets(states,births,deaths,newborn_needs):
+    """Distribute native demographic deltas without introducing mortality draws.
+
+    Allocate deaths proportionally using largest remainders and canonical
+    state ordering for ties. Newborns enter their explicitly supplied state.
+    """
+    if any(type(n) is not int or n<0 for n in (births,deaths)):
+        raise ValueError('Nonnegative integer demographic deltas required')
+    states=partition_physiology(states,0,lambda needs:None)
+    total=sum(n for n,_ in states)
+    if deaths>total:raise ValueError('Deaths exceed anonymous population')
+    allocations=[divmod(n*deaths,total) for n,_ in states] if total else []
+    removed=[q for q,_ in allocations]
+    remaining=deaths-sum(removed)
+    for i in sorted(range(len(states)),key=lambda i:(-allocations[i][1],dump(states[i][1])))[:remaining]:
+        removed[i]+=1
+    survivors=[(n-removed[i],needs) for i,(n,needs) in enumerate(states) if n>removed[i]]
+    if births:survivors.append((births,newborn_needs))
+    return partition_physiology(survivors,0,lambda needs:None)
+
+
 def advance_physiological_subsets(states,hours,kernel):
     """Apply the same biological kernel once per equivalent counted state."""
     if hours<0:raise ValueError('Cannot advance physiology backwards')
