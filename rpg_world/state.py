@@ -224,3 +224,26 @@ def rollback_world_tick(c,tick,branch):
     if restored!=tick:
         raise RuntimeError("Checkpoint label and restored tick disagree")
     return restored
+
+
+def checkpointed_tick(c, advance):
+    """Execute exactly one campaign tick and checkpoint its completed state."""
+    if c.in_transaction:
+        raise ValueError("Tick execution requires its own transaction")
+    _,before=exploration_time(c)
+    install_world_clock(c,before)
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        result=advance(c)
+        _,after=exploration_time(c)
+        if after!=before+1:
+            raise ValueError("Expected exactly one simulation tick")
+        if val(c,"SELECT current_day FROM world_state WHERE id=1")!=after//48:
+            raise ValueError("Native and campaign clocks disagree")
+        assert_database_integrity(c)
+        c.commit()
+    except BaseException:
+        c.rollback()
+        install_world_clock(c,before)
+        raise
+    return result,commit_world_tick(c)

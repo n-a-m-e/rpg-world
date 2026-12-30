@@ -29,23 +29,23 @@ jobs:
           import sqlite3, tempfile, pathlib
           with tempfile.TemporaryDirectory() as tmp:
               c=sqlite3.connect(pathlib.Path(tmp)/"world.db", isolation_level=None)
-              from rpg_world.state import commit_world_tick,world_tick_commit,rollback_world_tick,digest
+              from rpg_world.state import commit_world_tick,world_tick_commit,rollback_world_tick,digest,checkpointed_tick
               c.executescript("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER); INSERT INTO actor VALUES(1,100); CREATE TABLE world_state(id INTEGER PRIMARY KEY,current_day INTEGER); INSERT INTO world_state VALUES(1,0); CREATE TABLE explore_clock(tick INTEGER); INSERT INTO explore_clock VALUES(0);")
               first=commit_world_tick(c)
               initial=digest(c)
-              c.execute("UPDATE actor SET health=80")
-              c.execute("UPDATE explore_clock SET tick=1")
-              second=commit_world_tick(c)
+              def advance(c):
+                  c.execute("UPDATE actor SET health=80")
+                  c.execute("UPDATE explore_clock SET tick=1")
+              _,second=checkpointed_tick(c,advance)
               advanced=digest(c)
               assert first != second
               assert world_tick_commit(c,0)==first
               assert world_tick_commit(c,1)==second
               assert rollback_world_tick(c,0,"replay")==0
               assert digest(c)==initial
-              c.execute("UPDATE actor SET health=80")
-              c.execute("UPDATE explore_clock SET tick=1")
+              _,replayed=checkpointed_tick(c,advance)
               assert digest(c)==advanced
-              commit_world_tick(c)
+              assert world_tick_commit(c,1)==replayed
               print("Production checkpoint lookup and replay PASS")
               print("SQLite:",sqlite3.sqlite_version)
               c.close()
