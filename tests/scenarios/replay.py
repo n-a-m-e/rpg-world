@@ -7,10 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command
 from tests.scenarios import scheduler_replay_digest
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import backup, sha
-from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, checkpoint_payload, database_digest
-from rpg_world.characters import restore_memory,observe_result, actor_memory_record, persist_memory
-from rpg_world.economy import dispatch_trade
+from rpg_world.state import backup
+from tests.scenarios import database_digest
+from rpg_world.characters import restore_memory, observe_memory_snapshot, actor_memory_record, persist_memory
+from rpg_world.economy import dispatch_trade, native_cash, native_stock_quantity
 from contextlib import closing
 import os
 import time
@@ -23,7 +23,7 @@ import tempfile
 from rpg_world.upstream import plan_source
 from rpg_world.environment import Loop
 from rpg_world.runtime import Scheduler
-from rpg_world.state import connect, digest, gameplay_digest, integrity, val, row
+from rpg_world.state import connect, digest, dump, gameplay_digest, integrity, val, row, actor_location, exploration_time
 
 # Atomic recovery
 def actor_write(c,mode):
@@ -55,48 +55,68 @@ def actor_snapshot(c):
 
 
 def setup_trade(c,civilian,agriculture,merchant,simulation):
-    d=simulation.current_day(c)
-    s=checkpoint_payload(c);loc=val(c,'select current_location_id from actors where id=142')
+    day,_=exploration_time(c)
+    assert day==simulation.current_day(c)
+    loc=actor_location(c,142)
+    assert actor_location(c,645)==loc
     seller=civilian.create_enterprise(c,'Integration grain supplier','merchant_house',location_id=loc,cash=0,owner_actor_id=645)
     buyer=civilian.create_enterprise(c,'Integration grain buyer','merchant_house',location_id=loc,cash=16,owner_actor_id=142)
-    stock=agriculture._stock_upsert(c,seller,loc,2,20,d)
+    stock=agriculture._stock_upsert(c,seller,loc,2,20,day)
     offer=merchant.create_trade_offer(c,seller,stock,20,2)
-    s['trade_fixture']=[seller,buyer,offer]
-    persist_checkpoint_payload(c,s)
+    return seller,buyer,offer
 
 
-def trade_write(c,mode,simulation,merchant,NAc,Valence,out):
+def trade_action(c,simulation,ids):
+    day,tick=exploration_time(c)
+    assert day==simulation.current_day(c)
+    seller,buyer,offer=ids
+    assert val(c,"select seller_enterprise_id from merchant_trade_offers where id=?",(offer,))==seller
+    for actor,enterprise in ((645,seller),(142,buyer)):
+        owner,location=row(c,'select owner_actor_id,location_id from civilian_enterprises where id=?',(enterprise,))
+        assert owner==actor and location==actor_location(c,actor)
+    assert actor_location(c,142)==actor_location(c,645)
+    return f'purchase:{tick}:142',tick
+
+
+def trade_write(c,mode,simulation,merchant,NAc,Valence,out,ids):
     c.execute('begin immediate')
-    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
-    _,buyer,offer=s['trade_fixture']
-    record_integration_receipt(c,'purchase:294',d,'purchase')
-    cid=dispatch_trade(c,merchant,buyer,offer,2,require_fulfilled=False)
+    action,tick=trade_action(c,simulation,ids)
+    _,buyer,offer=ids
+    prior=actor_memory_record(c,142)
+    c.execute('insert into sched_actions values(?,?,?,?,null)',
+              (action,142,tick,dump(dict(selected='purchase',buyer=buyer,offer=offer,quantity=2))))
+    cid=dispatch_trade(c,merchant,buyer,offer,2,require_local=True)
     if mode=='trade':os._exit(71)
-    n=restore_memory(NAc,(blob,h),out/'input.json')
-    v=observe_result(n,'purchase:294','fulfilled',Valence.POSITIVE).predicted_value
-    n.save(str(out/'output.json'),overwrite=True)
-    blob=(out/'output.json').read_bytes()
-    s['purchase']={'contract':cid,'expectation':v}
-    persist_memory(c,142,blob);persist_checkpoint_payload(c,s)
+    n=restore_memory(NAc,prior,out/'input.json')
+    signature=f'purchase:{cid}'
+    path=out/'output.json'
+    v=observe_memory_snapshot(n,path,tick*1800,event_type='trade',signature=signature,
+                              outcome='fulfilled',valence=Valence.POSITIVE,delay=1.).predicted_value
+    h=persist_memory(c,142,path.read_bytes())
+    c.execute('insert into sched_learning values(?,?,?,?,?)',(action,142,signature,v,h))
+    c.execute('update sched_actions set result=? where id=?',
+              (dump(dict(status='completed',contract=cid,expectation=v)),action))
     if mode=='memory':os._exit(72)
     c.commit()
 
 
-def trade_snapshot(c,simulation):
-    d=simulation.current_day(c);s=checkpoint_payload(c)
-    blob,h=actor_memory_record(c,142)
-    a,b,o=s['trade_fixture']
-    # Historical snapshot used coalesce on empty stock rows.
-    stock=[c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(x,)).fetchone()[0] for x in (a,b)]
-    return dict(day=d,cash=[c.execute('select cash from civilian_enterprises where id=?',(x,)).fetchone()[0] for x in (a,b)],stock=stock,
-        contracts=c.execute('select count(*) from merchant_trade_contracts where offer_id=?',(o,)).fetchone()[0],
-        receipts=c.execute("select count(*) from integration_receipts where event_key='purchase:294'").fetchone()[0],
-        payload_hash=sha(json.dumps(s)),memory_hash=h,integrity=c.execute('pragma integrity_check').fetchone()[0],
+def trade_snapshot(c,simulation,ids):
+    action,tick=trade_action(c,simulation,ids)
+    a,b,o=ids
+    _,h=actor_memory_record(c,142)
+    result=row(c,'select result from sched_actions where id=?',(action,))
+    learning=row(c,'select signature,prediction,memory_hash from sched_learning where action=?',(action,))
+    return dict(day=tick//48,tick=tick,cash=[native_cash(c,x) for x in (a,b)],
+        stock=[native_stock_quantity(c,x,2) for x in (a,b)],
+        contracts=val(c,'select count(*) from merchant_trade_contracts where offer_id=?',(o,)),
+        action=json.loads(result[0]) if result else None,
+        learning=list(learning) if learning else None,
+        state_hash=digest(c),memory_hash=h,integrity=val(c,'pragma integrity_check'),
         fk=len(c.execute('pragma foreign_key_check').fetchall()))
 
 
 def verify_atomic(args):
-    """Historical two-stage process-crash and duplicate-key probes."""
+    """Two-stage process-crash and duplicate native action probes."""
     out=args.output.resolve();dest=out/'world.db';native=args.profile=='native-atomic'
     previous=os.environ.get('CAERNESS_DB_PATH')
     if native:
@@ -108,7 +128,7 @@ def verify_atomic(args):
         if args.child_mode:
             assert dest.is_file()
             if native:
-                with closing(db.connect()) as c:trade_write(c,args.child_mode,simulation,merchant,NAc,Valence,out)
+                with closing(db.connect()) as c:trade_write(c,args.child_mode,simulation,merchant,NAc,Valence,out,args.trade_ids)
             else:
                 with closing(sqlite3.connect(dest)) as c:actor_write(c,args.child_mode)
             return 0
@@ -116,9 +136,9 @@ def verify_atomic(args):
         out.mkdir(parents=True,exist_ok=False);backup(args.base,dest)
         if native:
             with closing(db.connect()) as c,c:
-                c.execute('begin immediate');setup_trade(c,civilian,agriculture,merchant,simulation)
+                c.execute('begin immediate');ids=setup_trade(c,civilian,agriculture,merchant,simulation)
             def snapshot():
-                with closing(db.connect()) as c:return trade_snapshot(c,simulation)
+                with closing(db.connect()) as c:return trade_snapshot(c,simulation,ids)
             modes=('trade','memory','commit','commit')
         else:
             def snapshot():
@@ -127,6 +147,7 @@ def verify_atomic(args):
         base=snapshot();cases=[]
         common=[*scenario_command('verify_recovery'),args.profile,'--base',str(args.base.resolve()),'--output',str(out)]
         for source in args.source:common.extend(['--source',str(source.resolve())])
+        if native:common.extend(['--trade-ids',*map(str,ids)])
         for mode in modes:
             ret=subprocess.run([*common,'--child-mode',mode],capture_output=True,text=True)
             state=snapshot()
@@ -138,7 +159,11 @@ def verify_atomic(args):
         committed=cases[2]['state']
         if native:
             assert committed['cash']==[4,12] and committed['stock']==[18,2]
-            assert committed['contracts']==1 and committed['receipts']==1
+            assert committed['contracts']==1 and committed['action']['status']=='completed'
+            signature,prediction,checksum=committed['learning']
+            assert signature==f"purchase:{committed['action']['contract']}"
+            assert abs(prediction-.57)<1e-9 and checksum==committed['memory_hash']
+            assert checksum!=base['memory_hash']
         else:
             assert len(committed['actions'])==1 and json.loads(committed['actions'][0][1])['status']=='completed'
             assert committed['mind']['needs']['hunger']==base['mind']['needs']['hunger']-1
@@ -150,7 +175,7 @@ def verify_atomic(args):
             with closing(db.connect()) as c:
                 blob,h=actor_memory_record(c,142)
                 n=restore_memory(NAc,(blob,h),out/'restored.json')
-                assert abs(n.get_links_for_event('purchase:294')[0].predicted_value-.57)<1e-9
+                assert abs(n.get_links_for_event(signature)[0].predicted_value-.57)<1e-9
             result['reload']=True
         else:
             import resource
@@ -170,11 +195,14 @@ def verify_recovery_main():
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--source',type=Path,action='append',default=[],help='Trusted upstream import directory')
     p.add_argument('--child-mode',choices=['crash1','crash2','trade','memory','commit'],help=argparse.SUPPRESS)
+    p.add_argument('--trade-ids',type=int,nargs=3,help=argparse.SUPPRESS)
     args = p.parse_args()
     if sys.flags.optimize:p.error('Assertions must be enabled')
     if args.profile=='native-atomic' and not args.source:p.error('--source required')
     allowed=('trade','memory','commit') if args.profile=='native-atomic' else ('crash1','crash2','commit')
     if args.child_mode and args.child_mode not in allowed:p.error('Wrong child mode for profile')
+    if bool(args.trade_ids)!=bool(args.child_mode and args.profile=='native-atomic'):
+        p.error('Trade IDs are required only for a native trade child')
     return verify_atomic(args)
 
 

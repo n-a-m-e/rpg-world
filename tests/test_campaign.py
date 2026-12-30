@@ -3,7 +3,6 @@ from rpg_world.characters import actor_memory_record, persist_memory
 import json,sqlite3,unittest
 from contextlib import closing
 from tests.scenarios.checkpoint import aeon_pending,aeon_rng_probe
-from rpg_world.state import sha
 from rpg_world.information import advance_espionage, read_espionage_state
 from tests.fixtures import seed_espionage
 from tests.scenarios.checkpoint import aeon_sync
@@ -20,7 +19,6 @@ from tests.scenarios.social import campaign,scaling,select_actor_ids,FIXED_ACTOR
 from rpg_world.characters import historical_social_scores
 from tests.fixtures import Quest
 from rpg_world.state import advance_subday_clock, exploration_time, digest
-import time
 from tests.scenarios.checkpoint import unified_clock
 from tests.scenarios.checkpoint import unified_refresh
 
@@ -254,44 +252,120 @@ class ClockGuardTest(unittest.TestCase):
    self.assertEqual(exploration_time(c),(306,14691))
    c.rollback();self.assertEqual(digest(c),before)
 
-# Unified clock
-class UnifiedClockTest(unittest.TestCase):
- def test_clock_and_rollback(self):
-  with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('''create table calendar(day);insert into calendar values(3);create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);create table civilian_enterprises(id,cash);insert into civilian_enterprises values(1,20),(2,30);create table commercial_stock(enterprise_id,good_id,quantity);insert into commercial_stock values(1,2,4),(2,2,5);create table actors(id,current_location_id);insert into actors values(142,7),(645,8);''')
-   blob=b'{"saved_at": 100}';payload={'trade_fixture':[1,2,0],'memory':{'645':{'seen_day':2}},'day':3}
-   c.execute('insert into integration_checkpoint values(?)',(json.dumps(payload),));persist_memory(c,142,blob);c.commit()
-   sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],advance_connection=lambda c,n:c.execute('update calendar set day=day+?',(n,)))
-   def load(path,apply_decay):
-    self.assertFalse(apply_decay);self.assertEqual(Path(path).read_bytes(),blob)
-   def save(path,overwrite):
-    self.assertTrue(overwrite);self.assertEqual(time.time_ns(),86500*10**9);Path(path).write_text(json.dumps({'saved_at':time.time()}))
-   args=(sim,N(build_health_packet=lambda c,a:{'functional_capacity':90}),lambda:N(load=load,save=save))
-   result=unified_clock(c,*args);self.assertEqual(result['projection']['day'],4);self.assertEqual(result['projection']['observation_day'],2);self.assertEqual(result['projection']['memory_time'],86500)
-   day=sim.current_day(c);b,h=actor_memory_record(c,142);self.assertEqual((day,h),(4,sha(b)));self.assertEqual(h,result['memory_hash'])
-   c.rollback();self.assertEqual(sim.current_day(c),3);self.assertEqual(actor_memory_record(c,142)[0],blob)
-   c.execute("update explore_memory set sha256='bad' where actor=142")
-   with self.assertRaises(AssertionError):unified_clock(c,*args)
-   self.assertEqual(sim.current_day(c),3)
+# Native scheduler clock and read-only refresh
+def unified_fixture(c):
+    from rpg_world.runtime import Scheduler, SCHEMA
+    c.executescript("""
+    create table calendar(day);insert into calendar values(3);
+    create table actors(id integer primary key,current_location_id);insert into actors values(142,7),(645,7);
+    create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,144);
+    create table explore_position(actor integer primary key);
+    create table explore_minds(actor integer primary key,payload text not null);
+    create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
+    create table market_goods(id integer primary key);insert into market_goods values(2);
+    create table civilian_enterprises(id integer primary key,cash,owner_actor_id,location_id);
+    insert into civilian_enterprises values(1,20,645,7),(2,30,142,7);
+    create table commercial_stock(enterprise_id,good_id,quantity,location_id);
+    insert into commercial_stock values(1,2,4,7),(2,2,5,7);
+    """)
+    c.executescript(SCHEMA)
+    c.executescript("""
+    insert into sched_accounts values(645,1,2),(142,2,2);
+    insert into sched_roster values(142,144),(645,144);
+    insert into sched_perceptions values(142,645,96,'{"645":{"where":"5"}}');
+    insert into sched_perceptions values(142,645,95,'{"645":{"where":"4"}}');
+    """)
+    for actor in (142,645):
+        c.execute('insert into explore_minds values(?,?)',(actor,json.dumps({'needs':{'hunger':65,'fatigue':20}})))
+        persist_memory(c,actor,json.dumps({'actor':actor,'saved_at':100}).encode())
+    c.commit()
 
-# Unified refresh
+    class Memory:
+        def load(self,path,apply_decay):
+            assert not apply_decay
+            loaded.append(json.loads(Path(path).read_bytes()))
+    loaded=[]
+    scheduler=Scheduler.__new__(Scheduler)
+    def advance_native(c,n):
+        c.execute('update calendar set day=day+?',(n,))
+        return []
+    scheduler.sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],advance_connection=advance_native)
+    def awake(character,hours):
+        character['needs']['hunger']+=hours
+    scheduler.api=N(NAc=Memory,apply_awake_need_drift=awake)
+    scheduler.sleep=None
+    scheduler.new_person=lambda a:{'condition':{},'preferences':{},'competencies':{'recipes':[]},'routine':{}}
+    scheduler.goal=lambda *a,**kw:a
+    scheduler.View=lambda *args:args
+    def choose(view,horizon):
+        actor,tick,condition,obs,*_=view
+        assert actor=='142' and horizon==3
+        assert condition['nourishment']==35 and condition['rest']==80
+        assert obs['cash']['value']==30 and obs['food']['value']==5
+        assert obs['shop_stock']['value']==4 and obs['shop_stock']['tick']==tick
+        return {'selected':{'steps':[{'recipe':'prepare'}]}}
+    scheduler.planner=N(choose=choose)
+    health=N(build_health_packet=lambda c,a:{'functional_capacity':90})
+    return scheduler,health,loaded
+
+
+class UnifiedClockTest(unittest.TestCase):
+    def test_clock_and_rollback(self):
+        with closing(sqlite3.connect(':memory:')) as c:
+            scheduler,health,_=unified_fixture(c)
+            before=digest(c)
+            memories=[actor_memory_record(c,a) for a in (142,645)]
+            c.execute('begin immediate')
+            result=unified_clock(c,scheduler,health)
+            self.assertEqual((result['day'],result['tick']),(4,192))
+            self.assertEqual(result['observation'],dict(day=2,tick=96,payload={'645':{'where':'5'}}))
+            self.assertEqual(result['locations'],[7,7])
+            self.assertEqual(scheduler.sim.current_day(c),4)
+            self.assertEqual(c.execute('select tick,day,native_events from sched_clock_events').fetchall(),[(192,4,0)])
+            self.assertEqual(c.execute('select observed_tick from sched_roster').fetchall(),[(192,),(192,)])
+            self.assertEqual([actor_memory_record(c,a) for a in (142,645)],memories)
+            self.assertEqual([json.loads(x[0])['needs']['hunger'] for x in c.execute('select payload from explore_minds')],[89,89])
+            c.rollback();self.assertEqual(digest(c),before)
+            c.execute("update explore_memory set sha256='bad' where actor=142")
+            corrupt=digest(c)
+            with self.assertRaises(AssertionError):unified_clock(c,scheduler,health)
+            self.assertEqual(digest(c),corrupt)
+            c.rollback()
+            c.execute('update calendar set day=4')
+            divergent=digest(c)
+            with self.assertRaises(AssertionError):unified_clock(c,scheduler,health)
+            self.assertEqual(digest(c),divergent)
+
+
 class UnifiedRefreshTest(unittest.TestCase):
- def test_projection_and_corruption(self):
-  with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('''create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);create table civilian_enterprises(id,cash);insert into civilian_enterprises values(1,20),(2,30);create table commercial_stock(enterprise_id,good_id,quantity);insert into commercial_stock values(1,2,4),(2,2,5);create table actors(id,current_location_id);insert into actors values(142,7),(645,7);''')
-   blob=b'{}'; payload={'trade_fixture':[1,2,0],'memory':{'645':{'seen_day':2}}}
-   c.execute('insert into integration_checkpoint values(?)',(json.dumps(payload),));persist_memory(c,142,blob)
-   persist_memory(c,645,blob)
-   loaded=[]
-   def load(path,apply_decay):
-    self.assertFalse(apply_decay);loaded.append(Path(path).read_bytes())
-   args=(N(current_day=lambda c:3),N(build_health_packet=lambda c,a:{'functional_capacity':90}),lambda:N(load=load),lambda:N(choose=lambda v:{'selected':{'steps':['buy']}}),lambda *a:a,lambda a:{'condition':{},'preferences':{},'competencies':{'recipes':[]},'routine':{}},lambda *a:a)
-   a=unified_refresh(c,*args);b=unified_refresh(c,*args)
-   self.assertEqual(a,b);self.assertEqual(a['balances'],[20,30,4,5]);self.assertEqual(a['restored_actors'],[142,645]);self.assertEqual(a['knowledge_seen_day'],2);self.assertEqual(loaded,[blob]*4)
-   raw=c.execute('select payload from integration_checkpoint').fetchone()[0];self.assertEqual(json.loads(raw)['current_projection'],a)
-   c.execute("update explore_memory set sha256='bad'")
-   with self.assertRaises(AssertionError):unified_refresh(c,*args)
-   self.assertEqual(c.execute('select payload from integration_checkpoint').fetchone()[0],raw)
+    def test_projection_and_corruption(self):
+        with closing(sqlite3.connect(':memory:')) as c:
+            scheduler,health,loaded=unified_fixture(c)
+            before=digest(c)
+            a=unified_refresh(c,scheduler,health)
+            self.assertEqual(a,unified_refresh(c,scheduler,health))
+            self.assertEqual([(acc['actor'],acc['cash'],acc['food']) for acc in a['accounts']],[(142,30,5),(645,20,4)])
+            self.assertEqual(a['restored_actors'],[142,645])
+            self.assertEqual(a['plan'],{'steps':[{'recipe':'prepare'}]})
+            self.assertEqual(a['observation'],dict(day=2,tick=96,payload={'645':{'where':'5'}}))
+            self.assertEqual(a['health'],90)
+            self.assertEqual([x['actor'] for x in loaded],[142,645,142,645])
+            self.assertEqual(digest(c),before)
+            # Current truth must not refresh an old actor perception.
+            c.execute('update actors set current_location_id=8 where id=645')
+            changed=digest(c)
+            # The live plan only sees a colocated supplier; the past observation is unchanged.
+            scheduler.planner=N(choose=lambda view,horizon: {'selected':{'steps':[{'recipe':'prepare'}]}} if view[3]['shop_stock']['value']==0 else self.fail('remote stock leaked'))
+            b=unified_refresh(c,scheduler,health)
+            self.assertEqual(b['locations'],[7,8])
+            self.assertEqual(b['observation'],a['observation'])
+            self.assertEqual(digest(c),changed)
+            c.execute("update explore_memory set sha256='bad' where actor=645")
+            corrupt=digest(c)
+            with self.assertRaises(AssertionError):unified_refresh(c,scheduler,health)
+            self.assertEqual(digest(c),corrupt)
+            self.assertFalse(c.execute("select name from sqlite_master where name like 'integration_%'").fetchall())
+
 
 if __name__ == "__main__":
     unittest.main()

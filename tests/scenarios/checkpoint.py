@@ -5,16 +5,15 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import scenario_command, preserve_database_path
-from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.state import assert_database_integrity, exploration_time
-from rpg_world.state import backup, digest, sha
+from rpg_world.state import backup, connect, digest, gameplay_digest, row, actor_location
 from tests.scenarios import checkpoint_payload, persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
 import sqlite3, json, glob, subprocess
-from rpg_world.characters import validate_actor_memories, resave_memory_at_clock
+from rpg_world.characters import validate_actor_memories
 from rpg_world.story import social_interaction_candidates
 from rpg_world.story import recognize_relationships, relationship_projection as social_projection
 from rpg_world.environment import colocated_pairs,note_local_actor,actors_colocated
-from rpg_world.runtime import perceived_state
+from rpg_world.runtime import Scheduler
 from rpg_world.information import assign_pending_investigation, read_espionage_state, synchronize_pending_mission, advance_espionage
 from rpg_world.upstream import load_story_recognizer, run_worker
 
@@ -94,71 +93,89 @@ def run_social_projection(a,r,restore):
     print(json.dumps(result,indent=2))
 
 
-def unified_refresh(c, simulation, health, NAc, BoundedPlanner, PerceivedState, new_person, goal):
- d=simulation.current_day(c);s=checkpoint_payload(c)
- memories=c.execute('select actor,memory,sha256 from explore_memory order by actor').fetchall()
- assert any(actor==142 for actor,_,_ in memories)
- restored=validate_actor_memories(NAc,memories)
- seller,buyer,_=s['trade_fixture'];cash=lambda x:c.execute('select cash from civilian_enterprises where id=?',(x,)).fetchone()[0];stock=lambda x:c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(x,)).fetchone()[0];loc=lambda x:c.execute('select current_location_id from actors where id=?',(x,)).fetchone()[0]
- person=new_person('142');person['condition'].update(nourishment=35,rest=100,health=round(health.build_health_packet(c,142)['functional_capacity']))
- vals={'cash':cash(buyer),'food':0,'raw':stock(buyer),'position':'bakery' if loc(142)==loc(645) else 'home','shop_stock':stock(seller) if loc(142)==loc(645) else 0,'household_food':0,'social_partners':[],'worker':False}
- view=perceived_state(PerceivedState,142,d,person,vals,[goal('142','nourishment','pressure',30,70)],
-      source='Caerness projection',budget=3,commitment={'due':32,'fulfilled':True});plan=BoundedPlanner().choose(view)['selected']['steps']
- projection=dict(day=d,locations=[loc(142),loc(645)],balances=[cash(seller),cash(buyer),stock(seller),stock(buyer)],plan=plan,restored_actors=restored,interior_status='invalidated: no authoritative interior entry',quest_status='historical: independent economy',knowledge_seen_day=s['memory']['645']['seen_day'])
- s['current_projection']=projection;persist_checkpoint_payload(c,s);return projection
+def unified_state(c,accounts,health):
+    """Read objective state and separately identify the actor's last observation."""
+    day,tick=exploration_time(c)
+    observation=row(c,'select tick,payload from sched_perceptions where actor=? and subject=? order by tick desc limit 1',(142,645))
+    if observation is not None:
+        assert observation[0]<=tick
+        observation=dict(tick=observation[0],day=observation[0]//48,payload=json.loads(observation[1]))
+    return dict(day=day,tick=tick,locations=[actor_location(c,a) for a in (142,645)],
+                accounts=[dict(actor=a,**v) for a,v in sorted(accounts.items())],
+                health=health.build_health_packet(c,142)['functional_capacity'],
+                observation=observation)
 
-def unified_clock(c, simulation, health, NAc):
- from rpg_world.state import advance_native_day
- d=simulation.current_day(c);s=checkpoint_payload(c);b,h=actor_memory_record(c,142)
- t=json.loads(b)['saved_at']+86400
- advance_native_day(simulation,c,d+1)
- b=resave_memory_at_clock(NAc,b,h,t)
- loc=lambda a:c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]
- seller,buyer,_=s['trade_fixture']
- balances=c.execute('select id,cash from civilian_enterprises where id in (?,?) order by id',(seller,buyer)).fetchall()
- stock=c.execute('select enterprise_id,quantity from commercial_stock where enterprise_id in (?,?) and good_id=2 order by enterprise_id',(seller,buyer)).fetchall()
- projection=dict(day=d+1,locations=[loc(142),loc(645)],balances=[list(x) for x in balances],stock=[list(x) for x in stock],health=health.build_health_packet(c,142)['functional_capacity'],memory_time=t,observation_day=s['memory']['645']['seen_day'],plan_status='invalidated pending replan',condition_status='historical pending physiological update',quest_status='historical independent economy')
- s['current_projection']=projection
- persist_memory(c,142,b);persist_checkpoint_payload(c,s)
- return dict(projection=projection,memory_hash=sha(b))
+
+def unified_refresh(c,scheduler,health):
+    """Replan from current runtime state, without persisting a second projection."""
+    before=digest(c)
+    scheduler.check(c)
+    memories=c.execute('select actor,memory,sha256 from explore_memory order by actor').fetchall()
+    assert any(actor==142 for actor,_,_ in memories)
+    restored=validate_actor_memories(scheduler.api.NAc,memories)
+    accounts=scheduler.accounts(c)
+    meal=scheduler.meal_view(c,142,accounts)
+    result=dict(unified_state(c,accounts,health),plan=meal[2] if meal else None,
+                restored_actors=restored)
+    assert digest(c)==before
+    return result
+
+
+def unified_clock(c,scheduler,health):
+    """Advance the real scheduler, preserving memories until an actual observation."""
+    assert c.in_transaction
+    scheduler.check(c)
+    prior=unified_state(c,scheduler.accounts(c),health)
+    memories={actor:checksum for actor,checksum in c.execute('select actor,sha256 from explore_memory order by actor')}
+    scheduler.advance(c,48)
+    scheduler.check(c)
+    result=unified_state(c,scheduler.accounts(c),health)
+    assert result['day']==prior['day']+1 and result['tick']==prior['tick']+48
+    assert result['observation']==prior['observation']
+    assert memories==dict(c.execute('select actor,sha256 from explore_memory'))
+    return dict(result,memory_hashes=[dict(actor=a,sha256=h) for a,h in sorted(memories.items())],
+                state_hash=gameplay_digest(c))
+
 
 def run_clock_database(r,dest):
- import os
- from contextlib import closing
- sys.path[:0]=[str(r/'retest/src'/x) for x in ['Caerness-master','Maxim-main/src']]
- from engine import db,simulation,health
- from maxim.decisions.nac import NAc
- with preserve_database_path(dest):
-  with closing(db.connect()) as c,c:
-   c.execute('begin immediate');result=unified_clock(c,simulation,health,NAc)
-   assert_database_integrity(c)
-  return result
+    from contextlib import closing
+    with preserve_database_path(dest):
+        scheduler=Scheduler(r)
+        from engine import health
+        with closing(connect(dest)) as c,c:
+            c.execute('begin immediate')
+            return unified_clock(c,scheduler,health)
+
+
+def run_refresh_database(r,dest,*,repeat=False):
+    from contextlib import closing
+    with preserve_database_path(dest):
+        scheduler=Scheduler(r)
+        from engine import health
+        with closing(connect(dest)) as c:
+            result=unified_refresh(c,scheduler,health)
+            if repeat:assert result==unified_refresh(c,scheduler,health)
+            return result
+
 
 def run_unified(r,p,fixture):
- import os
- from contextlib import closing
- sys.path[:0]=[str(r/'retest/src'/x) for x in ['Caerness-master','Maxim-main/src']]+[str(r/'replan/popsim-main/src')]
- from engine import db,simulation,health
- from maxim.decisions.nac import NAc
- from popsim.planning import BoundedPlanner,PerceivedState
- from popsim.people import new_person,goal
- out=[]
- with preserve_database_path():
-  for mode in ('continuous','restart'):
-   dest=p/(mode+'.db');backup(fixture,dest);os.environ['CAERNESS_DB_PATH']=str(dest)
-   def cycle(c):
-    with c:return unified_refresh(c,simulation,health,NAc,BoundedPlanner,PerceivedState,new_person,goal)
-   with closing(db.connect()) as c:
-    a=cycle(c)
-    if mode=='continuous':b=cycle(c)
-   if mode=='restart':
-    with closing(db.connect()) as c:b=cycle(c)
-   assert a==b
-   with closing(db.connect()) as c:
-    assert_database_integrity(c)
-   out.append(b)
-  assert out[0]==out[1]
- (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
+    from tests.scenarios import database_digest
+    original=database_digest(fixture)
+    out=[]
+    for mode in ('continuous','restart'):
+        dest=p/(mode+'.db')
+        backup(fixture,dest)
+        result=run_refresh_database(r,dest,repeat=mode=='continuous')
+        if mode=='restart':
+            fresh=subprocess.check_output([*scenario_command('cross_refresh'),'--source-root',str(r),
+                '--output',str(p),'--fixture',str(fixture.resolve()),'--profile','unified',
+                '--refresh-replay',str(dest)],text=True)
+            assert json.loads(fresh.splitlines()[-1])==json.loads(json.dumps(result))
+        assert database_digest(dest)==original
+        out.append(result)
+    assert out[0]==out[1] and database_digest(fixture)==original
+    (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2))
+
 
 def aeon_pending(c, worker, crash=False):
  import os
@@ -206,12 +223,13 @@ def aeon_sync(c, worker):
 def cross_refresh_main():
  import argparse
  parser=argparse.ArgumentParser(description="Historical migration regression candidate; use trusted pinned sources and fixtures")
- parser.add_argument("--source-root",type=Path,required=True)
+ parser.add_argument("--source-root",type=Path,required=True,help="Reviewed scheduler sources directory for unified and clock profiles")
  parser.add_argument("--output",type=Path,required=True)
  parser.add_argument("--fixture",type=Path,required=True)
  parser.add_argument("--restore",type=Path)
  parser.add_argument("--profile",choices=("cross","social","unified","clock","aeon","aeon-pending","aeon-rng","social-projection","social-candidates"),default="cross")
  parser.add_argument("--clock-replay",type=Path,help="Internal fresh-process clock replay database")
+ parser.add_argument("--refresh-replay",type=Path,help=argparse.SUPPRESS)
  parser.add_argument("--crash",action="store_true",help="Inject historical pending assignment crash")
  parser.add_argument("--recognizer",type=Path,help="Trusted historical Talktown drama source")
  parser.add_argument("--social-verify",type=Path,help="Internal fresh-process projection verification")
@@ -221,6 +239,9 @@ def cross_refresh_main():
  if a.clock_replay:
   if a.profile!="clock":parser.error("clock replay requires clock profile")
   print(json.dumps(run_clock_database(r,a.clock_replay.resolve(strict=True))));return
+ if a.refresh_replay:
+  if a.profile!="unified":parser.error("refresh replay requires unified profile")
+  print(json.dumps(run_refresh_database(r,a.refresh_replay.resolve(strict=True))));return
  if a.social_verify:
   if a.profile not in ("social-projection","social-candidates"):parser.error("Projection profile required")
   from contextlib import closing
@@ -248,11 +269,13 @@ def cross_refresh_main():
    with closing(sqlite3.connect(f)) as c:result=aeon_rng_probe(c,worker)
   (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result));return
  if a.profile=='clock':
+  from tests.scenarios import database_digest
+  original=database_digest(a.fixture)
   out={}
   for mode in ('continuous','restart'):
    dest=p/(mode+'.db');backup(a.fixture,dest)
    out[mode]=run_clock_database(r,dest) if mode=='continuous' else json.loads(subprocess.check_output([*scenario_command('cross_refresh'),'--source-root',str(r),'--output',str(p),'--fixture',str(a.fixture),'--profile','clock','--clock-replay',str(dest)],text=True).splitlines()[-1])
-  assert out['continuous']==out['restart'],out
+  assert out['continuous']==out['restart'] and database_digest(a.fixture)==original,out
   (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2));return
  if a.profile=='unified':
   run_unified(r,p,a.fixture);return

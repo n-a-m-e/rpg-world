@@ -131,3 +131,19 @@ python -m tests.native work --help
 The independently grouped economic feedback, meal execution and discovery
 drivers accept their existing options directly. See the scenario help for
 required trusted inputs and optional native worker paths.
+
+Refresh and clock verification use a scheduler checkpoint and the reviewed
+scheduler sources directory, not a separate scenario projection:
+
+```sh
+python -m tests.scenarios.checkpoint cross_refresh --profile unified --source-root SRC --fixture SCHED.db --output refresh-check
+python -m tests.scenarios.checkpoint cross_refresh --profile clock --source-root SRC --fixture SCHED.db --output clock-check
+```
+
+Refresh is read-only, including fresh-process replay. Clock verification advances
+the scheduler by 48 half-hour ticks on a disposable copy. It checks the native
+calendar, actor needs and shared clock, without changing previous observations
+or refreshing memory timestamps. Native trade crash verification uses scheduler
+action and learning rows and requires native fulfilment; no separate trade report
+or receipt storage is necessary.
+
