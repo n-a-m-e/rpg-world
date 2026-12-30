@@ -1035,32 +1035,25 @@ class Scheduler(Loop,InstructionOperations):
                 if food is None or self.debit_food_possession(c,item,food['owner'],food['portions']) is None:
                     status='invalidated'
                 else:
-                    needs=json.loads(val(c,'select payload from sched_group_needs where cohort=?',(cohort,)))
-                    if food['portions']==group_view(c,cohort)['anonymous']:
+                    states,frontier=load_physiological_subsets(c,cohort)
+                    if frontier!=tick:raise ValueError('Meal subset frontier mismatch')
+                    def recover(needs):
                         if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
-                        c.execute('update sched_group_needs set payload=? where cohort=?',(dump(needs),cohort))
-                    if row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
-                        states,frontier=load_physiological_subsets(c,cohort)
-                        if frontier!=tick:raise ValueError('Meal subset frontier mismatch')
-                        def recover(needs):
-                            if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
-                        store_physiological_subsets(c,cohort,partition_physiology(states,food['portions'],recover),tick)
+                    store_physiological_subsets(c,cohort,partition_physiology(states,food['portions'],recover),tick)
             c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,due,action))
 
     def start_collective_activities(self,c,tick):
         """Schedule supported anonymous actions on the common frontier."""
         if not schema_installed(c,'sched_activities'):return
-        for cohort,model,scale,threshold,payload in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold,n.payload
+        for cohort,model,scale,threshold in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold
             from sched_population_groups g join sched_biology b on b.id=g.model
-            join sched_group_needs n on n.cohort=g.cohort join cohorts x on x.id=g.cohort
+            join cohorts x on x.id=g.cohort
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
             if row(c,"select 1 from sched_activities where cohort=? and status='running' and due_tick>?",(cohort,tick)):continue
-            needs=json.loads(payload)
-            if row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
-                states,frontier=load_physiological_subsets(c,cohort)
-                if frontier!=tick:raise ValueError('Activity subset frontier mismatch')
-                needs=max((state for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
+            states,frontier=load_physiological_subsets(c,cohort)
+            if frontier!=tick:raise ValueError('Activity subset frontier mismatch')
+            needs=max((state for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
             actions=self.basic_activity_candidates(needs)
             if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):

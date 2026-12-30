@@ -141,9 +141,6 @@ create table if not exists sched_population_groups(
     birth_carry integer not null default 0 check(birth_carry between 0 and 999999),
     death_carry integer not null default 0 check(death_carry between 0 and 999999));
 create index if not exists sched_group_due on sched_population_groups(next_tick,cohort);
-create table if not exists sched_group_needs(
-    cohort integer primary key references sched_population_groups(cohort),
-    payload text not null, observed_tick integer not null);
 create table if not exists sched_group_subsets(
     cohort integer not null references sched_population_groups(cohort),
     payload text not null, count integer not null check(count>0),
@@ -177,7 +174,6 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
     c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-    c.execute('insert into sched_group_needs values(?,?,?)',(cohort,dump(initial),tick))
     store_physiological_subsets(c,cohort,[(population,initial)],tick)
     return cohort
 
@@ -372,23 +368,14 @@ def advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel):
 
 def advance_group_needs(c,before,after,awake,sleep):
     """Advance anonymous physiology with the same awake kernel as identified minds."""
-    if not schema_installed(c,'sched_group_needs'):return
+    if not schema_installed(c,'sched_group_subsets'):return
     for cohort,model,scale,sleep_scale in c.execute("""select g.cohort,g.model,b.awake_scale,b.sleep_scale
         from sched_population_groups g join sched_biology b on b.id=g.model
         join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
         if not group_view(c,cohort)['anonymous']:continue
-        saved=row(c,'select payload,observed_tick from sched_group_needs where cohort=?',(cohort,))
-        if saved is None:
-            raise ValueError('Anonymous group lacks initial physiology')
-        if saved[1]!=before:raise ValueError('Anonymous physiology frontier mismatch')
-        needs=json.loads(saved[0])
-        sleeping=row(c,"select 1 from sched_activities where cohort=? and kind='sleep' and started_tick<=? and due_tick>=?",(cohort,before,after))
+        sleeping=row(c,"select 1 from sched_activities where cohort=? and kind='sleep' and status='running' and started_tick<=? and due_tick>=?",(cohort,before,after))
         hours=(after-before)/2*(sleep_scale if sleeping else scale)
-        kernel=sleep if sleeping else awake
-        if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
-            advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel)
-        updated=advance_physiological_subsets([(1,needs)],hours,kernel)[0][1]
-        c.execute('update sched_group_needs set payload=?,observed_tick=? where cohort=?',(dump(updated),after,cohort))
+        advance_stored_physiological_subsets(c,cohort,before,after,hours,sleep if sleeping else awake)
 
 
 def resolve_group_member(scheduler,c,cohort,ordinal):
@@ -423,8 +410,6 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     c.execute("""insert into cohort_memberships(cohort_id,actor_id,role,joined_day,membership_status)
         values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-    saved=row(c,'select payload from sched_group_needs where cohort=?',(cohort,)) if schema_installed(c,'sched_group_needs') else None
-    if saved is not None:initial=json.loads(saved[0])
     if partition is not None:
         initial,survivors=partition
         store_physiological_subsets(c,cohort,survivors,tick)
