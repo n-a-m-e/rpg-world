@@ -270,13 +270,22 @@ jobs:
           import sqlite3, numpy, tempfile, pathlib
           with tempfile.TemporaryDirectory() as tmp:
               db=sqlite3.connect(pathlib.Path(tmp)/"world.db", isolation_level=None)
-              db.execute("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER)")
-              db.execute("INSERT INTO actor VALUES(1,100)")
-              first=db.execute("SELECT dolt_commit('-A','-m','initial')").fetchone()
+              from rpg_world.state import commit_world_tick,branch_world_tick,digest
+              db.executescript("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER); INSERT INTO actor VALUES(1,100); CREATE TABLE world_state(id INTEGER PRIMARY KEY,current_day INTEGER); INSERT INTO world_state VALUES(1,0); CREATE TABLE explore_clock(tick INTEGER); INSERT INTO explore_clock VALUES(0);")
+              first=commit_world_tick(db)
+              initial=digest(db)
               db.execute("UPDATE actor SET health=80")
-              second=db.execute("SELECT dolt_commit('-A','-m','tick')").fetchone()
+              db.execute("UPDATE explore_clock SET tick=1")
+              second=commit_world_tick(db)
               assert first != second
-              assert db.execute("SELECT health FROM actor").fetchone()==(80,)
+              advanced=digest(db)
+              assert branch_world_tick(db,first,"replay")==0
+              assert digest(db)==initial
+              db.execute("UPDATE actor SET health=80")
+              db.execute("UPDATE explore_clock SET tick=1")
+              assert digest(db)==advanced
+              commit_world_tick(db)
+              print("Production tick checkpoint and branch replay PASS")
               db.close()
           PY
       - name: Qualify Caerness opening state offline

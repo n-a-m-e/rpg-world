@@ -189,3 +189,19 @@ def commit_world_tick(c):
     commit=val(c,"SELECT dolt_commit('-A','-m',?)",(f"world tick {tick}",))
     c.commit()
     return commit
+
+
+def branch_world_tick(c, commit, branch):
+    """Restore a committed tick on a new branch, preserving the original timeline."""
+    if c.in_transaction:
+        raise ValueError("Finish the simulation transaction before branching")
+    if not isinstance(commit,str) or not commit or not isinstance(branch,str) or not branch:
+        raise ValueError("Commit and branch are required")
+    val(c,"SELECT dolt_branch(?,?)",(branch,commit))
+    val(c,"SELECT dolt_checkout(?)",(branch,))
+    day,tick=exploration_time(c)
+    if val(c,"SELECT current_day FROM world_state WHERE id=1") != day:
+        raise ValueError("Restored clocks disagree")
+    install_world_clock(c,tick)
+    assert_database_integrity(c)
+    return tick
