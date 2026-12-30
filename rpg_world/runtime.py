@@ -59,6 +59,12 @@ create table if not exists sched_constraint_events(
     travel_plan integer not null references travel_plans(id),
     primary key(instruction,tick,travel_plan));
 create index if not exists sched_instruction_actor on sched_instructions(actor,priority desc,issued_tick,id);
+create table if not exists sched_collective_food_access(
+    cohort integer not null references cohorts(id),
+    item integer not null references possessions(id),
+    owner integer not null references actors(id),
+    primary key(cohort,item,owner)
+);
 create table if not exists sched_activities(
     action text primary key, actor integer references actors(id),
     cohort integer references cohorts(id), instruction text references sched_instructions(id),
@@ -1274,6 +1280,31 @@ class Scheduler(Loop,InstructionOperations):
         return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
+    def collective_food_candidates(self,c,cohort):
+        """Discover explicitly authorized, colocated native food for a cohort."""
+        view=group_view(c,cohort)
+        portions=view['anonymous']
+        if not portions or not schema_installed(c,'sched_collective_food_access'):return []
+        return [dict(item=item,owner=owner,portions=portions) for item,owner in c.execute("""
+            select p.id,p.holder_actor_id from sched_collective_food_access g
+            join possessions p on p.id=g.item and p.holder_actor_id=g.owner
+            join actors a on a.id=g.owner
+            where g.cohort=? and a.current_location_id=? and a.status not in ('dead','deceased','historical')
+            and p.status='held' and p.item_type='food' and p.quantity>=?
+            order by p.id""",(cohort,view['location_id'],portions))]
+
+    def authorize_collective_food(self,c,cohort,item,owner):
+        """Register an explicit owner grant; caller must authorize the owner."""
+        if not c.in_transaction:raise ValueError('Food grant requires a transaction')
+        group_view(c,cohort)
+        if not row(c,"select 1 from possessions where id=? and holder_actor_id=? and item_type='food' and status='held'",(item,owner)):
+            raise ValueError('Owner does not hold this food')
+        c.execute('insert or ignore into sched_collective_food_access(cohort,item,owner) values(?,?,?)',(cohort,item,owner))
+
+    def revoke_collective_food(self,c,cohort,item,owner):
+        if not c.in_transaction:raise ValueError('Food revocation requires a transaction')
+        c.execute('delete from sched_collective_food_access where cohort=? and item=? and owner=?',(cohort,item,owner))
+
     def debit_food_possession(self,c,item,owner,portions):
         """Debit authorized native food atomically, with no partial consumption."""
         if type(portions) is not int or portions<=0:raise ValueError('Positive whole portions required')
