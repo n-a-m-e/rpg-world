@@ -26,8 +26,9 @@
     {
       "id": "one-sim",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "e5b113421a60813220bf30814facc4d803cf8f05",
+      "license_status": "unverified",
+      "repository": "https://github.com/mhndayesh/one-sim"
     },
     {
       "id": "maxim",
@@ -46,8 +47,9 @@
     {
       "id": "emergent-rpg-engine",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "57827de030d6af3ea9a87a1e0bd3559576c8c96d",
+      "license_status": "unverified",
+      "repository": "https://github.com/Lei-TzuY/emergent-rpg-engine"
     },
     {
       "id": "autonomous-world",
@@ -65,8 +67,9 @@
     {
       "id": "questless",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "47e97043263727f4d70dec2d36289cf5b52b8fdd",
+      "license_status": "unverified",
+      "repository": "https://github.com/Adiezc/questless"
     },
     {
       "id": "bakerrrr",
@@ -90,8 +93,9 @@
     {
       "id": "popsim",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "14cacbac1edb803b43cb4c22223ab365d73dca7e",
+      "license_status": "unverified",
+      "repository": "https://github.com/aadavis25/PopSim"
     },
     {
       "id": "genesis",
@@ -142,8 +146,9 @@
     {
       "id": "talktown",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "e8751ffa05def902dbc956852dad10e866b578d8",
+      "license_status": "unverified",
+      "repository": "https://github.com/james-owen-ryan/talktown"
     }
   ]
 }
