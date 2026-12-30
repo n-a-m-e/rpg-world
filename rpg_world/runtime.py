@@ -344,6 +344,38 @@ class InstructionOperations:
         synchronize_native_goals(c,tick)
         return {'actor':actor,'cancelled_tick':tick,'cancelled':ids}
 
+    def outcomes(self,c,actor,since=0):
+        """Read own action receipts and instruction lifecycle, never another actor's ledger."""
+        if type(since) is not int or since<0:raise ValueError('Nonnegative starting tick required')
+        if not row(c,"select 1 from actors where id=? and actor_type='character'",(actor,)):
+            raise ValueError('Unknown character')
+        tick=val(c,'select tick from explore_clock')
+        if since>tick:raise ValueError('Starting tick is after the world clock')
+        # Some internal receipts include forecasts and the balances of unrelated
+        # accounts. Expose only the visible action facts, not their full payloads.
+        activities=[]
+        own_fields=('status','reason','duration','food','food_consumed','possession',
+                    'kin','wages_paid','delivered','contract','order')
+        for entry in c.execute("""select a.action,a.kind,a.started_tick,a.due_tick,
+                a.finished_tick,a.status,a.start_location,s.result
+                from sched_activities a join sched_actions s on s.id=a.action
+                where a.actor=? and (a.finished_tick is null or a.finished_tick>=?)
+                order by a.started_tick,a.action""",(actor,since)):
+            receipt=dict(entry);payload=receipt.pop('result')
+            if payload is not None:
+                result=json.loads(payload);outcome=result.get('outcome',{})
+                receipt['outcome']={k:outcome[k] for k in own_fields if k in outcome}
+                receipt['own_needs_after']=result.get('needs',{})
+            activities.append(receipt)
+        native=[dict(r) for r in c.execute("""select id,day,action_type,status,target_goal_id
+                from decisions where actor_id=? and day>=? order by day,id""",(actor,(since+47)//48))]
+        instructions=[dict(r) for r in c.execute("""select id,kind,choice,priority,issued_tick,
+                activates_tick,expires_tick,target_location,window_start,window_end,
+                cancelled_tick,interrupted_tick,interruption_reason,consumed_action,consumed_decision,native_goal
+                from sched_instructions where actor=? order by issued_tick,id""",(actor,))]
+        return {'actor':actor,'tick':tick,'since_tick':since,'activities':activities,
+                'native_decision_receipts':native,'instructions':instructions}
+
     def native_view(self,c,actor):
         """Actor-relative native observations, without cache writes surviving."""
         return self._native_projection(c,actor,view=True)
@@ -995,6 +1027,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
     resume=s.add_parser('resume-autonomy');resume.add_argument('--actor',type=int,required=True)
+    outcomes=s.add_parser('outcomes');outcomes.add_argument('--actor',type=int,required=True);outcomes.add_argument('--since',type=int,default=0)
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
     nv=s.add_parser('native-view');nv.add_argument('--actor',type=int,required=True)
     account=s.add_parser('bind-account');account.add_argument('--actor',type=int,required=True);account.add_argument('--enterprise',type=int,required=True);account.add_argument('--food-good',type=int,required=True)
@@ -1023,7 +1056,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
-    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
         with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
@@ -1053,6 +1086,15 @@ def scheduler_cli(argv, factories, *, default_layer):
             w.bind_account(c,a.actor,a.enterprise,a.food_good)
             if a.checkpoint_actions:commit_world_tick(c)
         print(dump({'actor':a.actor,'enterprise':a.enterprise,'food_good':a.food_good}));return
+    if a.cmd=='outcomes':
+        with contextlib.closing(open_campaign()) as c:
+            c.execute('pragma query_only=on')
+            c.execute('begin')
+            state=digest(c)
+            result=InstructionOperations().outcomes(c,a.actor,a.since)
+            if digest(c)!=state:raise ValueError('Outcome discovery modified world state')
+            print(dump(result))
+        return
     if a.cmd in ('native-choices','native-view'):
         sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
         w=InstructionOperations()

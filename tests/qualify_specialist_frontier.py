@@ -96,6 +96,17 @@ def qualify(sources,opening,destination):
         second=run()
         assert first==second,(first,second)
         print('PASS seven-day actual native/specialist frontier meals, sleep and exact replay',first)
+        before_history=digest(c)
+        for actor in actors:
+            history=scheduler.outcomes(c,actor,tick)
+            assert history['tick']==tick+336 and all(x['action'].endswith(f':{actor}') for x in history['activities'])
+            meals=[a for a in history['activities'] if a['kind']=='meal' and a['status']=='completed']
+            assert len(meals)==12 and meals[0]['outcome']['food_consumed']==1
+            assert not any(k in meals[0]['outcome'] for k in ('before','after','chain'))
+            assert any(i['kind']=='stay' for i in history['instructions'])
+        assert scheduler.outcomes(c,independent,tick)['native_decision_receipts']
+        assert digest(c)==before_history
+        print('PASS read-only actor-scoped outcome and instruction history without unrelated account balances')
         # The two buyers have equivalent local resources, need and instructions.
         # Both begin the same recipe at the same tick; the native market lot has
         # only enough stock for one purchase. No alternative supplier exists.

@@ -1,196 +1,167 @@
-# Universal character simulation: milestone 1
+# Universal character simulation
 
-## Authority and upstream constraint
+## State authority
 
-Pinned Caerness b1185903d6a23cbe1ba49bb5755d1a42a762582a already reviews actors
-in due-day/actor-ID order. Its `engine.simulation._review_actor` explicitly skips
-autonomous decisions for the configured `player_state.player_actor_id`. The
-integrated runtime leaves that camera unset; a character focus is an external
-client concern, not simulation authority. Native reviews are still executed by
-Caerness itself.
+Caerness remains authoritative for native identity, character location,
+possessions, relationships, beliefs, native goals, travel, production,
+commerce, and calendar days. The shared half-hour clock is `explore_clock`;
+the native day is the integer division of that tick by 48. The scheduler owns
+external instructions and specialist activity lifecycles. Existing Aevum
+need snapshots are stored per native identity, and Maxim memory is persisted
+against that identity. PopSim planning and Questless ledger projections are
+disposable and are checked against native balances before settlement.
+DoltLite versions the relational state, including allocation sequences.
 
-The specialist roster now discovers existing specialist mind projections instead of provisioning two hard-coded test characters. The specialist mind population itself remains a calibrated vertical slice. It cannot
-be expanded by blindly giving every actor an invented enterprise and human
-need snapshot. Native actor profiles and native domain objects remain
-authoritative. Native and specialist scheduling currently lack unified activity
-ownership: native reviews may still produce actions while the integrated
-specialist scheduler is active. The next milestone must resolve that overlap.
+Pinned Caerness b1185903d6a23cbe1ba49bb5755d1a42a762582a excludes its
+configured camera actor from native autonomous decisions. The integrated
+scheduler leaves that camera unset. Client focus does not belong to world
+state. Native reviews retain Caerness's due-day/actor-ID ordering; when a
+specialist character has a running non-idle activity, its native review
+uses the native hold candidate rather than choosing a competing commitment.
+Native domain processes remain active.
 
-## Instruction contract
+The pinned PopSim source was corrected from an unrelated repository to
+natbannister/popsim at 28dd28ac25c15c43cfba5ba3a4d67976167c8d13,
+verified against the earlier test archive's Git commit and GitHub source.
+Upstream implementations are not vendored.
 
-`sched_instructions` references native actor identities instead of the fixture
-roster. Records are relational and versioned, with activation and optional
-expiry ticks, priority, cancellation, and distinct native-decision or specialist
-action consumption receipts. Supported kinds are one-time selection (`once`),
-repeated preference (`prefer`), and exact candidate exclusion (`avoid`).
-Highest priority wins, then oldest issue tick, then lexical instruction ID.
-An avoidance filters lower-priority requests; fallback hold/idle cannot be
-excluded. Instructions never create a candidate. An ineligible request waits
-until eligible or expiry. No wall-clock time or random draws are added.
+## Instructions and interface
 
-Native action keys are prefixed with `native:`; discover them using
-`native-choices --actor ID` (read-only). A request is handled at the character's
-next native review, not immediately, and uses Caerness candidate generation,
-audit, and mutation APIs. In the absence of a matching request/avoidance, native
-selection is unchanged. Specialist choices continue using their existing
-decision/receipt machinery and the same instruction table.
+All living native characters accept the same relational `sched_instructions`
+mechanism. No instruction creates an otherwise infeasible candidate.
+Instruction selection is highest priority, oldest issue tick, then lexical
+instruction ID; avoidance filters lower-priority requests and safe fallback
+cannot be excluded. A once request waits until eligible, and failed,
+invalidated or interrupted specialist activities release its consumption.
+Instructions can activate later, expire, be cancelled, or be linked to a
+native goal. Cancelled or expired linked active goals are paused rather
+than deleting their history or personal goals.
 
-Example: `instruct rest-request --actor ID --choice native:hold:current_commitments --ticks 96 --priority 10`.
-Use `--kind prefer` or `--kind avoid` for persistent behaviour, `--delay N`
-for time-based activation, and `cancel-instruction ID --actor ID` to cancel.
-These are action-key preferences/restrictions, not semantic goals or spatial
-constraints. General semantic goals remain future work. A finite `stay` instruction now uses native hierarchical location containment and cancels disallowed actor travel plans on the shared frontier. Forced native relocation/death interrupts the constraint and keeps the actual location; no teleport or invented movement. A hunger-at-100 rule interrupts sleep and overrides action preferences when an actual food candidate exists; species-specific safety rules remain to be developed. Explicit specialist `step --choice` requests are submitted as one-tick instructions rather than bypassing conflict resolution.
+Use the layer-specific CLI with `--sources SOURCES --db WORLD`:
 
-## Next scheduling milestone
+* `choices --actor ID --scene`: actor-relative candidate discovery and view.
+  Native and available specialist choices share the entry point. Native
+  discovery rolls back its upstream context-cache writes.
+* `instruct REQUEST --actor ID --choice KEY --ticks N`: once by default;
+  use `--kind prefer` or `--kind avoid` for repeated preferences or exact
+  candidate restrictions. Native candidate keys are prefixed with
+  `native:` and are evaluated on native review days.
+* `instruct TOWN --actor ID --kind stay --location AREA --ticks 336`:
+  seven simulated days. Area must currently contain the character and may
+  be its current native location or ancestor. Then call `advance 336`.
+* `instruct OBJECTIVE --actor ID --kind goal --choice DESCRIPTION
+  --priority 50`: links to a native goal, not a free-form semantic planner.
+* `--delay N`, `--priority N`, and `--window START END`: delayed activation,
+  deterministic precedence, and a recurring half-hour clock window for
+  once/prefer/avoid. 36–12 means 18:00–06:00 including midnight, not
+  astronomical sunset.
+* `cancel-instruction REQUEST --actor ID` or `resume-autonomy --actor ID`:
+  cancel a request or the actor's outstanding external instructions.
+* `advance N`: advance and commit every half-hour frontier.
+* `outcomes --actor ID --since TICK`: own specialist activity facts, native
+  decision receipts and instruction lifecycle. Internal forecasts and other
+  actors' balances are excluded; native decisions preserve their native day
+  granularity and are separate from observations and beliefs.
+* `checkpoint`, `history`, `rollback TICK --branch NAME`,
+  `fork COMMIT --branch NAME`: versioned timeline operations.
 
-Use a fixed half-hour frontier (already authoritative) with persistent due
-activity rows and deterministic actor-ID tie-breaking. Advance the clock once
-per frontier; native day processes execute once on midnight. A discrete-event
-optimization can skip empty intervals only once equivalent replay is proven.
-Convert specialist operations to start/progress/finish handlers against their
-native state, not a shim that suppresses synchronous clock updates. Preserve
-native travel and craft due dates and avoid advancing their clocks twice.
-Aevum currently owns only fixture mind snapshots; determine biological needs
-from actual actor capabilities before enrolling other species. No claim of
-universal concurrency, species support or a seven-day settlement constraint
-is made by this milestone.
+Stay instructions are resolved per actor in priority order. Native routes
+whose target or active segment leaves the allowed area are cancelled using
+Caerness ecology. Forced relocation or death interrupts the constraint and
+preserves actual world state; no teleportation. The checks occur on shared
+frontiers and around native day processing, not inside every domain provider.
 
-## Fixed-tick frontier (initial conversion)
+## Shared fixed-tick frontier
 
-`advance` through the checkpointed CLI now calls the shared frontier once per
-half-hour. Free specialist-roster actors are evaluated in actor-ID order, and
-each receives a persisted activity with an authoritative start and due tick.
-All sleep activities recover for the same elapsed interval while other minds
-receive awake drift. Idle finishes in one tick, sleep in the pinned Aevum eight-hour duration, and meals reserve elapsed time per planner recipe. Meal settlement
-runs the existing native-commerce/Questless conservation handler atomically at
-completion, after revalidating its plan and supplier against current balances.
-Simultaneous completions settle in actor-ID order. Changed plans or native
-location/death interrupts terminate without falsely marking the instruction
-consumed. Completion receipts and the activity rows live in the same versioned
-database. A failed tick is rolled back by the existing checkpoint transaction.
+The selected architecture is a hybrid of a deterministic fixed half-hour
+frontier and native day-based due events. Each free specialist actor selects
+an action in actor-ID order and creates a durable `sched_activities` row with
+start and due tick. The world then advances once for everyone, including
+crossing a native day exactly once. Sleep recovery applies to all sleeping
+actors; awake needs drift for others. At completion, activities settle in
+actor-ID order and revalidate preconditions and resource contention. Failed
+ticks roll back as a transaction. Urgent feasible food at maximum hunger
+interrupts sleep without stopping a peer's activity.
 
-Family and one-tick work, commerce, aid, social, news and travel-cancellation operations now use the same frontier and call their existing domain handlers at completion without advancing time independently. Native work-order due dates remain authoritative. This does not yet enforce occupation for the full native craft order lifetime. The frontier explicitly rejects unconverted exploration selections instead of inventing an idle activity. The old direct step path cannot run while a frontier activity is
-active. This is not a completed universal scheduler: multi-stage exploration must be split into durable stages, and native craft/travel occupation must be reconciled with activity state. Layer-specific refresh and narration hooks are wired but not yet qualified on a complete specialist campaign. The underlying human-centric mind initialization remains a calibrated fixture; roster registration itself is now discovery-based and does not grant resources. Native actor reviews continue on the
-native daily timeline while specialist activities use the half-hour frontier.
+The pinned Aevum sleep duration is eight hours for an unscaled configured
+mind. Personal food consumes actual held native possessions. Meal plans
+reuse native commerce with conserved resource settlement and persisted
+learning. Family, work initiation/delivery, commerce, aid, social,
+news and travel cancellation handlers no longer advance the frontier
+independently. Native active travel occupies the character, retaining native
+route/progress and avoiding per-tick idle receipts. Stalled travel can allow
+local activities. Native craft due dates remain native; full worker occupation
+for craft is not implemented.
 
-### Temporary location constraints
+## Enrollment, capabilities, and calibration
 
-Use `instruct town-stay --actor ID --kind stay --location LOCATION_ID --ticks 336`
-to request a seven-day stay in the character's native current location or its
-ancestor. If omitted, the area is the current location. Only one stay per
-character governs at a time, selected by the same priority, issue tick and ID
-ordering; lower-priority stays remain pending. Native active or stalled travel
-plans whose destination or current segment leaves the area are cancelled using
-Caerness ecology and recorded in `sched_constraint_events`. The constraint
-does not prevent native forced relocation or death; that interrupts it. These
-checks are at the shared frontier and before/after native day processing, not
-a full preventive constraint integrated into every domain action provider.
+A pristine Caerness world installs scheduler state without creating the
+reconstructed exploration inn, test IDs 142/645, accounts, cash, or stock.
+Existing specialist minds and newly encountered actors with explicitly
+mapped native subtypes are discovered automatically in ordered native
+identity order. Relational biology profiles configure enabled needs,
+activity capability families, initial needs and drift/recovery/duration
+multipliers. A configured animal and monster use the same rule interface
+as a human, with different parameters; no resource or new location is granted
+by biology binding. Existing need state cannot be overwritten by binding.
 
-### Specialist registration and native possessions
+Account binding links actual actor-owned native enterprise and good.
+The work installer likewise requires explicitly configured native employer,
+escrow, raw input, recipe, location and worker sites rather than provisioning
+scenario-specific facilities or assets. The current work provider is a
+specific two-unit food-processing procurement contract, not general work.
+Other calibrated specialist layers still require extraction of their
+historical setup. Test-only provisioning lives in qualification scripts.
 
-Scheduler installation no longer injects money, food or the actors 142 and 645.
-It registers any living native character with an existing specialist mind and
-detects new projections at each frontier. Native characters without one remain
-native-scheduled and can receive the same instructions. Account binding
-explicitly links an existing enterprise of the character and a native good; it
-does not create balances. Missing economic projections do not make a meal
-candidate feasible. Work/supply layers still contain historical scenario
-calibration and require further extraction into test-only fixtures.
+## Qualification evidence and scope
 
-### Native goals and observations
+Code commit
+[f8250690](https://github.com/n-a-m-e/rpg-world/commit/f8250690bc4050f9be60e5eaa40c17c9632d3def)
+passed [Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52718129245)
+with 336 routine tests, native instruction replay, alternative timeline and
+original restoration, and actual Caerness specialist scenarios. The
+[DoltLite offline bundle](https://github.com/n-a-m-e/rpg-world/actions/runs/52718129193)
+also passed.
 
-A `goal` instruction links to a native Caerness goal on activation; Caerness
-owns its progress, completion and decision effects. Cancellation or expiry
-pauses only that linked goal if it is still active; it does not erase personal
-goals or their histories. This is not a semantic planner for goals such as
-employment or protection: existing native domain providers must supply feasible
-concrete activities. The native view command exposes own location, resources,
-goals, directed relationships and actor-accessible beliefs/evidence separately.
-Like native action discovery, the entire projection is rolled back to eliminate
-the upstream actor context cache mutation. The specialist view is query-only.
+Seven-day actual world test: two co-located native actors, each completed
+12 meals and 11 sleeps; one also completed two family activities. A third
+native actor's review was explicitly made due in test setup and executed
+autonomously. Repeated runs from the same DoltLite checkpoint produced
+identical logical state hash
+`3e6ddac390cdcda89f971929ed1066a921fb984e685e1544dad2277e14edd900`.
+A separate seven-day stay/work scenario completed three funded wage
+deliveries. Other tests verify deterministic contention for the same native
+food lot, interruption, equivalent own inventory consumption, configurable
+human/animal/monster sleep, active native travel concurrent with sleep,
+and persistent time-window activation.
 
-### Upstream source provenance
+These are actual world integrations with explicit initial test calibration,
+not proof that all resident characters already have full daily lives.
+The native opening has 784 living characters and 430 descriptive subtypes;
+no authoritative biological species taxonomy was found. Unmapped characters
+retain native, often much coarser, autonomous review profiles. The first
+seven-day specialist test did not observe an additional uncalibrated native
+review. No production human mind or inventory is invented for them.
 
-The real specialist qualification exposed an unrelated PopSim repository in the
-initial registry. The previously tested archive contains Git commit
-28dd28ac25c15c43cfba5ba3a4d67976167c8d13 in its ZIP comment; GitHub commit
-search located natbannister/popsim at that exact commit, including the expected
-people and bounded planning APIs. The pin now points to that immutable source.
-No upstream code was vendored or fabricated. Full specialist results require
-the actual-world qualification runner to pass.
+## Remaining architecture blockers
 
-Native instruction submission/observation now load only native state and
-Caerness when required, not all specialist dependencies. Native reviews while
-an actor is engaged in a persisted non-idle specialist activity select the
-native hold/current-commitments candidate rather than launching a second
-commitment. Native domain/environmental processes are not suppressed.
+* Authoritative biological classifications, needs (including thirst/hygiene
+  where biologically appropriate) and reachable resources for every
+  applicable native character; actual world-wide subday autonomy.
+* Native review/role exposure cadence reconciliation with the subday
+  frontier without double-simulating actors or altering native event rates.
+* General goal-to-plan and knowledge-bounded movement, area avoidance,
+  conditional environmental predicates, and explicit high-priority safety
+  rules including non-food emergencies.
+* Mature species-specific activities such as hunting/foraging; configured
+  species tests are not evidence that native animals already hunt.
+* Native craft occupation, interruptible multi-stage exploration, and
+  conversion/removal of the remaining synchronous step/run path.
+* Actual integrated full-population deterministic replay, plus wider
+  coverage of specialist environments, learning, interaction and contention.
 
-### Native-world installation without a scenario
-
-The base scheduler installs its relational state and shared clock directly on a
-pristine native database. It no longer requires creating a reconstructed inn,
-calibrating two named actors, or loading unrelated exploration providers.
-Navigation and cartography are loaded when an explicit exploration operation
-requires them. The actual specialist qualification now uses the production
-constructor and installation path; only its test-specific mind and stock
-projections are calibrated after installation.
-
-`choices --actor ID --scene` now uses the same discovery command for native
-characters and those with specialist projections. It combines feasible native
-candidate keys with specialist candidate keys where a projection exists, and
-keeps the actor-relative native view distinct from specialist observations.
-Use `resume-autonomy --actor ID` to cancel that actor's outstanding external
-instructions, including delayed requests; personal goals remain untouched.
-
-### Explicit character biology and capabilities
-
-A native actor may be bound to a relational model with configurable waking and
-sleep-recovery rates, sleep duration multiplier, enabled needs, and allowed activity families.
-The same Aevum need update and duration providers operate on all configured
-characters; model names never select special controllers. An existing mind
-cannot be overwritten during binding, and binding creates no cash, food,
-location or possessions. Unconfigured native characters retain existing native
-behaviour. The model is a capability foundation, not yet a complete animal
-hunting or monster ecology implementation; the upstream native schema has
-character/institution types but no authoritative species taxonomy.
-
-Profiles may specify explicit native subtype mappings and initial need values.
-The shared frontier then discovers all living matching actors, including newly
-created ones, in native actor-ID order. No production characters are selected
-by ID, and no species is inferred from a profession or unrecognized subtype.
-Existing native actors with no biological mapping or mind retain native
-reviews; configuring the opening world's missing biological taxonomy and
-resource access is still required for universal subday participation.
-
-Active native actor travel now occupies the character without creating per-tick
-specialist idle receipts. Caerness owns the route, segment due date and arrival;
-the shared frontier keeps needs progressing and schedules other characters.
-Explicit travel cancellation remains a feasible instruction. Local activities
-are interrupted if native travel starts while they are running. Stalled travel
-is not treated as moving; residents at a stop may satisfy available local needs.
-
-### Work integration and native cadence
-
-The grain procurement provider now binds existing native employer, escrow,
-recipe, location and worksites rather than creating them from fixed actor or
-enterprise IDs. Its raw input budget is the observed initial native quantity.
-Use the work installation API with explicit bindings, or the work CLI's
-`install --base BASE --work-bindings CONFIG` option. This is still a specific
-two-unit food processing contract provider; a general employment system is
-not implied by the interface. The native work order owns production due dates.
-
-The initial Caerness opening has 784 living native characters and descriptive
-subtypes, not a species taxonomy. No uncalibrated additional native review
-was observed during the first seven-day specialist test. The subsequent
-qualification explicitly makes a third native actor's existing review due,
-then checks that it runs autonomously while specialist actors progress. This
-validates shared clock integration at a scheduled review, not daily individual
-activity for all 784 actors. The native review cadence and full-world resource
-access remain major unresolved architecture issues.
-
-Action instructions may also include `--window START END` using half-hour
-indices within the simulation day (0–47); for example `--window 36 12`
-restricts candidate selection to the fixed 18:00–06:00 interval, including
-across midnight. This is a persistent clock condition, not yet an astronomical
-sunset, weather, or general world-state predicate. Once an action starts it
-retains its own duration and interruption rules.
+The shared frontier deliberately fails closed on unconverted exploration
+rather than silently inventing an idle action. The old synchronous path
+cannot run while a frontier activity is active, and is not the recommended
+conversational interface. Keep the implementation branch separate from main
+until these remaining limitations are addressed and qualified.
