@@ -1302,10 +1302,23 @@ class Scheduler(Loop,InstructionOperations):
             where actor is not null and status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
         rates={a:(awake,sleep) for a,awake,sleep in c.execute('select a.actor,b.awake_scale,b.sleep_scale from sched_actor_biology a join sched_biology b on b.id=a.model order by a.actor')}
         dead={a for a, in c.execute("select id from actors where status in ('dead','deceased','historical') order by id")}
-        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
+        # Disposable frontier-local kernel results shared by every representation.
+        physiology_cache={}
+        def cached_kernel(kernel,mode):
+            def apply(character,hours):
+                key=(mode,hours,dump(character['needs']))
+                if key not in physiology_cache:
+                    projection={'needs':json.loads(key[2])}
+                    kernel(projection,hours)
+                    physiology_cache[key]=dump(projection['needs'])
+                character['needs']=json.loads(physiology_cache[key])
+            return apply
+        awake_kernel=cached_kernel(self.api.apply_awake_need_drift,'awake')
+        sleep_kernel=cached_kernel(self.sleep,'sleep')
+        advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
-            advance_group_needs(c,old,new,self.api.apply_awake_need_drift,self.sleep)
+            advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
             advance_groups(c,new)
             self.finish_collective_activities(c,new)
             if schema_installed(c,'sched_group_subsets'):
