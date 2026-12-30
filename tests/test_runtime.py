@@ -959,6 +959,39 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_unified_target_selection_and_collective_activity_replay(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key);
+                create table cohorts(id integer primary key);
+                insert into actors values(7);
+                insert into cohorts values(7);
+                insert into sched_instructions(id,actor,choice,kind,priority,issued_tick,activates_tick)
+                    values('individual',7,'idle','once',4,0,0);
+                insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,window_start,window_end)
+                    values('collective',7,'sleep','once',4,0,0,36,12);
+            """)
+            candidates={'idle','sleep'}
+            self.assertEqual(runtime.instruction_selection(c,{'actor':7},40,candidates)[1][0],'individual')
+            self.assertEqual(runtime.instruction_selection(c,{'cohort':7},40,candidates)[1][0],'collective')
+            self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},20,candidates)[1])
+            before=digest(c)
+            c.execute('savepoint replay')
+            def execute():
+                c.execute("""insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,status)
+                    values('group-sleep',7,'collective','sleep',40,48,'running')""")
+                self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},41,candidates)[1])
+                self.assertEqual(runtime.instruction_selection(c,{'actor':7},41,candidates)[1][0],'individual')
+                c.execute("update sched_activities set status='completed',finished_tick=48 where action='group-sleep'")
+                return digest(c)
+            after=execute()
+            c.execute('rollback to replay')
+            self.assertEqual(digest(c),before)
+            self.assertEqual(execute(),after)
+            with self.assertRaises(sqlite3.IntegrityError):
+                c.execute("""insert into sched_instructions(id,actor,cohort,choice,kind,priority,issued_tick,activates_tick)
+                    values('invalid',7,7,'sleep','once',0,0,0)""")
+
     def test_character_instruction_replay_and_expiry(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}
