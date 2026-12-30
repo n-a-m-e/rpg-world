@@ -150,9 +150,9 @@ class Loop:
     def worker(self,mode,v):
         return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):
-        self.enable_exploration()
         c.executescript(SCHEMA)
         if row(c,'select 1 from explore_clock'): return val(c,'select site from explore_sites')
+        self.enable_exploration()
         parent=actor_location(c,source)
         assert actor_location(c,recipient)==parent
         day=self.api.simulation.current_day(c)
@@ -233,13 +233,13 @@ class Loop:
     score_action = CharacterOperations.score_action
 
     def run(self,c,run,source,recipient,site,skill=100,dc=1,target=0,close=False,rest=False,defer=False):
-        self.enable_exploration()
         req=dict(source=source,recipient=recipient,site=site,skill=skill,dc=dc,target=target,close=close,rest=rest)
         if defer:req['defer']=True
         old=row(c,'select request,result from explore_runs where id=?',(run,))
         if old:
             if old[0]!=dump(req):raise ValueError('Run identity reused with different parameters')
             return json.loads(old[1])
+        self.enable_exploration()
         tick=self.clock(c);day=tick//48
         stage,finish=exploration_trace(c,run,source,recipient,site,req,tick,self.clock)
         parent=val(c,'select parent_location_id from locations where id=?',(site,))
@@ -272,7 +272,6 @@ class Loop:
         return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
 
     def verify_objective(self,c,run,source,recipient,site,oid,dc,close,rest,stage,finish):
-        self.enable_exploration()
         obj=row(c,'select actor,claim,status,payload from explore_objectives where id=?',(oid,))
         if obj is None or obj[0]!=recipient or obj[2]!='pending':
             raise ValueError('Expected pending objective for this investigator')
@@ -346,6 +345,7 @@ class Loop:
             return json.loads(old[1])
         original=row(c,'select r.source,r.recipient,r.site from explore_runs r join explore_objectives o on o.run=r.id where o.id=?',(oid,))
         if not original:raise ValueError('Unknown objective')
+        self.enable_exploration()
         source,recipient,site=original;tick=self.clock(c)
         stage,finish=exploration_trace(c,run,source,recipient,site,req,tick,self.clock)
         stage('Resume persisted objective',{'objective':oid})
