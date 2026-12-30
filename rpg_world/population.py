@@ -345,6 +345,37 @@ def reconcile_physiological_subsets(states,births,deaths,newborn_needs):
     return partition_physiology(survivors,0,lambda needs:None)
 
 
+def merge_execution_subsets(states):
+    """Canonical counted execution states; merge only complete equivalence.
+
+    Each state includes needs and may include activity, instruction progress,
+    location and other decision inputs. Counts are not part of equivalence.
+    """
+    merged={}
+    for count,state in states:
+        if type(count) is not int or count<=0:raise ValueError('Positive subset count required')
+        if not isinstance(state,dict) or not isinstance(state.get('needs'),dict):
+            raise ValueError('Execution subset requires physiological needs')
+        key=dump(state)
+        merged[key]=merged.get(key,0)+count
+    return [(count,json.loads(key)) for key,count in sorted(merged.items())]
+
+
+def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,sleep_scale=1):
+    """Advance independent running activities without erasing execution state."""
+    if after<=before:raise ValueError('Execution subset requires a forward frontier')
+    result=[]
+    for count,state in merge_execution_subsets(states):
+        activity=state.get('activity')
+        if activity and activity['due_tick']<after:
+            raise ValueError('Activity completion must be processed at its frontier')
+        sleeping=bool(activity and activity['kind']=='sleep' and activity['started_tick']<=before)
+        hours=(after-before)/2*(sleep_scale if sleeping else awake_scale)
+        state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,sleep if sleeping else awake)[0][1]
+        result.append((count,state))
+    return merge_execution_subsets(result)
+
+
 def advance_physiological_subsets(states,hours,kernel):
     """Apply the same biological kernel once per equivalent counted state."""
     if hours<0:raise ValueError('Cannot advance physiology backwards')
