@@ -43,6 +43,8 @@ def qualify(source,destination):
         scheduler=Scheduler.__new__(Scheduler)
         for actor in actors:
             choices=scheduler.native_choices(c,actor)
+            view=scheduler.native_view(c,actor)
+            assert view['actions']==choices['actions'] and view['self_state']['id']==actor
             assert 'native:hold:current_commitments' in choices['actions']
         assert digest(c)==before,'Candidate discovery mutated the world'
         def run(variant=False):

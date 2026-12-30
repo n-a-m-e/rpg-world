@@ -96,3 +96,15 @@ explicitly links an existing enterprise of the character and a native good; it
 does not create balances. Missing economic projections do not make a meal
 candidate feasible. Work/supply layers still contain historical scenario
 calibration and require further extraction into test-only fixtures.
+
+### Native goals and observations
+
+A `goal` instruction links to a native Caerness goal on activation; Caerness
+owns its progress, completion and decision effects. Cancellation or expiry
+pauses only that linked goal if it is still active; it does not erase personal
+goals or their histories. This is not a semantic planner for goals such as
+employment or protection: existing native domain providers must supply feasible
+concrete activities. The native view command exposes own location, resources,
+goals, directed relationships and actor-accessible beliefs/evidence separately.
+Like native action discovery, the entire projection is rolled back to eliminate
+the upstream actor context cache mutation. The specialist view is query-only.

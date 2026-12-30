@@ -148,6 +148,7 @@ jobs:
                   insert into world_state values(1,0);
                   create table actors(id integer primary key,actor_type text,status text);
                   create table decisions(id integer primary key);
+                  create table goals(id integer primary key);
                   create table locations(id integer primary key);
                   create table travel_plans(id integer primary key);
                   create table civilian_enterprises(id integer primary key);

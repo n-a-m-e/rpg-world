@@ -943,6 +943,28 @@ class SchedulerMigrationTest(unittest.TestCase):
             run();self.assertEqual(digest(c),first)
             c.execute('release replay')
 
+    def test_native_goal_lifecycle_preserves_progress_and_other_goals(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+                create table goals(id integer primary key,actor_id integer,description text,priority integer,created_day integer,
+                    target_day integer,progress real default 0,status text default 'active');
+                insert into goals(actor_id,description,priority,created_day) values(1,'personal goal',20,0);
+            """)
+            scheduler.instruct(c,'employment',1,'Find employment',96,kind='goal',priority=50,delay=2)
+            self.assertIsNone(val(c,'select native_goal from sched_instructions where id=?',('employment',)))
+            c.execute('update explore_clock set tick=42')
+            runtime.synchronize_native_goals(c,42)
+            goal=val(c,'select native_goal from sched_instructions where id=?',('employment',))
+            self.assertEqual(val(c,'select description from goals where id=?',(goal,)),'Find employment')
+            c.execute('update goals set progress=12 where id=?',(goal,))
+            scheduler.cancel_instruction(c,'employment',1)
+            self.assertEqual(c.execute('select progress,status from goals where id=?',(goal,)).fetchone(),(12,'paused'))
+            self.assertEqual(val(c,'select status from goals where id=1'),'active')
+
     def test_roster_discovers_native_minds_without_provisioning_economy(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
