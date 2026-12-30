@@ -108,3 +108,18 @@ concrete activities. The native view command exposes own location, resources,
 goals, directed relationships and actor-accessible beliefs/evidence separately.
 Like native action discovery, the entire projection is rolled back to eliminate
 the upstream actor context cache mutation. The specialist view is query-only.
+
+### Upstream source qualification blocker
+
+The real specialist integration runner proves that the configured PopSim
+revision 14cacbac1edb803b43cb4c22223ab365d73dca7e from aadavis25/PopSim
+does not contain the expected `src/popsim/people.py` and
+`src/popsim/planning` package. Routine fixture tests did not expose this.
+The new actual-world specialist test is a failing qualification until the
+original PopSim source and immutable provenance are resolved. Do not replace
+its planner with a fabricated implementation or call this milestone qualified.
+Native instruction submission/observation now load only native state and
+Caerness when required, not all specialist dependencies. Native reviews while
+an actor is engaged in a persisted non-idle specialist activity select the
+native hold/current-commitments candidate rather than launching a second
+commitment. Native domain/environmental processes are not suppressed.

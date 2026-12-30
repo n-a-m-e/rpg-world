@@ -160,7 +160,9 @@ def native_instruction_decision(c, actor, tier, day, original):
     """
     if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
         return original(c,actor,tier,day)
-    if not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
+    busy=row(c,"""select 1 from sched_activities where actor=? and status='running'
+        and kind<>'idle' and started_tick<? and due_tick>=?""",(actor,day*48,day*48))
+    if not busy and not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and consumed_action is null and consumed_decision is null""",(actor,day*48,day*48)):
         return original(c,actor,tier,day)
@@ -169,7 +171,11 @@ def native_instruction_decision(c, actor, tier, day, original):
     keys={'native:'+x.key:x for x in candidates}
     allowed,request=instruction_selection(c,actor,day*48,keys)
     feasible=[candidate for key,candidate in keys.items() if key in allowed]
-    if request:
+    if busy:
+        request=None
+        candidate=keys['native:hold:current_commitments']
+        evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,candidates,candidate.key)
+    elif request:
         id,choice,kind=request
         candidate=keys[choice]
         evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
@@ -191,7 +197,9 @@ def advance_native_with_instructions(simulation,c,day):
     pending=row(c,"""select 1 from sched_instructions where choice like 'native:%'
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and consumed_action is null and consumed_decision is null limit 1""",(day*48,day*48))
-    if pending:
+    occupied=row(c,"""select 1 from sched_activities where status='running' and kind<>'idle'
+        and started_tick<? and due_tick>=? limit 1""",(day*48,day*48))
+    if pending or occupied:
         original=simulation.decide_actor
         def select(db,actor,tier,date):
             return native_instruction_decision(db,actor,tier,date,original)
@@ -202,7 +210,93 @@ def advance_native_with_instructions(simulation,c,day):
     enforce_stay_constraints(c,day*48)
     return events
 
-class Scheduler(Loop):
+class InstructionOperations:
+    """Instructions and actor-relative observations require only native state."""
+    def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None):
+        """Persist an instruction for any living native character, not a camera actor."""
+        if not isinstance(id,str) or not id:raise ValueError('Instruction ID required')
+        if kind not in ('once','prefer','avoid','stay','goal'):
+            raise ValueError('Unknown instruction kind')
+        if kind=='stay':
+            if choice not in (None,'stay') or ticks is None:raise ValueError('Stay requires a finite duration and no action key')
+            choice='stay'
+        elif location is not None or not isinstance(choice,str) or not choice:
+            raise ValueError('Action instruction requires an action key and no location')
+        if type(priority) is not int or type(delay) is not int or delay<0:
+            raise ValueError('Integer priority and nonnegative activation delay required')
+        if kind=='goal' and not 0<=priority<=100:raise ValueError('Native goal priority must be 0–100')
+        if ticks is not None and (type(ticks) is not int or ticks<1):
+            raise ValueError('Positive instruction lifetime required')
+        if kind=='avoid' and choice in ('idle','native:hold:current_commitments'):
+            raise ValueError('Cannot exclude the safe fallback')
+        old=row(c,'select actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location from sched_instructions where id=?',(id,))
+        if old:
+            lifetime=None if old[6] is None else old[6]-old[5]
+            requested_location=old[7] if kind=='stay' and location is None else location
+            if (old[0],old[1],old[2],old[3],old[5]-old[4],lifetime,old[7])!=(actor,choice,kind,priority,delay,ticks,requested_location):
+                raise ValueError('Conflicting instruction ID')
+            return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=old[5],expires_tick=old[6],location=old[7])
+        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+            raise ValueError('Unknown or inactive character')
+        if kind=='stay':
+            current=actor_location(c,actor)
+            if location is None:location=current
+            if type(location) is not int or not within_location(c,current,location):
+                raise ValueError('Stay area must contain the current native location')
+        tick=val(c,'select tick from explore_clock');activation=tick+delay;expiry=None if ticks is None else activation+ticks
+        c.execute("""insert into sched_instructions
+            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location)
+            values(?,?,?,?,?,?,?,?,?)""",(id,actor,choice,kind,priority,tick,activation,expiry,location))
+        if kind=='goal':synchronize_native_goals(c,tick)
+        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location)
+
+    def cancel_instruction(self,c,id,actor):
+        instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
+        if instruction is None or instruction[0]!=actor:
+            raise ValueError('Unknown instruction for character')
+        tick=instruction[1] if instruction[1] is not None else val(c,'select tick from explore_clock')
+        c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
+        synchronize_native_goals(c,val(c,'select tick from explore_clock'))
+        return dict(id=id,actor=actor,cancelled_tick=tick)
+
+    def native_view(self,c,actor):
+        """Actor-relative native observations, without cache writes surviving."""
+        return self._native_projection(c,actor,view=True)
+
+    def native_choices(self,c,actor):
+        return self._native_projection(c,actor,view=False)
+
+    def _native_projection(self,c,actor,*,view):
+        profile=row(c,"""select p.tier,p.forced_tier,p.forced_until_day from simulation_profiles p
+            join actors a on a.id=p.actor_id where p.actor_id=? and a.actor_type='character'
+            and a.status not in ('dead','deceased')""",(actor,))
+        if profile is None:raise ValueError('No native review profile for living character')
+        day,tick=divmod(val(c,'select tick from explore_clock'),48)
+        tier=profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0]
+        # Caerness generates an actor-context cache as part of candidate
+        # discovery. Roll back the entire projection, including any writes
+        # performed by providers, before returning the actor-bounded keys.
+        c.execute('savepoint native_choice_projection')
+        try:
+            envelope,candidates=native_decision_candidates(c,actor,tier,day)
+            result={'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates)}
+            if view:
+                own=envelope['actor']
+                result['self_state']={k:own.get(k) for k in ('id','name','subtype','current_location_id','current_name','home_name','status')}
+                result['resources']=envelope['resources']
+                result['goals']=[{k:g.get(k) for k in ('id','description','priority','progress','status','target_day')} for g in envelope['goals']]
+                result['beliefs']=[{k:b.get(k) for k in ('claim_id','proposition_text','stance','confidence','updated_day')} |
+                    {'known_evidence':[{k:e.get(k) for k in ('id','summary','evidence_kind','reliability','polarity','access_kind')} for e in b['evidence']]}
+                    for b in envelope['beliefs']]
+                result['relationships']=[{k:r.get(k) for k in ('actor_b_id','actor_b_name','stance','familiarity','trust','affection','respect','fear','loyalty','resentment','obligation')} for r in envelope['relationships']]
+                result['perception_basis']=envelope['presence']
+            return result
+        finally:
+            c.execute('rollback to native_choice_projection')
+            c.execute('release native_choice_projection')
+
+
+class Scheduler(Loop,InstructionOperations):
     def __init__(self,sources):
         super().__init__(sources)
         self.configure_activity_kernels()
@@ -539,89 +633,6 @@ class Scheduler(Loop):
             return json.loads(old[2])
         return None
 
-    def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None):
-        """Persist an instruction for any living native character, not a camera actor."""
-        if not isinstance(id,str) or not id:raise ValueError('Instruction ID required')
-        if kind not in ('once','prefer','avoid','stay','goal'):
-            raise ValueError('Unknown instruction kind')
-        if kind=='stay':
-            if choice not in (None,'stay') or ticks is None:raise ValueError('Stay requires a finite duration and no action key')
-            choice='stay'
-        elif location is not None or not isinstance(choice,str) or not choice:
-            raise ValueError('Action instruction requires an action key and no location')
-        if type(priority) is not int or type(delay) is not int or delay<0:
-            raise ValueError('Integer priority and nonnegative activation delay required')
-        if kind=='goal' and not 0<=priority<=100:raise ValueError('Native goal priority must be 0–100')
-        if ticks is not None and (type(ticks) is not int or ticks<1):
-            raise ValueError('Positive instruction lifetime required')
-        if kind=='avoid' and choice in ('idle','native:hold:current_commitments'):
-            raise ValueError('Cannot exclude the safe fallback')
-        old=row(c,'select actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location from sched_instructions where id=?',(id,))
-        if old:
-            lifetime=None if old[6] is None else old[6]-old[5]
-            requested_location=old[7] if kind=='stay' and location is None else location
-            if (old[0],old[1],old[2],old[3],old[5]-old[4],lifetime,old[7])!=(actor,choice,kind,priority,delay,ticks,requested_location):
-                raise ValueError('Conflicting instruction ID')
-            return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=old[5],expires_tick=old[6],location=old[7])
-        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
-            raise ValueError('Unknown or inactive character')
-        if kind=='stay':
-            current=actor_location(c,actor)
-            if location is None:location=current
-            if type(location) is not int or not within_location(c,current,location):
-                raise ValueError('Stay area must contain the current native location')
-        tick=self.clock(c);activation=tick+delay;expiry=None if ticks is None else activation+ticks
-        c.execute("""insert into sched_instructions
-            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location)
-            values(?,?,?,?,?,?,?,?,?)""",(id,actor,choice,kind,priority,tick,activation,expiry,location))
-        if kind=='goal':synchronize_native_goals(c,tick)
-        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location)
-
-    def cancel_instruction(self,c,id,actor):
-        instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
-        if instruction is None or instruction[0]!=actor:
-            raise ValueError('Unknown instruction for character')
-        tick=instruction[1] if instruction[1] is not None else self.clock(c)
-        c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
-        synchronize_native_goals(c,self.clock(c))
-        return dict(id=id,actor=actor,cancelled_tick=tick)
-
-    def native_view(self,c,actor):
-        """Actor-relative native observations, without cache writes surviving."""
-        return self._native_projection(c,actor,view=True)
-
-    def native_choices(self,c,actor):
-        return self._native_projection(c,actor,view=False)
-
-    def _native_projection(self,c,actor,*,view):
-        profile=row(c,"""select p.tier,p.forced_tier,p.forced_until_day from simulation_profiles p
-            join actors a on a.id=p.actor_id where p.actor_id=? and a.actor_type='character'
-            and a.status not in ('dead','deceased')""",(actor,))
-        if profile is None:raise ValueError('No native review profile for living character')
-        day,tick=divmod(self.clock(c),48)
-        tier=profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0]
-        # Caerness generates an actor-context cache as part of candidate
-        # discovery. Roll back the entire projection, including any writes
-        # performed by providers, before returning the actor-bounded keys.
-        c.execute('savepoint native_choice_projection')
-        try:
-            envelope,candidates=native_decision_candidates(c,actor,tier,day)
-            result={'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates)}
-            if view:
-                own=envelope['actor']
-                result['self_state']={k:own.get(k) for k in ('id','name','subtype','current_location_id','current_name','home_name','status')}
-                result['resources']=envelope['resources']
-                result['goals']=[{k:g.get(k) for k in ('id','description','priority','progress','status','target_day')} for g in envelope['goals']]
-                result['beliefs']=[{k:b.get(k) for k in ('claim_id','proposition_text','stance','confidence','updated_day')} |
-                    {'known_evidence':[{k:e.get(k) for k in ('id','summary','evidence_kind','reliability','polarity','access_kind')} for e in b['evidence']]}
-                    for b in envelope['beliefs']]
-                result['relationships']=[{k:r.get(k) for k in ('actor_b_id','actor_b_name','stance','familiarity','trust','affection','respect','fear','loyalty','resentment','obligation')} for r in envelope['relationships']]
-                result['perception_basis']=envelope['presence']
-            return result
-        finally:
-            c.execute('rollback to native_choice_projection')
-            c.execute('release native_choice_projection')
-
     def register_action(self,c,action,actor,dc,*,choice=None):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         if actor is None:actor=val(c,'select min(actor) from sched_roster')
@@ -830,7 +841,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
-    if a.cmd not in ('install','daily-meal-probe') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','native-choices','native-view') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
         with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
@@ -845,8 +856,8 @@ def scheduler_cli(argv, factories, *, default_layer):
                     {'tick':rollback_world_tick(c,a.tick,a.branch),'branch':a.branch})
             print(dump(result))
         return
-    w=factories[layer](a.sources)
     if a.cmd in ('instruct','cancel-instruction'):
+        w=InstructionOperations()
         with contextlib.closing(open_campaign()) as c, c:
             c.execute('begin immediate')
             result=(w.instruct(c,a.id,a.actor,a.choice,a.ticks,kind=a.kind,priority=a.priority,delay=a.delay,location=a.location)
@@ -854,12 +865,15 @@ def scheduler_cli(argv, factories, *, default_layer):
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='bind-account':
+        w=factories[layer](a.sources)
         with contextlib.closing(open_campaign()) as c,c:
             c.execute('begin immediate')
             w.bind_account(c,a.actor,a.enterprise,a.food_good)
             if a.checkpoint_actions:commit_world_tick(c)
         print(dump({'actor':a.actor,'enterprise':a.enterprise,'food_good':a.food_good}));return
     if a.cmd in ('native-choices','native-view'):
+        sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
+        w=InstructionOperations()
         with contextlib.closing(open_campaign()) as c:
             c.execute('begin immediate')
             state=digest(c)
@@ -867,6 +881,7 @@ def scheduler_cli(argv, factories, *, default_layer):
             if digest(c)!=state:raise ValueError('Native choice discovery modified world state')
             print(dump(result))
         return
+    w=factories[layer](a.sources)
     if a.cmd=='choices':
         with contextlib.closing(open_campaign()) as c:
             if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):

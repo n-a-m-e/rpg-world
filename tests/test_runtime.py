@@ -98,6 +98,21 @@ class SharedCLITests(unittest.TestCase):
                          [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
 
+    def test_instruction_cli_does_not_load_specialist_sources(self):
+        with connect(self.db) as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+            """)
+        def unavailable(_):
+            raise AssertionError('Native instruction API must not import unrelated engines')
+        out=self.invoke('scheduler',['instruct','native-request','--actor','1','--choice','native:hold:current_commitments','--ticks','96'],
+                        factories={'scheduler':unavailable})[0]
+        self.assertEqual(out['actor'],1)
+        with connect(self.db) as c:
+            self.assertEqual(val(c,'select expires_tick from sched_instructions where id=?',('native-request',)),136)
+
     def test_choices_are_read_only_and_return_state(self):
         with connect(self.db) as c:
             c.execute('create table sched_roster(actor integer)')
