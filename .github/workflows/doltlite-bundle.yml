@@ -121,7 +121,7 @@ jobs:
               print("Reopened database sequence replay PASS")
               c.close()
               import subprocess,sys
-              subprocess.run([sys.executable,"-c", "import doltlite; import sqlite3,sys; from rpg_world.state import restore_sequence_allocators; c=sqlite3.connect(sys.argv[1],isolation_level=None); c.execute('SELECT dolt_branch(?,?)',('fresh_process',sys.argv[2])).fetchone(); c.execute('SELECT dolt_checkout(?)',('fresh_process',)).fetchone(); restore_sequence_allocators(c); c.execute('INSERT INTO events(name) VALUES(?)',('next',)); assert c.execute('SELECT id FROM events').fetchone()[0]==int(sys.argv[3]); c.close(); print('Fresh process sequence replay PASS')",str(pathlib.Path(tmp)/"sequence.db"),saved,str(expected)],check=True)
+              subprocess.run([sys.executable,"-c", "import doltlite; import sqlite3,sys; from rpg_world.state import restore_sequence_allocators; c=sqlite3.connect(sys.argv[1],isolation_level=None); c.execute('SELECT dolt_branch(?,?)',('fresh_process',sys.argv[2])).fetchone(); c.execute('SELECT dolt_checkout(?)',('fresh_process',)).fetchone(); restore_sequence_allocators(c); c.execute('INSERT INTO events(name) VALUES(?)',('next',)); assert c.execute('SELECT id FROM events').fetchone()[0]==int(sys.argv[3]); c.close(); print('Fresh process sequence replay PASS')",str(pathlib.Path(tmp)/"sequence.db"),saved,str(expected)],check=True,env=dict(__import__("os").environ,LD_PRELOAD=str(doltlite.libdoltlite_path())))
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
