@@ -892,7 +892,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.sim=Mock()
         scheduler.sim.current_day.side_effect=lambda db:scheduler.clock(db)//48
-        scheduler.decide=lambda db,actor:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}
+        scheduler.decide=lambda db,actor:{'selected':'sleep','scores':{'sleep':10,'idle':-100,'unimplemented':0}}
         scheduler.check=Mock()
         scheduler.advance=lambda db,n:db.execute('update explore_clock set tick=tick+?',(n,))
         with sqlite3.connect(':memory:') as c:
@@ -908,6 +908,9 @@ class SchedulerMigrationTest(unittest.TestCase):
             before=digest(c)
             with self.assertRaisesRegex(ValueError,'not currently eligible'):
                 scheduler.step(c,'invalid',645,choice='teleport')
+            self.assertEqual(digest(c),before)
+            with self.assertRaisesRegex(ValueError,'No action handler'):
+                scheduler.step(c,'unsupported',645,choice='unimplemented')
             self.assertEqual(digest(c),before)
             c.execute('SAVEPOINT replay')
             receipt=scheduler.step(c,'player:1',645,choice='idle')

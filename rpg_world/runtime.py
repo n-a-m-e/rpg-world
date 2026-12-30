@@ -228,6 +228,8 @@ class Scheduler(Loop):
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
             d['requested_choice']=choice;d['selected']=selected=choice
+        if selected not in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect') and not selected.startswith(('verify:','survey:','work:','social:','news:exchange:')):
+            raise ValueError(f'No action handler for {selected}')
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
         return actor,d,tick,selected
 
@@ -264,7 +266,8 @@ class Scheduler(Loop):
         elif selected=='sleep':
             # Single authoritative time passage; sleeping actor uses native sleep recovery.
             self.advance(c,4,sleep_actor=actor);out=dict(status='completed',duration=4)
-        else:self.advance(c,1);out=dict(status='completed',duration=1)
+        elif selected=='idle':self.advance(c,1);out=dict(status='completed',duration=1)
+        else:raise ValueError(f'No action handler for {selected}')
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
         result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=actor_mind(c,actor)['needs'])
