@@ -195,6 +195,14 @@
       "revision": "9ef276921b4c182c319675ec7061e07cbf6abcd8",
       "execution_enabled": false,
       "license_status": "unverified"
+    },
+    {
+      "id": "world-history-simulator",
+      "role": "historical harvest benchmark",
+      "repository": "https://github.com/JacksonAHannan/world-history-simulator",
+      "revision": "22ce6ea69ff6bb703439f80da7c9e283da708ebe",
+      "execution_enabled": false,
+      "license_status": "unverified"
     }
   ]
 }
