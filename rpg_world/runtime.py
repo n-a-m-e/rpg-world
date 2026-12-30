@@ -101,6 +101,10 @@ def native_instruction_decision(c, actor, tier, day, original):
 
 def advance_native_with_instructions(simulation,c,day):
     """Scope the selector to one native call, preserving the original on failure."""
+    if not row(c,"""select 1 from sched_instructions where choice like 'native:%'
+            and activates_tick<=? and (expires_tick is null or expires_tick>?)
+            and cancelled_tick is null and consumed_action is null and consumed_decision is null limit 1""",(day*48,day*48)):
+        return advance_native_day(simulation,c,day)
     original=simulation.decide_actor
     def select(db,actor,tier,date):
         return native_instruction_decision(db,actor,tier,date,original)
