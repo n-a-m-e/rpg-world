@@ -22,6 +22,8 @@ def qualify(sources,opening,destination):
         c.executescript(Path(opening).read_text())
         c.execute('pragma foreign_keys=on')
         scheduler.install(c)
+        print('Native living characters',val(c,"select count(*) from actors where actor_type='character' and status not in ('dead','deceased')"))
+        print('Native character subtypes',dict(c.execute("select coalesce(subtype,'(unspecified)'),count(*) from actors where actor_type='character' group by 1 order by 1")))
         assert val(c,'select count(*) from sched_roster')==0
         assert val(c,'select count(*) from sched_accounts')==0
         assert val(c,'select count(*) from explore_sites')==0
@@ -179,15 +181,14 @@ def qualify(sources,opening,destination):
         # real-world biology. The implementation never branches on species.
         for model,awake,recovery,duration in [('human',1,1,1),('wolf',2,1,.5),('ogre',.5,.5,1.5)]:
             actor=c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
-                values(?,'character',?,?,'active')""",(f'Qualification {model}',model,location)).lastrowid
+                values(?,'character',?,?,'active')""",(f'Qualification {model}',f'qualification_{model}',location)).lastrowid
             c.execute("""insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day)
                 values(?,'ACTIVE',1,?)""",(actor,day+1))
-            scheduler.define_biology(c,model,awake_scale=awake,sleep_scale=recovery,sleep_duration_scale=duration,
-                capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'],
-                needs=['hunger','fatigue'] if model!='human' else ['hunger','fatigue','social','training_drive','family_responsibility'])
             initial_needs={'hunger':20,'fatigue':80}
             if model=='human':initial_needs.update(social=0,training_drive=0,family_responsibility=0)
-            scheduler.bind_biology(c,actor,model,initial_needs=initial_needs)
+            scheduler.define_biology(c,model,awake_scale=awake,sleep_scale=recovery,sleep_duration_scale=duration,
+                capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'],
+                needs=initial_needs,native_subtypes=[f'qualification_{model}'],initial_needs=initial_needs)
             scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
             creatures[model]=actor
         c.commit()
@@ -198,6 +199,7 @@ def qualify(sources,opening,destination):
             activity=c.execute("select kind,started_tick,due_tick,status from sched_activities where actor=?",(actor,)).fetchone()
             assert tuple(activity)==('sleep',tick,tick+duration,'completed' if duration==8 else 'running'),(model,tuple(activity))
             assert scheduler.accounts(c).get(actor) is None
+            assert val(c,'select model from sched_actor_biology where actor=?',(actor,))==model
         assert actor_mind(c,creatures['human'])['needs']['fatigue']==40
         assert actor_mind(c,creatures['wolf'])['needs']['fatigue']==40
         assert actor_mind(c,creatures['ogre'])['needs']['fatigue']==60

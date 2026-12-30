@@ -18,7 +18,9 @@ create table if not exists sched_biology(
 create table if not exists sched_biology_capabilities(
     model text references sched_biology(id), activity text not null, primary key(model,activity));
 create table if not exists sched_biology_needs(
-    model text references sched_biology(id), need text not null, primary key(model,need));
+    model text references sched_biology(id), need text not null, initial_value real check(initial_value between 0 and 100), primary key(model,need));
+create table if not exists sched_biology_subtypes(
+    subtype text primary key, model text not null references sched_biology(id));
 create table if not exists sched_actor_biology(
     actor integer primary key references actors(id), model text not null references sched_biology(id));
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -407,14 +409,21 @@ class Scheduler(Loop,InstructionOperations):
         self.check(c);c.commit()
 
     def refresh_roster(self,c):
-        """Discover new specialist projections automatically, preserving history."""
+        """Discover explicitly configured native subtypes and existing minds."""
+        for actor,model in c.execute("""select a.id,s.model from actors a join sched_biology_subtypes s on s.subtype=a.subtype
+                where a.actor_type='character' and a.status not in ('dead','deceased')
+                and not exists(select 1 from sched_actor_biology b where b.actor=a.id) order by a.id""").fetchall():
+            initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
+                c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+            self.bind_biology(c,actor,model,initial_needs=initial)
         c.execute("""insert into sched_roster(actor,observed_tick)
             select m.actor,? from explore_minds m join actors a on a.id=m.actor
             where a.actor_type='character' and a.status not in ('dead','deceased')
             and not exists(select 1 from sched_roster r where r.actor=m.actor)
             order by m.actor""",(self.clock(c),))
 
-    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive')):
+    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive'),
+                       native_subtypes=(),initial_needs=None):
         """Configure a species or individual biology; no actor ownership distinction."""
         import math
         rates=(awake_scale,sleep_scale,sleep_duration_scale)
@@ -424,9 +433,15 @@ class Scheduler(Loop,InstructionOperations):
         caps=sorted(set(capabilities));active=sorted(set(needs))
         if not set(active).issubset({'hunger','fatigue','social','family_responsibility','training_drive'}):
             raise ValueError('Need has no pinned Aevum provider')
+        if any(not isinstance(x,str) or not x for x in native_subtypes):raise ValueError('Invalid native subtype')
+        if initial_needs is not None and (not isinstance(initial_needs,dict) or set(initial_needs)!=set(active) or any(
+                type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values())):
+            raise ValueError('Invalid default need values')
+        if native_subtypes and initial_needs is None:raise ValueError('Automatic enrollment requires explicit initial needs')
         c.execute('insert into sched_biology values(?,?,?,?)',(id,*rates))
         c.executemany('insert into sched_biology_capabilities values(?,?)',[(id,x) for x in caps])
-        c.executemany('insert into sched_biology_needs values(?,?)',[(id,x) for x in active])
+        c.executemany('insert into sched_biology_needs values(?,?,?)',[(id,x,(initial_needs or {}).get(x)) for x in active])
+        c.executemany('insert into sched_biology_subtypes values(?,?)',[(x,id) for x in sorted(set(native_subtypes))])
 
     def bind_biology(self,c,actor,model,*,initial_needs=None):
         """Bind a native identity to configurable needs without granting possessions."""

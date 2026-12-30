@@ -153,3 +153,11 @@ location or possessions. Unconfigured native characters retain existing native
 behaviour. The model is a capability foundation, not yet a complete animal
 hunting or monster ecology implementation; the upstream native schema has
 character/institution types but no authoritative species taxonomy.
+
+Profiles may specify explicit native subtype mappings and initial need values.
+The shared frontier then discovers all living matching actors, including newly
+created ones, in native actor-ID order. No production characters are selected
+by ID, and no species is inferred from a profession or unrecognized subtype.
+Existing native actors with no biological mapping or mind retain native
+reviews; configuring the opening world's missing biological taxonomy and
+resource access is still required for universal subday participation.
