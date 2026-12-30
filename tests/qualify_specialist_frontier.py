@@ -196,39 +196,75 @@ def qualify(sources,opening,destination):
         print('PASS two equivalent characters eat only their own native possessions autonomously or by instruction')
         commit_world_tick(c)
         assert branch_world_tick(c,opening_commit,'specialist_biology')==tick
-        c.execute('begin immediate')
-        creatures={}
-        # These are illustrative configured parameters, not claims about
-        # real-world biology. The implementation never branches on species.
-        for model,awake,recovery,duration in [('human',1,1,1),('wolf',2,1,.5),('ogre',.5,.5,1.5)]:
-            actor=c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
-                values(?,'character',?,?,'active')""",(f'Qualification {model}',f'qualification_{model}',location)).lastrowid
-            c.execute("""insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day)
-                values(?,'ACTIVE',1,?)""",(actor,day+1))
-            initial_needs={'hunger':20,'fatigue':80}
-            if model=='human':initial_needs.update(social=0,training_drive=0,family_responsibility=0)
-            scheduler.define_biology(c,model,awake_scale=awake,sleep_scale=recovery,sleep_duration_scale=duration,
-                capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'],
-                needs=initial_needs,native_subtypes=[f'qualification_{model}'],initial_needs=initial_needs)
-            scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
-            creatures[model]=actor
-        c.commit()
-        for _ in range(8):
+        def species_and_groups():
+            from rpg_world.population import create_group,group_view,resolve_group_member
+            from engine.background_population import current_world_population
+            c.execute('begin immediate')
+            creatures={};groups={}
+            human_total=current_world_population(c)
+            # Illustrative explicit parameters only. No group population or
+            # individual behaviour is inferred from the species' spelling.
+            for model,awake,recovery,duration in [('human',1,1,1),('wolf',2,1,.5),('ogre',.5,.5,1.5)]:
+                initial_needs={'hunger':20,'fatigue':80}
+                if model=='human':initial_needs.update(social=0,training_drive=0,family_responsibility=0)
+                scheduler.define_biology(c,model,awake_scale=awake,sleep_scale=recovery,sleep_duration_scale=duration,
+                    capabilities=['sleep','eat'] if model!='human' else ['sleep','eat','family','meal','native'],
+                    needs=initial_needs,native_subtypes=[f'qualification_{model}'],initial_needs=initial_needs)
+                if model=='human':
+                    actor=c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
+                        values(?,'character',?,?,'active')""",(f'Qualification {model}',f'qualification_{model}',location)).lastrowid
+                    c.execute("""insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day)
+                        values(?,'ACTIVE',1,?)""",(actor,day+1))
+                else:
+                    group=create_group(c,f'Qualification {model}',location,model,11,cadence_ticks=4,
+                        birth_ppm=100000 if model=='ogre' else 0,death_ppm=100000 if model=='wolf' else 0)
+                    groups[model]=group
+                    actor=resolve_group_member(scheduler,c,group,1)
+                    assert resolve_group_member(scheduler,c,group,1)==actor
+                    view=group_view(c,group)
+                    assert (view['anonymous'],view['resolved'],view['population_estimate'])==(10,1,11)
+                scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
+                creatures[model]=actor
+            c.commit()
+            for _ in range(8):
+                c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+            for model,duration in [('human',16),('wolf',8),('ogre',24)]:
+                actor=creatures[model]
+                activity=c.execute("select kind,started_tick,due_tick,status from sched_activities where actor=?",(actor,)).fetchone()
+                assert tuple(activity)==('sleep',tick,tick+duration,'completed' if duration==8 else 'running'),(model,tuple(activity))
+                assert scheduler.accounts(c).get(actor) is None
+                assert val(c,'select model from sched_actor_biology where actor=?',(actor,))==model
+            assert actor_mind(c,creatures['human'])['needs']['fatigue']==40
+            assert actor_mind(c,creatures['wolf'])['needs']['fatigue']==40
+            assert actor_mind(c,creatures['ogre'])['needs']['fatigue']==60
+            assert set(actor_mind(c,creatures['wolf'])['needs'])=={'hunger','fatigue'}
+            assert set(actor_mind(c,creatures['ogre'])['needs'])=={'hunger','fatigue'}
+            assert current_world_population(c)==human_total
+            before=digest(c)
+            for model,expected in [('wolf',10),('ogre',13)]:
+                view=group_view(c,groups[model])
+                assert (view['population_estimate'],view['resolved'],view['anonymous'])==(expected,1,expected-1)
+                assert val(c,'select count(*) from sched_group_reviews where cohort=?',(groups[model],))==2
+            assert digest(c)==before
+            # A native detailed death is debited once, not independently by
+            # the cohort's demographic event. Other creatures keep progressing.
+            c.execute('begin immediate')
+            last_mind=actor_mind(c,creatures['wolf'])
+            c.execute("update actors set status='deceased' where id=?",(creatures['wolf'],))
+            scheduler.simulate_tick(c);c.commit()
+            assert group_view(c,groups['wolf'])['resolved']==0
+            assert group_view(c,groups['wolf'])['population_estimate']==9
             c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
-        for model,duration in [('human',16),('wolf',8),('ogre',24)]:
-            actor=creatures[model]
-            activity=c.execute("select kind,started_tick,due_tick,status from sched_activities where actor=?",(actor,)).fetchone()
-            assert tuple(activity)==('sleep',tick,tick+duration,'completed' if duration==8 else 'running'),(model,tuple(activity))
-            assert scheduler.accounts(c).get(actor) is None
-            assert val(c,'select model from sched_actor_biology where actor=?',(actor,))==model
-        assert actor_mind(c,creatures['human'])['needs']['fatigue']==40
-        assert actor_mind(c,creatures['wolf'])['needs']['fatigue']==40
-        assert actor_mind(c,creatures['ogre'])['needs']['fatigue']==60
-        assert set(actor_mind(c,creatures['wolf'])['needs'])=={'hunger','fatigue'}
-        assert set(actor_mind(c,creatures['ogre'])['needs'])=={'hunger','fatigue'}
-        assert_database_integrity(c)
-        print('PASS one scheduler, instructions and native identity for differently configured human, animal and monster')
+            assert group_view(c,groups['wolf'])['population_estimate']==9
+            assert actor_mind(c,creatures['wolf'])==last_mind
+            assert_database_integrity(c)
+            return creatures,groups,digest(c)
+        first=species_and_groups()
         commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'specialist_biology_replay')==tick
+        assert species_and_groups()==first
+        commit_world_tick(c)
+        print('PASS shared human, animal and monster scheduler, abstract cohort progression, promotion and deterministic replay')
         assert branch_world_tick(c,opening_commit,'specialist_native_travel')==tick
         c.execute('begin immediate')
         traveler,sleeper=actors

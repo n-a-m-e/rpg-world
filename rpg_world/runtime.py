@@ -9,6 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
+from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups
 from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
@@ -60,7 +61,7 @@ create table if not exists sched_clock_events(tick integer primary key,day integ
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
-"""
+"""+GROUP_SCHEMA
 def allowed_activity(c,actor,activity):
     """Only an explicit capability can limit a configured biology model.
 
@@ -687,6 +688,8 @@ class Scheduler(Loop,InstructionOperations):
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         if type(n) is not int or n<0:raise ValueError('Invalid time advance')
         old=self.clock(c);new=old+n
+        if n>1 and schema_installed(c,'sched_population_groups') and row(c,'select 1 from sched_population_groups limit 1'):
+            raise ValueError('Population events require advancing through the shared frontier one tick at a time')
         assert self.sim.current_day(c)==old//48
         synchronize_native_goals(c,old)
         enforce_stay_constraints(c,old)
@@ -704,8 +707,10 @@ class Scheduler(Loop,InstructionOperations):
         sleep_actors={a for a, in c.execute("""select actor from sched_activities
             where status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
         rates={a:(awake,sleep) for a,awake,sleep in c.execute('select a.actor,b.awake_scale,b.sleep_scale from sched_actor_biology a join sched_biology b on b.id=a.model order by a.actor')}
-        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates)
+        dead={a for a, in c.execute("select id from actors where status in ('dead','deceased') order by id")}
+        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
+        if n:advance_groups(c,new)
         synchronize_native_goals(c,new)
         enforce_stay_constraints(c,new)
     def accounts(self,c):
@@ -1052,6 +1057,12 @@ def scheduler_cli(argv, factories, *, default_layer):
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
     nv=s.add_parser('native-view');nv.add_argument('--actor',type=int,required=True)
     account=s.add_parser('bind-account');account.add_argument('--actor',type=int,required=True);account.add_argument('--enterprise',type=int,required=True);account.add_argument('--food-good',type=int,required=True)
+    bio=s.add_parser('define-biology');bio.add_argument('id');bio.add_argument('--configuration',required=True,help='JSON file with explicit biology parameters')
+    group=s.add_parser('create-group');group.add_argument('name');group.add_argument('--location',type=int,required=True);group.add_argument('--model',required=True)
+    group.add_argument('--population',type=int,required=True);group.add_argument('--cadence-ticks',type=int,required=True)
+    group.add_argument('--birth-ppm',type=int,required=True);group.add_argument('--death-ppm',type=int,required=True)
+    census=s.add_parser('group-view');census.add_argument('cohort',type=int)
+    member=s.add_parser('resolve-group-member');member.add_argument('cohort',type=int);member.add_argument('ordinal',type=int)
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -1104,6 +1115,24 @@ def scheduler_cli(argv, factories, *, default_layer):
                 else:result=w.instruct(c,a.id,a.actor,a.choice,a.ticks,**terms)
             elif a.cmd=='resume-autonomy':result=w.resume_autonomy(c,a.actor)
             else:result=w.cancel_instruction(c,a.id,a.actor)
+            if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
+        print(dump(result));return
+    if a.cmd=='group-view':
+        with contextlib.closing(open_campaign()) as c:
+            c.execute('pragma query_only=on')
+            print(dump(group_view(c,a.cohort)))
+        return
+    if a.cmd in ('define-biology','create-group','resolve-group-member'):
+        w=factories[layer](a.sources)
+        with contextlib.closing(open_campaign()) as c,c:
+            c.execute('begin immediate')
+            if a.cmd=='define-biology':
+                w.define_biology(c,a.id,**json.loads(Path(a.configuration).read_text()))
+                result={'model':a.id}
+            elif a.cmd=='create-group':
+                result={'cohort':create_group(c,a.name,a.location,a.model,a.population,
+                    cadence_ticks=a.cadence_ticks,birth_ppm=a.birth_ppm,death_ppm=a.death_ppm)}
+            else:result={'actor':resolve_group_member(w,c,a.cohort,a.ordinal)}
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='bind-account':

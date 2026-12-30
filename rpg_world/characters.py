@@ -486,13 +486,15 @@ def observe_result(memory,signature,outcome,valence,*,delay=1.,event_type='socia
                           outcome_signature=outcome,outcome_valence=valence,delta_seconds=delay)
 
 
-def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None):
+def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None,skip_actors=()):
     """Advance integrated actors' need projections once for elapsed native ticks."""
     import json
     sleepers=set(sleep_actors)
+    skips=set(skip_actors)
+    if skip_actor is not None:skips.add(skip_actor)
     if sleep_actor is not None:sleepers.add(sleep_actor)
     for actor,raw in c.execute('select actor,payload from explore_minds order by actor').fetchall():
-        if actor==skip_actor:continue
+        if actor in skips:continue
         character=json.loads(raw)
         sleeping=sleep is not None and actor in sleepers
         configured=actor in (rates or {})

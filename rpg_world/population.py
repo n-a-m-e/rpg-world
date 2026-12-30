@@ -111,3 +111,130 @@ def resolve_background(c,partition,uid,*,reason):
         if actor is None:raise ValueError('Native background resolution failed')
     reconcile_partition(c,partition,day)
     return actor
+
+
+# Anonymous ecological groups use native cohorts, not the human POPBACK
+# denominator. The native estimate includes living resolved members as well
+# as anonymous ones. Membership is retained even after death.
+GROUP_SCHEMA = """
+create table if not exists sched_population_groups(
+    cohort integer primary key references cohorts(id),
+    model text not null references sched_biology(id),
+    cadence_ticks integer not null check(cadence_ticks>0),
+    next_tick integer not null,
+    birth_ppm integer not null check(birth_ppm between 0 and 1000000),
+    death_ppm integer not null check(death_ppm between 0 and 1000000),
+    birth_carry integer not null default 0 check(birth_carry between 0 and 999999),
+    death_carry integer not null default 0 check(death_carry between 0 and 999999));
+create index if not exists sched_group_due on sched_population_groups(next_tick,cohort);
+create table if not exists sched_group_reviews(
+    cohort integer references sched_population_groups(cohort), tick integer,
+    anonymous_before integer not null, births integer not null, deaths integer not null,
+    primary key(cohort,tick));
+"""
+
+
+def create_group(c, name, location, model, population, *, cadence_ticks, birth_ppm, death_ppm):
+    """Declare an otherwise unmodelled population in the authoritative native registry.
+
+    Rates per review are explicit configuration, not inferred from a name or
+    supplied by a second world simulation. No stocks, territory or money are
+    created here. Human population sources remain wholly native.
+    """
+    if not c.in_transaction:raise ValueError('Group creation requires a transaction')
+    if not isinstance(name,str) or not name or type(population) is not int or population<1:
+        raise ValueError('Group name and positive population required')
+    if type(cadence_ticks) is not int or cadence_ticks<1 or any(type(v) is not int or not 0<=v<=1000000 for v in (birth_ppm,death_ppm)):
+        raise ValueError('Explicit positive cadence and integer parts-per-million rates required')
+    if not row(c,'select 1 from locations where id=?',(location,)):raise ValueError('Unknown native location')
+    if not row(c,'select 1 from sched_biology where id=?',(model,)):raise ValueError('Unknown biology')
+    if row(c,'select 1 from sched_biology_needs where model=? and initial_value is null',(model,)):
+        raise ValueError('Group biology requires explicit initial needs')
+    day,tick=val(c,'select current_day from world_state where id=1'),val(c,'select tick from explore_clock')
+    cohort=c.execute("""insert into cohorts(name,cohort_type,location_id,start_day,population_estimate,status)
+        values(?,'ecological_population',?,?,?,'active')""",(name,location,day,population)).lastrowid
+    c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
+        values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
+    return cohort
+
+
+def group_view(c,cohort):
+    """Read-only administrative census; promoted actors own their own locations."""
+    group=row(c,"""select c.id,c.name,c.location_id,c.population_estimate,c.status,g.model,g.next_tick
+        from cohorts c join sched_population_groups g on g.cohort=c.id where c.id=?""",(cohort,))
+    if group is None:raise ValueError('Unknown ecological cohort')
+    members=val(c,"select count(*) from cohort_memberships where cohort_id=? and membership_status='member'",(cohort,))
+    if members>group['population_estimate']:raise ValueError('Resolved members exceed native population')
+    return dict(group)|{'resolved':members,'anonymous':group['population_estimate']-members}
+
+
+def reconcile_group_deaths(c,day):
+    """A detailed actor's native death is accounted once, never sampled again."""
+    dead=c.execute("""select m.cohort_id,m.actor_id from cohort_memberships m
+        join sched_population_groups g on g.cohort=m.cohort_id join actors a on a.id=m.actor_id
+        left join actor_life_profiles p on p.actor_id=a.id
+        where m.membership_status='member' and (a.status in ('dead','deceased') or p.life_status='deceased')
+        order by m.cohort_id,m.actor_id""").fetchall()
+    for cohort,actor in dead:
+        c.execute("""update cohort_memberships set membership_status='former',left_day=?
+            where cohort_id=? and actor_id=?""",(day,cohort,actor))
+        c.execute("""update cohorts set population_estimate=population_estimate-1,
+            status=case when population_estimate=1 then 'dissolved' else status end
+            where id=?""",(cohort,))
+
+
+def advance_groups(c,tick):
+    """One aggregate event per due cohort, stable (due, ID) order.
+
+    Integer residuals are persisted so splitting a review window or reopening
+    does not introduce a process-dependent random draw. Only anonymous
+    members participate in aggregate births/deaths. Results and allocations
+    remain in the same transaction as the common frontier.
+    """
+    if not schema_installed(c,'sched_population_groups') or not row(c,'select 1 from sched_population_groups limit 1'):return
+    reconcile_group_deaths(c,tick//48)
+    for g in c.execute("""select g.* from sched_population_groups g join cohorts c on c.id=g.cohort
+            where c.status='active' and g.next_tick<=? order by g.next_tick,g.cohort""",(tick,)).fetchall():
+        if g['next_tick']!=tick:raise ValueError('Overdue ecological population event')
+        cohort=g['cohort'];view=group_view(c,cohort);n=view['anonymous']
+        births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
+        deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
+        if deaths>n:raise ValueError('Population mortality exceeds anonymous members')
+        after=view['population_estimate']+births-deaths
+        if n+births-deaths==0:bc=dc=0
+        c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
+        c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
+            (tick+g['cadence_ticks'],bc,dc,cohort))
+        c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
+
+
+def resolve_group_member(scheduler,c,cohort,ordinal):
+    """Reveal one anonymous member, then retain its native actor identity.
+
+    Ordinals are allocated in order on first resolution, and are never reused.
+    Until an ordinal is allocated, the cohort has only an anonymous count,
+    not invented per-member biographies. This function does not grant food,
+    knowledge, abilities, or an independent clock.
+    """
+    if not c.in_transaction:raise ValueError('Group resolution requires a transaction')
+    if type(ordinal) is not int or ordinal<1:raise ValueError('Positive member ordinal required')
+    view=group_view(c,cohort)
+    role=f'resolved:{ordinal}'
+    old=row(c,'select actor_id from cohort_memberships where cohort_id=? and role=? order by actor_id',(cohort,role))
+    if old:return old[0]
+    tick=val(c,'select tick from explore_clock')
+    reconcile_group_deaths(c,tick//48)
+    view=group_view(c,cohort)
+    if view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
+    if ordinal!=1+val(c,'select count(*) from cohort_memberships where cohort_id=?',(cohort,)):
+        raise ValueError('Group member ordinals are allocated sequentially')
+    model=view['model']
+    name=f"{view['name']} [{cohort}:{ordinal}]"
+    actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
+        values(?,'character',?,?,?,'active')""",(name,model,view['location_id'],view['location_id'])).lastrowid
+    c.execute("""insert into cohort_memberships(cohort_id,actor_id,role,joined_day,membership_status)
+        values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
+    initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+    scheduler.bind_biology(c,actor,model,initial_needs=initial)
+    scheduler.refresh_roster(c)
+    return actor
