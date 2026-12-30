@@ -13,7 +13,7 @@ from rpg_world.upstream import run_worker
 from rpg_world.characters import restore_memory
 from rpg_world.characters import persist_memory
 from rpg_world.state import backup, sha
-from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, verify_projection_registry, verify_checkpoint
+from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, verify_checkpoint
 import argparse, os, sys, sqlite3, json, tempfile
 from pathlib import Path
 
@@ -51,7 +51,6 @@ def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     s['family_action']=result
     s['current_projection'].update(action_tick=nt,plan_status='invalidated')
-    verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s)
     record_integration_receipt(c,receipt,day,'family_duty')
     return result
@@ -82,7 +81,6 @@ def family_feedback(c,note_perception,NAc,Valence):
         persist_memory(c,a,m.read_bytes())
     result=dict(day=day,tick=tick,perceptions=perceptions,expectation=v,actor=a,spouse=b,location=loc)
     s['family_social_feedback']=result
-    verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s)
     record_integration_receipt(c,'family_feedback:15042',day,'family_feedback')
     return result

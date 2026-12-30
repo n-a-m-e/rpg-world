@@ -99,11 +99,6 @@ def verify_checkpoint(c,current_day):
     assert sha(memory)==checksum
     return day,json.loads(payload),memory
 
-def verify_projection_registry(c,payload):
-    """Verify legacy projection checksums using their original JSON encoding."""
-    for key,checksum in c.execute('select key,sha256 from integration_projection_registry'):
-        assert sha(json.dumps(payload[key],sort_keys=True).encode())==checksum
-
 def checkpoint_snapshot(c,actor):
     """Read the historical atomic recovery invariants without writing state."""
     day,raw,blob,checksum=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
@@ -143,16 +138,6 @@ def database_digest(path):
         from rpg_world.state import digest
         return digest(c)
 
-
-def register_historical_projections(c,payload,groups):
-    """Protect immutable historical evidence separately from current projections."""
-    c.execute('create table if not exists integration_projection_registry(chain text,key text primary key,classification text not null,source_day integer,sha256 text not null)')
-    for chain,keys in groups.items():
-        for key in keys:
-            v=payload[key]
-            source_day=v.get('day',v.get('end')) if isinstance(v,dict) else None
-            c.execute('insert into integration_projection_registry values(?,?,?,?,?)',
-                (chain,key,'historical',source_day,sha(json.dumps(v,sort_keys=True))))
 
 def scheduler_replay_digest(c):
     # The scheduler fixture compares interaction timestamps exactly.

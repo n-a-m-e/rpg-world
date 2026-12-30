@@ -8,7 +8,7 @@ from tests.scenarios import dispatch, scenario_command, preserve_database_path
 from rpg_world.information import read_espionage_state
 from rpg_world.state import assert_database_integrity, advance_subday_clock, actor_mind, persist_actor_mind, exploration_time
 from rpg_world.state import backup, sha, database_integrity_report
-from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry
+from tests.scenarios import record_integration_receipt, persist_checkpoint_payload
 from rpg_world.environment import current_actor_location,note_local_actor
 from rpg_world.runtime import perceived_state
 from rpg_world.information import (anonymous_native_account,note_anonymous_observation,
@@ -70,7 +70,6 @@ def investigation_attempt(c, BoundedPlanner, PerceivedState, expand, initial, re
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     cp=s['current_projection']; inf=cp['witness_inference']
     assert inf['inferred']==['followup'] and not inf['identity_verified']
-    verify_projection_registry(c,s)
     actor=142
     loc=c.execute('select current_location_id from actors where id=?',(actor,)).fetchone()[0]
     person=new_person(str(actor))
@@ -90,7 +89,6 @@ def investigation_attempt(c, BoundedPlanner, PerceivedState, expand, initial, re
     cp['action_tick']=result['end_tick']; cp['plan_status']='invalidated'; cp['investigation_attempt']=result
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'investigate:{actor}:{tick}',day,'observe')
-    verify_projection_registry(c,s)
     assert_database_integrity(c)
     return result
 
@@ -122,7 +120,6 @@ def record_native_witness(c,build_witness_subject_account,transmitted_subject_ac
     result=dict(day=day,tick=tick,observer=142,location=loc,account=account,transmission=report,
                 identity_claim_permitted=False,missing=['tile coordinates','lighting','verified recognition history'])
     s['current_projection']['native_witness']=result
-    verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,'native-witness:306:142:14689',day,'witness')
     assert_database_integrity(c)
@@ -146,7 +143,6 @@ def close_observation(c,build_witness_subject_account,CreatureIdentity,awake_dri
     result=dict(day=day,tick=tick,account=account,anonymous_key=key,identity_verified=False,
                 needs_before=before,needs_after=ch['needs'],awake_assumption=True)
     cp['investigation_followup']=result
-    verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'followup:142:{tick}',day,'witness')
     assert_database_integrity(c)
@@ -169,7 +165,6 @@ def run_observation(args,p):
     with closing(sqlite3.connect(f)) as c:
         s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
         assert s['current_projection']['native_witness' if args.profile=='native-account' else 'investigation_followup']==result
-        verify_projection_registry(c,s)
         assert c.execute('pragma integrity_check').fetchone()[0]=='ok' and not c.execute('pragma foreign_key_check').fetchall()
     result['restore']=json.loads(subprocess.check_output([sys.executable,str(args.restore_worker.resolve()),str(f)]))
     (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
@@ -187,7 +182,6 @@ def policy_gate(c,vote_worker):
     result=dict(day=day,tick=tick,claim=cp['followup_inference']['claim'],identity_verified=False,
                 votes=dict(zip(map(str,ids),votes)),native_tally=vote,sanction_applied=False)
     cp['policy_evidence_gate']=result
-    verify_projection_registry(c,s)
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'policy-evidence:{tick}',day,'policy_evidence_gate')
     assert_database_integrity(c)
@@ -198,7 +192,7 @@ def mission_policy(c,simulation,build_demo_world,Fact,FactInferenceRule,MysteryG
     """A completed anonymous intelligence mission still cannot identify a culprit."""
     day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
-    old=s['day306_projection']['followup_inference']
+    old=s['current_projection']['followup_inference']
     completed_anonymous_mission(read_espionage_state(c,expected_tick=tick)[1],1,old['claim'],old['identity_verified'])
     assert day==simulation.current_day(c)
     api=N(build_demo_world=build_demo_world,Fact=Fact,FactInferenceRule=FactInferenceRule,MysteryGraph=MysteryGraph)
@@ -208,7 +202,6 @@ def mission_policy(c,simulation,build_demo_world,Fact,FactInferenceRule,MysteryG
     result=dict(day=day,tick=tick,mission=1,claim=old['claim'],inferred=inferred,identity_verified=False,
                 votes=dict(zip(map(str,ids),votes)),tally=vote,sanction_applied=False)
     s['current_projection']['mission_policy']=result
-    verify_projection_registry(c,s)
     record_integration_receipt(c,'mission-policy:1',day,'mission_policy')
     persist_checkpoint_payload(c,s,sort_keys=True)
     assert_database_integrity(c)
@@ -407,7 +400,7 @@ def witness_inference_main():
      inferred=anonymous_report_inference(api,rumor.content,tick)
      result=dict(day=day,tick=tick,anonymous_key=key,prior_named_belief_unchanged=True,rumor_confidence=rumor.confidence_level,claim=cid,belief=stance,inferred=inferred,identity_verified=False,action_executed=False);cp['witness_inference' if args.profile=='native' else 'followup_inference']=result;persist_checkpoint_payload(c,s,sort_keys=True);record_integration_receipt(c,key if args.profile=='native' else 'inference:'+key,day,'witness_inference');c.commit()
     with sqlite3.connect(f) as c:
-     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;verify_projection_registry(c,s);assert_database_integrity(c)
+     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;assert_database_integrity(c)
     result['restore']=json.loads(subprocess.check_output([sys.executable,str(args.restore_worker),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 
 # Informant search

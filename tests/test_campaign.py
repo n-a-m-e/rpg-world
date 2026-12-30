@@ -27,7 +27,7 @@ from tests.scenarios.checkpoint import unified_refresh
 class Lifecycle(unittest.TestCase):
  def test_lifecycle(self):
   with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,10);create table actors(id,name);insert into actors values(142,"A");create table integration_checkpoint(payload);create table integration_receipts(event_key primary key,day,result);create table integration_projection_registry(key,sha256);')
+   c.executescript('create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,10);create table actors(id,name);insert into actors values(142,"A");create table integration_checkpoint(payload);create table integration_receipts(event_key primary key,day,result);')
    c.execute('insert into integration_checkpoint values(?)',(json.dumps({'current_projection':{'policy_evidence_gate':{'native_tally':'rejected','identity_verified':False,'claim':'x'}}}),));c.commit()
    snapshot={'missions':{'1':{'ends_tick':36000,'is_active':True}}}
    def worker(mode,x):

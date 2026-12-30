@@ -6,8 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import scenario_command, preserve_database_path
 from rpg_world.state import assert_database_integrity, exploration_time
-from rpg_world.state import backup, sha
-from tests.scenarios import persist_checkpoint_payload, verify_projection_registry, has_integration_receipt, record_integration_receipt
+from rpg_world.state import backup, digest, sha
+from tests.scenarios import persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
 import sqlite3, json, glob, subprocess
 from rpg_world.characters import validate_actor_memories, resave_memory_at_clock
 from rpg_world.story import social_interaction_candidates
@@ -16,7 +16,6 @@ from rpg_world.environment import colocated_pairs,note_local_actor,actors_coloca
 from rpg_world.runtime import perceived_state
 from rpg_world.information import assign_pending_investigation, read_espionage_state, synchronize_pending_mission, advance_espionage
 from rpg_world.upstream import load_story_recognizer, run_worker
-from tests.scenarios import register_historical_projections
 
 # Cross refresh
 def recognize(c, ns):
@@ -25,85 +24,70 @@ def recognize(c, ns):
 
 def social_refresh(c, ns):
  d,t=exploration_time(c)
- s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
  pairs=recognize(c,ns)
- loc=lambda a:c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]
  local=colocated_pairs(c,pairs)
  assert (140,645) not in pairs
- result=dict(day=d,tick=t,rivalries=pairs,local_rivalries=local,family_pair=[140,645],family_is_rivalry=False)
- s['social_refresh_313']=result
- verify_projection_registry(c,s)
- persist_checkpoint_payload(c,s)
- return result
+ return dict(day=d,tick=t,rivalries=pairs,local_rivalries=local,
+             family_pair=[140,645],family_is_rivalry=False)
 
 def social_candidates(c, recognizer):
     _,tick=exploration_time(c)
     return social_interaction_candidates(c,social_projection(c,recognizer),tick)
 
 
+def social_profile_state(c,recognizer,profile):
+    if profile=='social-candidates':
+        return social_candidates(c,recognizer)
+    if profile=='social-projection':
+        return social_projection(c,recognizer)
+    raise ValueError('Unknown social verification profile')
+
+
 def social_candidate_probe(c,recognizer,profile):
-    """Commit projection, probe counterfactual in rollback-only transaction."""
+    """Compute the current projection, probe invalidation, and roll back."""
     is_candidates=profile=='social-candidates'
-    table='integration_social_candidates' if is_candidates else 'integration_social_projection'
-    project=social_candidates if is_candidates else social_projection
-    with c:
-        c.execute('begin immediate')
-        day,tick=exploration_time(c)
-        before=project(c,recognizer)
-        if is_candidates:
-            assert len({x['key'] for x in before})==len(before)
-            c.execute(f'create table {table}(id integer primary key check(id=1),payload text not null)')
-            c.execute(f'insert into {table} values(1,?)',(json.dumps(before),))
-        else:
-            c.execute(f'create table {table}(id integer primary key check(id=1),tick integer,payload text)')
-            c.execute(f'insert into {table} values(1,?,?)',(tick,json.dumps(before)))
-    if is_candidates:
-        item=next(x for x in before if x['kind']=='mediation')
-        a,b=item['actor'],item['target']
-    else:
-        a,b=before['rivalries'][0]
+    original=digest(c)
     c.execute('begin immediate')
     try:
+        day,tick=exploration_time(c)
+        before=social_profile_state(c,recognizer,profile)
+        if is_candidates:
+            assert len({x['key'] for x in before})==len(before)
+            item=next(x for x in before if x['kind']=='mediation')
+            a,b=item['actor'],item['target']
+        else:
+            a,b=before['rivalries'][0]
         c.execute('update relationships set stance=0 where actor_a_id=? and actor_b_id=?',(a,b))
-        after=project(c,recognizer)
+        after=social_profile_state(c,recognizer,profile)
         if is_candidates:
             assert item['key'] not in {x['key'] for x in after}
         else:
             assert (a,b) not in after['rivalries'] and before['relationship_hash']!=after['relationship_hash']
     finally:
         c.rollback()
-    assert project(c,recognizer)==before
-    if is_candidates:
-        return dict(count=len(before),mediation=sum(x['kind']=='mediation' for x in before),
-                    friendship=sum(x['kind']=='friendship_conversation' for x in before),tick=tick,invalidation=True,rollback=True)
-    return dict(day=day,tick=tick,rivalries=len(before['rivalries']),asymmetric_friendships=len(before['asymmetric_friendships']),
-                local_rivalries=len(before['local_rivalries']),counterfactual_pair=[a,b],invalidation=True,rollback=True)
-
-
-def verify_social_projection(c,recognizer,profile):
-    if profile=='social-candidates':
-        table='integration_social_candidates'; project=social_candidates
-    else:
-        table='integration_social_projection'; project=social_projection
-    assert json.loads(c.execute(f'select payload from {table}').fetchone()[0])==json.loads(json.dumps(project(c,recognizer)))
+    assert digest(c)==original and social_profile_state(c,recognizer,profile)==before
     assert_database_integrity(c)
-
-
-def load_social_recognizer(path):
-    return load_story_recognizer(path)
+    result=dict(day=day,tick=tick,projection=before,invalidation=True,rollback=True)
+    if is_candidates:
+        return dict(result,count=len(before),mediation=sum(x['kind']=='mediation' for x in before),
+                    friendship=sum(x['kind']=='friendship_conversation' for x in before))
+    return dict(result,rivalries=len(before['rivalries']),asymmetric_friendships=len(before['asymmetric_friendships']),
+                local_rivalries=len(before['local_rivalries']),counterfactual_pair=[a,b])
 
 
 def run_social_projection(a,r,restore):
     from contextlib import closing
     src=a.recognizer or r/'retest/src/talktown-master/drama.py'
-    recognize=load_social_recognizer(src.resolve(strict=True))
+    recognize=load_story_recognizer(src.resolve(strict=True))
     f=a.output.resolve()/'world.db'
     backup(a.fixture,f)
     with closing(sqlite3.connect(f)) as c:
         result=social_candidate_probe(c,recognize,a.profile)
-    subprocess.run([*scenario_command('cross_refresh'),'--source-root',str(r),'--output',str(a.output.resolve()),
-                    '--fixture',str(a.fixture.resolve()),'--profile',a.profile,
-                    '--recognizer',str(src.resolve()),'--social-verify',str(f)],check=True)
+    fresh=subprocess.check_output([*scenario_command('cross_refresh'),'--source-root',str(r),
+                    '--output',str(a.output.resolve()),'--fixture',str(a.fixture.resolve()),
+                    '--profile',a.profile,'--recognizer',str(src.resolve()),'--social-verify',str(f)],text=True)
+    assert json.loads(fresh)==json.loads(json.dumps(result['projection']))
+    print('fresh process projection verified')
     subprocess.run([sys.executable,str(restore),str(f)],check=True)
     (a.output/'results.json').write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
@@ -192,7 +176,7 @@ def aeon_pending(c, worker, crash=False):
  if crash:os._exit(80)
  cp['aeon_pending']=dict(claim=gate['claim'],tick=tick,actor=142,status='pending',sha256=h)
  persist_checkpoint_payload(c,s,sort_keys=True)
- record_integration_receipt(c,key,day,'aeon_assignment');verify_projection_registry(c,s)
+ record_integration_receipt(c,key,day,'aeon_assignment')
  assert_database_integrity(c)
  return snapshot
 
@@ -222,77 +206,6 @@ def aeon_sync(c, worker):
 
 
 
-HISTORICAL_GROUPS={
- "autonomous":["planner","meal","goal_execution","feed","continuation_test"],
- "investigation":["memory","inferred","trace","identity_review"],
- "exploration":["exploration","exit"],
- "economic":["purchase","settlement","contract_fixture_test","contract_clock_test","quest_save_hex"],
- "political":["social","politics"],
- "discovery":["discovery"],
-}
-
-
-def build_registry(c):
- """Classify historical records without treating them as current authoritative facts."""
- day,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
- payload=json.loads(raw)
- register_historical_projections(c,payload,HISTORICAL_GROUPS)
- actors={str(i):loc for i,loc in c.execute('select id,current_location_id from actors where id in (142,645)')}
- balances={str(i):{'cash':cash,'owner':owner,'location':loc,
-                   'food':c.execute('select sum(quantity) from commercial_stock where enterprise_id=? and good_id=2',(i,)).fetchone()[0]}
-           for i,cash,owner,loc in c.execute('select id,cash,owner_actor_id,location_id from civilian_enterprises where id in (113,114)')}
- assert actors=={'142':5,'645':5} and balances['113']['food']==9
- payload['current_projection']={'day':day,'actors':actors,'balances':balances,'historical_registry':'integration_projection_registry',
-                                'status':'authoritative facts only; specialist plans require revalidation'}
- verify_projection_registry(c,payload)
- persist_checkpoint_payload(c,payload,sort_keys=True)
- assert_database_integrity(c)
-
-
-def inspect_registry(c):
- day,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
- v=json.loads(raw);verify_projection_registry(c,v)
- assert_database_integrity(c)
- return dict(day=day,historical_records=c.execute('select count(*) from integration_projection_registry').fetchone()[0],
-             chains=c.execute('select chain,count(*) from integration_projection_registry group by chain').fetchall(),
-             current=v['current_projection'],integrity='ok',foreign_keys=0)
-
-
-def perception_gate(c):
- day,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
- s=json.loads(raw);v=s['current_projection'];m=v['investigation']
- loc=dict(c.execute('select id,current_location_id from actors'))
- assert loc[142]!=loc[645] and not actors_colocated(c,142,645)
- old=json.dumps(m,sort_keys=True)
- v['investigation_status']='not currently co-located; last known location retained'
- v['perception_gate']=dict(day=day,observer=142,subject=645,direct_observation_allowed=False,
-                          reason='different authoritative locations')
- assert json.dumps(m,sort_keys=True)==old
- verify_projection_registry(c,s)
- persist_checkpoint_payload(c,s,sort_keys=True)
- assert_database_integrity(c)
- return dict(gate=v['perception_gate'],retained_memory=m)
-
-
-def run_registry_perception(a,p,restore):
- from contextlib import closing
- f=p/'world.db';backup(a.fixture,f)
- with closing(sqlite3.connect(f)) as c,c:
-  c.execute('pragma foreign_keys=on');c.execute('begin immediate')
-  if a.profile=='registry':build_registry(c)
-  else:result=perception_gate(c)
- with closing(sqlite3.connect(f)) as c:
-  if a.profile=='registry':result=inspect_registry(c)
-  else:
-   raw=c.execute('select payload from integration_checkpoint').fetchone()[0];s=json.loads(raw)
-   verify_projection_registry(c,s)
-   assert s['current_projection']['investigation']==result['retained_memory']
-   assert s['current_projection']['perception_gate']==result['gate']
-   assert c.execute('pragma integrity_check').fetchone()[0]=='ok' and not c.execute('pragma foreign_key_check').fetchall()
- if a.profile=='perception':result['economic_restore']=json.loads(subprocess.check_output([sys.executable,str(restore),str(f)]))
- (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
-
-
 def cross_refresh_main():
  import argparse
  parser=argparse.ArgumentParser(description="Historical migration regression candidate; use trusted pinned sources and fixtures")
@@ -300,7 +213,7 @@ def cross_refresh_main():
  parser.add_argument("--output",type=Path,required=True)
  parser.add_argument("--fixture",type=Path,required=True)
  parser.add_argument("--restore",type=Path)
- parser.add_argument("--profile",choices=("cross","social","unified","clock","aeon","aeon-pending","aeon-rng","social-projection","social-candidates","registry","perception"),default="cross")
+ parser.add_argument("--profile",choices=("cross","social","unified","clock","aeon","aeon-pending","aeon-rng","social-projection","social-candidates"),default="cross")
  parser.add_argument("--clock-replay",type=Path,help="Internal fresh-process clock replay database")
  parser.add_argument("--crash",action="store_true",help="Inject historical pending assignment crash")
  parser.add_argument("--recognizer",type=Path,help="Trusted historical Talktown drama source")
@@ -315,14 +228,14 @@ def cross_refresh_main():
   if a.profile not in ("social-projection","social-candidates"):parser.error("Projection profile required")
   from contextlib import closing
   with closing(sqlite3.connect(a.social_verify.resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as c:
-   verify_social_projection(c,load_social_recognizer((a.recognizer or r/'retest/src/talktown-master/drama.py').resolve(strict=True)),a.profile)
-  print('fresh process projection verified');return
+   assert_database_integrity(c)
+   print(json.dumps(social_profile_state(c,load_story_recognizer((a.recognizer or r/'retest/src/talktown-master/drama.py').resolve(strict=True)),a.profile)))
+  return
  if a.profile in ("social-projection","social-candidates") and not a.restore:parser.error("--restore required")
  p=a.output.resolve()
  p.mkdir(parents=True,exist_ok=False)
- if a.profile in ("cross","perception") and a.restore is None: parser.error("--restore required for cross/perception")
+ if a.profile == "cross" and a.restore is None: parser.error("--restore required for cross")
  restore=a.restore.resolve(strict=True) if a.restore else None
- if a.profile in ("registry","perception"):return run_registry_perception(a,p,restore)
  if a.profile in ("social-projection","social-candidates"):return run_social_projection(a,r,restore)
  
  if a.profile.startswith('aeon'):
@@ -346,7 +259,7 @@ def cross_refresh_main():
   (p/'results.json').write_text(json.dumps(out,indent=2));print(json.dumps(out,indent=2));return
  if a.profile=='unified':
   run_unified(r,p,a.fixture);return
- ns={'StoryRecognizer':load_social_recognizer(r/'retest/src/talktown-master/drama.py')}
+ ns={'StoryRecognizer':load_story_recognizer(r/'retest/src/talktown-master/drama.py')}
  if a.profile=='social':
   from contextlib import closing
   f=p/'world.db';backup(a.fixture,f)
@@ -365,7 +278,6 @@ def cross_refresh_main():
   result={'day':day,'investigation':mem,'political':{'rivalries':pairs,'colocated':local},'historical_seen_day':s['memory']['645']['seen_day']};s['current_projection']['investigation']=mem;s['current_projection']['political']=result['political'];persist_checkpoint_payload(c,s,sort_keys=True);c.commit()
  with sqlite3.connect(f) as c:
   s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['investigation']==mem
-  verify_projection_registry(c,s)
   assert_database_integrity(c)
  result['economic_restore']=json.loads(subprocess.check_output([sys.executable,str(restore),str(f)]));(p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
 

@@ -160,10 +160,21 @@ def apply(c, resolve):
     return x
 
 
+def social_preview_actor(c,recognizer):
+    """Choose a currently eligible mediation actor from native relationships."""
+    from rpg_world.story import relationship_projection, social_interaction_candidates
+    _,tick=exploration_time(c)
+    candidates=social_interaction_candidates(c,relationship_projection(c,recognizer),tick)
+    actor=next((x['actor'] for x in candidates if x['kind']=='mediation'),None)
+    if actor is None:raise ValueError('No current local mediation candidate')
+    return actor
+
+
 def loom_checks_main():
     p=argparse.ArgumentParser(description='Historical Loom preview and objective verification profiles.')
     p.add_argument('--profile',choices=['service','verification','evidence','expedition','skill-sweep'],required=True)
     p.add_argument('--loom-source',type=Path,required=True)
+    p.add_argument('--recognizer',type=Path,help='Pinned Talktown recognizer for social previews')
     p.add_argument('--database',type=Path)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--restore-worker',type=Path)
@@ -174,6 +185,7 @@ def loom_checks_main():
     a=p.parse_args()
     if sys.flags.optimize:p.error('Assertions must be enabled')
     if a.profile!='skill-sweep' and a.database is None:p.error('--database required')
+    if a.profile=='service' and not a.recognizer:p.error('--recognizer required for service')
     if a.profile in ('expedition','skill-sweep') and a.verify:p.error('--verify unsupported for profile')
     if a.profile=='expedition' and not all((a.caerness_source,a.maxim_source,a.prior_directory)):p.error('expedition requires --caerness-source, --maxim-source and --prior-directory')
     sys.path.insert(0,str(a.loom_source.resolve()))
@@ -201,8 +213,8 @@ def loom_checks_main():
     with closing(sqlite3.connect(f)) as c, c:
         if a.profile=='service':
             c.execute('create table integration_loom_checks(key text primary key,payload text not null)')
-            candidates=json.loads(c.execute('select payload from integration_social_candidates').fetchone()[0])
-            actor=next(x for x in candidates if x['kind']=='mediation')['actor']; rows=[]
+            from rpg_world.upstream import load_story_recognizer
+            actor=social_preview_actor(c,load_story_recognizer(a.recognizer.resolve(strict=True))); rows=[]
             for key,actor,bonus,dc in [('social-preview',actor,4,15),('exploration-preview',142,3,12),('experiment-preview',645,2,10)]:
                 x=run(c,actor,key,bonus,dc); c.execute('insert into integration_loom_checks values(?,?)',(key,json.dumps(x))); rows.append(x)
             assert verify(c,run); c.commit()
