@@ -150,7 +150,7 @@ jobs:
                   create table decisions(id integer primary key);
                   create table goals(id integer primary key);
                   create table locations(id integer primary key);
-                  create table travel_plans(id integer primary key);
+                  create table travel_plans(id integer primary key,subject_kind text,subject_id integer,status text);
                   create table civilian_enterprises(id integer primary key);
                   create table market_goods(id integer primary key);
                   insert into actors values(645,'character','active');
@@ -168,17 +168,17 @@ jobs:
               scheduler.advance=lambda db,n:db.execute("UPDATE explore_clock SET tick=tick+?",(n,))
               opening=commit_world_tick(c)
               initial_player=digest(c)
-              def player_action():
+              def character_action():
                   with c:
                       result=scheduler.step(c,"player:1",645,choice="idle")
                       commit_world_tick(c)
                   return result
-              receipt=player_action()
+              receipt=character_action()
               assert receipt["selected"]=="idle" and receipt["tick_after"]==41
               advanced_player=digest(c)
               assert rollback_world_tick(c,40,"player_replay")==40
               assert digest(c)==initial_player
-              assert player_action()==receipt
+              assert character_action()==receipt
               assert digest(c)==advanced_player
               c.close()
               print("Production player choice DoltLite replay PASS")
