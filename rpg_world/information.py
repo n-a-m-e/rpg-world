@@ -611,12 +611,11 @@ def mission_identity_review(api,tick):
     return inferred
 
 
-def anonymous_report_inference(api,content,tick,*,historical_unused_culprit_rule=False,identity_verified=False):
-    """Keep the historical rule shape only for the diagnostic, without granting identity."""
+def anonymous_report_inference(api,content,tick,*,identity_verified=False):
+    """Infer a verification need without assigning responsibility."""
     facts={'report':content,'unidentified':'Witness did not establish identity','followup':'Identity verification required',
-           'identified':'Identity verified','culprit':'Responsibility established'}
+           'identified':'Identity verified'}
     rules={'verify':({'report','unidentified'},'followup')}
-    if historical_unused_culprit_rule and not identity_verified:rules['culprit']=({'identified'},'culprit')
     inferred=[e.fact_id for e in infer_known_facts(api,facts,rules,{'report','identified' if identity_verified else 'unidentified'},tick)]
     assert inferred==([] if identity_verified else ['followup'])
     return inferred

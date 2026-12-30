@@ -25,51 +25,7 @@ from rpg_world.environment import Loop
 from rpg_world.runtime import Scheduler
 from rpg_world.state import connect, digest, gameplay_digest, integrity, val, row
 
-# Verify recovery
-def verify(args):
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    db = out / 'recovered.db'
-    legacy_init = args.profile in ('feed', 'feedback')
-    reserve = args.profile == 'reserve'
-    def hash_db(path):
-        return database_digest(path, trailing_newline=reserve)
-    def run(path, *extra, expected=0):
-        result = subprocess.run([sys.executable, str(args.runner.resolve()), str(path), *extra], cwd=out)
-        if result.returncode != expected:
-            raise RuntimeError(f'Expected exit {expected}, got {result.returncode}')
-    reference = args.reference
-    if args.profile == 'feedback':
-        reference = out / 'continuous.db'
-        run(reference, 'init')
-    if reference is None:
-        raise ValueError('Reference database required for this profile')
-    before = hash_db(args.base)
-    if not legacy_init:
-        backup(args.base, db)
-    run(db, *(['init', 'crash'] if legacy_init else ['crash']), expected=76 if reserve else 77)
-    rollback = hash_db(db) == before
-    assert rollback, 'rollback differs from base'
-    run(db)
-    after = hash_db(db)
-    same = after == hash_db(reference)
-    run(db)
-    duplicate = hash_db(db) == after
-    result = dict(rollback=rollback, full_sql_equal=same, duplicate=duplicate, hash_a=hash_db(reference), hash_b=after)
-    if args.profile in ('306', '307'):
-        assert same and duplicate
-        if args.restore is None:
-            raise ValueError('Restore runner required')
-        subprocess.run([sys.executable, str(args.restore.resolve()), str(db)], cwd=out, check=True)
-        result['restoration'] = json.loads(args.restore_json.read_text())
-    if reserve:
-        assert duplicate
-    (out / 'verification.json').write_text(json.dumps(result, indent=2))
-    print(json.dumps(result, indent=2))
-    # Older probes merely reported some mismatches; never qualify those as passes.
-    return 0 if same and duplicate else 1
-
-
+# Atomic recovery
 def checkpoint_write(c,mode):
     c.execute('begin immediate')
     record_integration_receipt(c,'test:294',294,'validated checkpoint')
@@ -190,26 +146,19 @@ def verify_atomic(args):
 
 
 def verify_recovery_main():
-    p = argparse.ArgumentParser(description='Shared historical recovery verification; only use trusted runners and fixtures.')
-    p.add_argument('profile', choices=['feed', 'feedback', '306', '307', 'reserve', 'checkpoint-atomic', 'native-atomic'])
+    p = argparse.ArgumentParser(description='Atomic recovery verification using disposable database copies.')
+    p.add_argument('profile', choices=['checkpoint-atomic', 'native-atomic'])
     for name in ('base', 'output'):
         p.add_argument('--' + name, type=Path, required=True)
-    for name in ('reference', 'restore', 'restore-json', 'runner'):
-        p.add_argument('--' + name, type=Path)
     p.add_argument('--source',type=Path,action='append',default=[],help='Trusted upstream import directory')
     p.add_argument('--child-mode',choices=['crash1','crash2','trade','memory','commit'],help=argparse.SUPPRESS)
     args = p.parse_args()
     if sys.flags.optimize:p.error('Assertions must be enabled')
-    if args.profile in ('checkpoint-atomic','native-atomic'):
-        if args.profile=='native-atomic' and not args.source:p.error('--source required')
-        allowed=('trade','memory','commit') if args.profile=='native-atomic' else ('crash1','crash2','commit')
-        if args.child_mode and args.child_mode not in allowed:p.error('Wrong child mode for profile')
-        return verify_atomic(args)
-    if args.child_mode:p.error('Atomic profile required')
-    if args.runner is None:p.error('--runner required')
-    if args.profile in ('306', '307') and (args.restore is None or args.restore_json is None):
-        p.error('restore and restore-json required')
-    return verify(args)
+    if args.profile=='native-atomic' and not args.source:p.error('--source required')
+    allowed=('trade','memory','commit') if args.profile=='native-atomic' else ('crash1','crash2','commit')
+    if args.child_mode and args.child_mode not in allowed:p.error('Wrong child mode for profile')
+    return verify_atomic(args)
+
 
 # Recovered replay
 ROOT=Path(__file__).resolve().parents[2]

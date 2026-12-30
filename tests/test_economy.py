@@ -28,11 +28,8 @@ from rpg_world.economy import fulfil_historical_procurement
 from rpg_world.economy import dispatch_trade
 from rpg_world.economy import verify_procurement_ledger
 import contextlib
-import hashlib
-import os
 import types
 from rpg_world.economy import historical_reservation_probe
-from tests.scenarios import load_historical_board
 from tests.scenarios.procurement import dispatch as trade_dispatch, finish
 from tempfile import TemporaryDirectory
 from tests.scenarios.meal_execution import planned_purchase,reload_planned_purchase,unified_meal,reload_unified_meal,initialize_motivation,project_motivation
@@ -255,7 +252,7 @@ def operate(e,actor,process,tick,request):
             base=root/'base.db'
             with connect(base) as c:
                 c.executescript("""
-                create table integration_checkpoint(day integer);insert into integration_checkpoint values(303);
+                create table explore_clock(id integer primary key,tick integer);insert into explore_clock values(1,14544);
                 create table actors(id integer,current_location_id integer);insert into actors values(645,7);
                 create table commercial_stock(enterprise_id integer,good_id integer,quantity integer);
                 insert into commercial_stock values(113,2,12);
@@ -271,11 +268,11 @@ def operate(e,actor,process,tick,request):
             self.assertEqual((result['stock'],result['reserved'],result['available']),(12,2,10))
             with connect(base) as c:self.assertEqual(digest(c),before)
             with connect(out/'world.db') as c:
-                self.assertEqual(val(c,'select day from integration_popsim'),303)
+                self.assertEqual(val(c,'select tick from procurement_reservations'),303*48)
                 self.assertGreater(result['snapshot_bytes'],0)
 
 class CompetitiveProcurementAudit(unittest.TestCase):
-    def test_historical_ties_and_memory_fields_preserved(self):
+    def test_procurement_stable_ties_and_isolated_score_context(self):
         from rpg_world.characters import procurement_candidates
         ch={'needs':{'hunger':60},'activity_preferences':{'work':0,'family_duty':50}}
         seen=[]
@@ -288,9 +285,9 @@ class CompetitiveProcurementAudit(unittest.TestCase):
         runtime=N(score_action=score)
         world={'day':4,'hour':10}
         candidates=[(645,ch,.5),(140,ch,.5)]
-        old=procurement_candidates(runtime,world,candidates,historical=True)
-        self.assertEqual(old['winner'],645)
-        self.assertEqual(old['candidates'][0],{'actor':645,'memory':.5,'scores':{'quest':10,'family':5},'choice':'quest'})
+        result=procurement_candidates(runtime,world,candidates)
+        self.assertEqual(result['winner'],140)
+        self.assertEqual(result['candidates'][0],{'actor':645,'scores':{'quest':10,'family':5},'choice':'quest'})
         self.assertEqual(seen,[False]*4)
         self.assertEqual(world,{'day':4,'hour':10})
         self.assertEqual(ch['activity_preferences']['work'],0)
@@ -476,88 +473,116 @@ class ReservationProfilesTests(unittest.TestCase):
                 primitives.operate=corrupt
                 with self.assertRaises(AssertionError):historical_reservation_probe(c,645,113,114,ct,303,before)
 
-    def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name)
-        self.sources=self.root/'sources';self.checkout=self.sources/'questless-fixture'
-        self.src=self.checkout/'src'
-        self.write('questless/sim/ledger.py',"""from enum import Enum
-class Asset(Enum):
-    COIN='coin'
-    FOOD='food'
-class Ledger:
-    def __init__(self,ok=True):self.ok=ok
-    def check_conservation(self):assert self.ok
-    def balance(self,owner,asset):
-        return {('113','coin'):4,('113','food'):12,('114','coin'):8,('114','food'):2}[(owner,asset.value)]
-""")
-        self.write('questless/contracts/model.py',"""from enum import Enum
-class Status(Enum):
-    FULFILLED='fulfilled'
-    ACCEPTED='accepted'
-class Board:
-    def __init__(self,contract,next_id=2,active=False):
-        self.contracts={'C-0001':contract};self.next_id=next_id;self.active=active
-    def live(self):return [self.contracts['C-0001']] if self.active else []
-""")
-        self.provenance=self.root/'reviewed.json';self.provenance.write_text(json.dumps({self.checkout.name:{'revision':'f'*40}}))
-    def write(self,rel,data):
-        path=self.src/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(data)
-    def fixture(self,variant='good'):
-        db=self.root/f'{variant}.db'
-        script="""import hashlib,sqlite3,sys,pickle
-from types import SimpleNamespace
-from questless.contracts.model import Status,Board
-from questless.sim.ledger import Ledger
-path,variant=sys.argv[1:]
-ct=SimpleNamespace(status=Status.ACCEPTED if variant=='status' else Status.FULFILLED,closed_tick=302 if variant=='close' else 303)
-b=pickle.dumps((Board(ct,next_id=3 if variant=='next_id' else 2,active=variant=='live'),{'history':[1]},Ledger(variant!='conservation'),[],{}),protocol=4)
-with sqlite3.connect(path) as c:
-    c.executescript('create table integration_questless(day integer primary key,snapshot blob,sha256 text); create table integration_checkpoint(day integer); insert into integration_checkpoint values(303); create table civilian_enterprises(id integer primary key,cash real); insert into civilian_enterprises values(113,4),(114,8); create table commercial_stock(enterprise_id integer,quantity real,good_id integer); insert into commercial_stock values(113,4,2),(113,8,2),(114,2,2),(114,99,3);')
-    c.execute('insert into integration_questless values(?,?,?)',(302 if variant=='calendar' else 303,b,'bad' if variant=='checksum' else hashlib.sha256(b).hexdigest()))
-    if variant=='cash':c.execute('update civilian_enterprises set cash=4.5 where id=113')
-    if variant=='stock':c.execute('update commercial_stock set quantity=3 where enterprise_id=114 and good_id=2')
-"""
-        env=os.environ.copy();env['PYTHONPATH']=str(self.src)
-        subprocess.run([sys.executable,'-c',script,str(db),variant],check=True,env=env)
-        return db
-    def run_reload(self,db,output,*,provenance=None):
-        return subprocess.run([*scenario_command("restore_checkpoint"),'reserve-board-reload','--sources',str(self.sources),'--provenance',str(provenance or self.provenance),'--db',str(db),'--output',str(output)],capture_output=True,text=True)
+
+
+@dataclass
+class BoardEvidence:
+    source: str
+
+
+@dataclass
+class BoardProvenance:
+    chain: tuple
+
+
+@dataclass
+class BoardContract:
+    id: str
+    kind: str
+    status: str
+    good: str
+    dedup_key: tuple
+    provenance: BoardProvenance
+    closed_tick: int
+
+
+def work_board_adapter():
+    from rpg_world.economy import WorkScheduler
+    scheduler=WorkScheduler.__new__(WorkScheduler)
+    scheduler.Board=lambda:N(contracts={},cooldowns={},next_id=1)
+    scheduler.Contract=BoardContract
+    scheduler.Evidence=BoardEvidence
+    scheduler.Provenance=BoardProvenance
+    from enum import StrEnum
+    scheduler.Kind=StrEnum('Kind',{'WORK':'work'})
+    scheduler.Status=StrEnum('Status',{'FULFILLED':'fulfilled','OPEN':'open'})
+    scheduler.Asset=StrEnum('Asset',{'FOOD':'food'})
+    return scheduler
+
+
+def board_schema(c):
+    c.executescript('create table work_contracts(id text primary key,payload text not null);'
+                    'create table work_cooldowns(key text primary key,until_day integer not null);')
+
+
+def board_fixture(c):
+    scheduler=work_board_adapter()
+    board=scheduler.Board()
+    board.contracts['C-0001']=BoardContract('C-0001',scheduler.Kind.WORK,scheduler.Status.FULFILLED,
+        scheduler.Asset.FOOD,('job','food'),BoardProvenance((BoardEvidence('native'),)),303)
+    board.cooldowns[('job','food')]=304
+    scheduler.save(c,board)
+    return scheduler
+
+
+class NativeBoardPersistenceTests(unittest.TestCase):
     def test_fresh_process_reload_invariants(self):
-        db=self.fixture();raw=db.read_bytes()
-        with contextlib.closing(sqlite3.connect(db)) as c:
-            expected_size=c.execute('select length(snapshot) from integration_questless').fetchone()[0]
-        out=self.root/'restored';proc=self.run_reload(db,out)
-        self.assertEqual(proc.returncode,0,proc.stderr);result=json.loads(proc.stdout)
-        self.assertEqual(result,json.loads((out/'results.json').read_text()))
-        self.assertEqual(result['snapshot_bytes'],expected_size)
-        self.assertEqual((result['contract'],result['status'],result['live_contracts']),('C-0001','fulfilled',False))
-        self.assertEqual((result['day'],result['closed_tick'],result['next_id']),(303,303,2))
-        self.assertEqual(result['balances'],{'113':{'coin':4,'food':12},'114':{'coin':8,'food':2}})
-        self.assertFalse(result['qualified']);self.assertEqual(db.read_bytes(),raw)
-        manifest=json.loads((out/'source-manifest.json').read_text());self.assertEqual(manifest['input_sql_digest'],result['sql_digest'])
-        self.assertNotEqual(self.run_reload(db,out).returncode,0)
-    def test_reload_rejects_every_original_invariant(self):
-        for variant in ('status','close','next_id','live','conservation','calendar','checksum','cash','stock'):
-            with self.subTest(variant=variant):
-                db=self.fixture(variant);raw=db.read_bytes();out=self.root/f'out-{variant}'
-                proc=self.run_reload(db,out)
-                self.assertNotEqual(proc.returncode,0,proc.stdout)
-                self.assertFalse((out/'results.json').exists());self.assertEqual(db.read_bytes(),raw)
-    def test_provenance_required_before_pickle_restore(self):
-        db=self.fixture();bad=self.root/'bad.json';bad.write_text('{}')
-        out=self.root/'bad-out';result=self.run_reload(db,out,provenance=bad)
-        self.assertNotEqual(result.returncode,0);self.assertFalse(out.exists())
-    def test_snapshot_hash_and_day_checked_before_deserialization(self):
-        with contextlib.closing(sqlite3.connect(':memory:')) as c:
-            c.execute('create table integration_questless(day integer,snapshot blob,sha256 text)')
-            blob=b'invalid pickle';h=hashlib.sha256(blob).hexdigest()
-            c.execute('insert into integration_questless values(302,?,?)',(blob,h))
-            with self.assertRaisesRegex(ValueError,'calendar'):load_historical_board(c,303)
-            c.execute("update integration_questless set day=303,sha256='bad'")
-            with self.assertRaisesRegex(ValueError,'checksum'):load_historical_board(c,303)
-            c.execute('insert into integration_questless values(303,?,?)',(blob,h))
-            with self.assertRaisesRegex(ValueError,'one historical board'):load_historical_board(c,303)
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'world.db'
+            with contextlib.closing(connect(path)) as c,c:
+                board_schema(c);board_fixture(c)
+            original=path.read_bytes()
+            script="""from tests.test_economy import work_board_adapter
+from rpg_world.state import connect,dump
+from dataclasses import asdict
+import sys
+with connect(sys.argv[1]) as c:
+    b=work_board_adapter().board(c)
+    print(dump(dict(contract=asdict(b.contracts['C-0001']),next_id=b.next_id,cooldown=b.cooldowns[('job','food')])))
+"""
+            result=json.loads(subprocess.check_output([sys.executable,'-c',script,str(path)],text=True,cwd=ROOT))
+            self.assertEqual(result['next_id'],2)
+            self.assertEqual(result['cooldown'],304)
+            self.assertEqual(result['contract']['status'],'fulfilled')
+            self.assertEqual(result['contract']['closed_tick'],303)
+            self.assertEqual(result['contract']['provenance']['chain'],[{'source':'native'}])
+            self.assertEqual(path.read_bytes(),original)
+
+    def test_reload_rejects_invalid_native_contract(self):
+        with connect(':memory:') as c:
+            board_schema(c);scheduler=board_fixture(c);c.commit()
+            original=digest(c)
+            for key,value in [('id','C-0099'),('status','invalid'),('provenance',{}),('kind','invalid'),('good','invalid')]:
+                with self.subTest(key=key):
+                    c.execute('begin')
+                    raw=json.loads(c.execute('select payload from work_contracts').fetchone()[0])
+                    raw[key]=value
+                    c.execute('update work_contracts set payload=?',(dump(raw),))
+                    with self.assertRaises((ValueError,KeyError)):scheduler.board(c)
+                    c.rollback();self.assertEqual(digest(c),original)
+
+    def test_malformed_board_payload_rejected(self):
+        with connect(':memory:') as c:
+            board_schema(c);scheduler=board_fixture(c)
+            c.execute("update work_contracts set payload='not a JSON contract'")
+            before=digest(c)
+            with self.assertRaises(json.JSONDecodeError):scheduler.board(c)
+            self.assertEqual(digest(c),before)
+
+    def test_native_board_rollback_restores_contract_and_cooldown(self):
+        with connect(':memory:') as c:
+            board_schema(c);scheduler=board_fixture(c);c.commit()
+            before=digest(c)
+            c.execute('begin')
+            board=scheduler.board(c)
+            board.contracts['C-0001'].closed_tick=304
+            board.cooldowns[('job','food')]=305
+            scheduler.save(c,board)
+            self.assertNotEqual(digest(c),before)
+            c.rollback()
+            self.assertEqual(digest(c),before)
+            self.assertEqual(scheduler.board(c).contracts['C-0001'].closed_tick,303)
+            self.assertEqual(scheduler.board(c).cooldowns[('job','food')],304)
 
 # Trade preferences
 class TradeTests(unittest.TestCase):

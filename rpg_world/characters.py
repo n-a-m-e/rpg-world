@@ -237,18 +237,12 @@ def learned_activity_preferences(preferences,activity,prediction):
     return {**preferences,activity:100*prediction}
 
 
-def expedition_action_values(solo_probability,team_probability,reliability,reward,cost,*,model="historical"):
-    """Party-value policies: historical formula or corrected solo fallback payoff."""
+def expedition_action_values(solo_probability,team_probability,reliability,reward,cost):
+    """Expected team payoff includes the solo fallback when the partner is unavailable."""
     if not all(0<=p<=1 for p in (solo_probability,team_probability,reliability)):
         raise ValueError('Invalid probability')
-    team_p=reliability*team_probability+(1-reliability)*solo_probability
     solo_ev=solo_probability*reward
-    if model=="corrected":
-        team_ev=reliability*(team_probability*reward/2-cost)+(1-reliability)*solo_ev
-    elif model=="historical":
-        team_ev=team_p*reward/2-cost
-    else:
-        raise ValueError("Invalid expedition value model")
+    team_ev=reliability*(team_probability*reward/2-cost)+(1-reliability)*solo_ev
     actions=[{'name':k,'action_type':'train','satisfies':{'hunger':max(0,min(100,ev/3))}} for k,ev in [('solo',solo_ev),('team',team_ev)]]
     actions.append({'name':'family','action_type':'family_duty','satisfies':{'family_responsibility':40}})
     return dict(solo_ev=solo_ev,team_ev=team_ev,actions=actions)
@@ -269,27 +263,23 @@ def partner_expectation(memory,target):
     return sum(x.predicted_value*x.observation_count for x in links)/total if total else .5
 
 
-def procurement_candidates(runtime,world,candidates,*,historical=False):
-    """Recover competitive procurement choice from native Aevum scores.
-
-    Candidates are eligible actors with current character projections and
-    learned work expectations. Historical replay uses a fresh context per score,
-    reports the prior memory value and preserves input-order ties. No contract
-    is awarded by this read-only step.
+def procurement_candidates(runtime,world,candidates):
+    """Rank eligible candidates using independent score contexts and stable actor-ID ties.
+    
+    No contract is awarded by this read-only step.
     """
     results=[]
     for actor,character,prediction in candidates:
         projected=learned_activity_preferences(character['activity_preferences'],'work',prediction)
         ch={**character,'activity_preferences':projected}
         actions=[{'name':'quest','action_type':'work','satisfies':{'hunger':40}},{'name':'family','action_type':'family_duty','satisfies':{'connection':40}}]
-        scores={a['name']:runtime.score_action(ch,dict(world) if historical else world,a) for a in actions}
+        scores={a['name']:runtime.score_action(ch,dict(world),a) for a in actions}
         result=dict(actor=actor,scores=scores,choice=max(scores,key=scores.get))
-        # The legacy JSON report lists memory before the scores.
-        results.append(dict(actor=actor,memory=prediction,scores=scores,choice=result['choice']) if historical else result)
+        results.append(result)
     eligible=[r for r in results if r['choice']=='quest']
     def rank(r):
         margin=r['scores']['quest']-r['scores']['family']
-        return margin if historical else (margin,-r['actor'])
+        return (margin,-r['actor'])
     winner=max(eligible,key=rank)['actor'] if eligible else None
     return dict(candidates=results,winner=winner)
 

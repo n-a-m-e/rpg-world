@@ -77,6 +77,12 @@ Explicit adapters and benchmark worker modes need not be scheduled autonomous
 actions. Native qualification also requires independent replay and source
 validation.
 
+Contract persistence uses the scheduler's `work_contracts` and
+`work_cooldowns` SQL rows. Reservation replay uses the shared
+`procurement_reservations` checkpoint at the authoritative exploration tick.
+Actor memory is stored in `explore_memory`, and espionage uses one mission/RNG
+worker response. No Python object-graph deserialization is needed.
+
 ## Integration sequence
 
 Verify upstream URLs, licences, immutable revisions and Python dependencies. Start with Caerness upstream tests, then shared SQLite state and adapters.

@@ -404,7 +404,7 @@ def witness_inference_main():
      quality=w['transmission']['transmission']['carried_quality'] if args.profile=='native' else json.loads(subprocess.check_output([sys.executable,str(args.transmit_worker),json.dumps(a)]))['transmission']['carried_quality']
      rumor,cid,stance=observed_anonymous_report(c,belief,Rumor,w['observer'],key,name,quality,tick)
      api=N(build_demo_world=build_demo_world,Fact=Fact,FactInferenceRule=FactInferenceRule,MysteryGraph=MysteryGraph)
-     inferred=anonymous_report_inference(api,rumor.content,tick,historical_unused_culprit_rule=True)
+     inferred=anonymous_report_inference(api,rumor.content,tick)
      result=dict(day=day,tick=tick,anonymous_key=key,prior_named_belief_unchanged=True,rumor_confidence=rumor.confidence_level,claim=cid,belief=stance,inferred=inferred,identity_verified=False,action_executed=False);cp['witness_inference' if args.profile=='native' else 'followup_inference']=result;persist_checkpoint_payload(c,s,sort_keys=True);record_integration_receipt(c,key if args.profile=='native' else 'inference:'+key,day,'witness_inference');c.commit()
     with sqlite3.connect(f) as c:
      s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);assert s['current_projection']['witness_inference' if args.profile=='native' else 'followup_inference']==result;verify_projection_registry(c,s);assert_database_integrity(c)

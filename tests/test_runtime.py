@@ -23,19 +23,17 @@ from rpg_world.characters import native_decision_options,apply_tracked_decision,
 from rpg_world.environment import actors_colocated,start_report_guided_travel
 from rpg_world.information import objective_actions,publish_rumor_claim
 from rpg_world.state import sha
-from tests.scenarios import historical_popsim_snapshot, historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, database_digest
+from tests.scenarios import historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, database_digest
 from tests.scenarios import historical_mission_snapshot
 from rpg_world.story import apply_mediation_relationship_effects
-from rpg_world.supply import historical_daily_need_projection
 from rpg_world.upstream import seeded_cartography
 from tests.scenarios import historical_aeon_worker
 from dataclasses import dataclass
 from rpg_world import upstream
 from rpg_world.characters import capacity_check,loom_state,roll_in_state
 from rpg_world.economy import local_stock_projection
-from tests.scenarios import load_historical_board, persist_historical_board
 from rpg_world.environment import validated_rooms, layout_objects, property_projection, expedition_role_checks, expedition_progress, room_navigation_preview, move_actor_verified
-from tests.scenarios import persist_historical_popsim, persist_historical_aevum
+from tests.scenarios import persist_historical_aevum
 from rpg_world.world import register_site_layout
 from rpg_world.economy import (advance_quest_projection, procurement_shortfall,
     project_procurement_terminal, reconcile_procurement)
@@ -321,6 +319,18 @@ class RuntimeBoundaryTest(unittest.TestCase):
         self.assertFalse(hasattr(information,'witness_inference'))
 
 
+    def test_no_serialized_board_or_retired_worker_profiles(self):
+        for root in (ROOT/'rpg_world',ROOT/'tests'/'scenarios'):
+            for path in root.glob('*.py'):
+                code=path.read_text()
+                self.assertNotIn('integration_questless',code,path.name)
+                self.assertNotIn('integration_popsim',code,path.name)
+                self.assertNotIn('integration_actor_memory',code,path.name)
+                self.assertNotIn('pickle.loads',code,path.name)
+                self.assertNotIn('pickle.dumps',code,path.name)
+                self.assertNotIn('espionage_pending_benchmark',code,path.name)
+
+
 # Runtime candidate extraction
 class CandidateExtraction(unittest.TestCase):
     def test_supply_layer_compatibility(self):
@@ -368,11 +378,10 @@ class CandidateExtraction(unittest.TestCase):
             c.rollback()
             self.assertEqual(c.execute('select count(*) from calls').fetchone()[0],0)
 
-    def test_historical_and_corrected_party_values(self):
+    def test_party_values_use_solo_fallback(self):
         for reliability in (0,.5,1):
-            old=expedition_action_values(.4,.8,reliability,100,10,model='historical')
-            new=expedition_action_values(.4,.8,reliability,100,10,model='corrected')
-            self.assertAlmostEqual(old['team_ev'],(.4+.4*reliability)*50-10)
+            new=expedition_action_values(.4,.8,reliability,100,10)
+            self.assertAlmostEqual(new['solo_ev'],40)
             self.assertAlmostEqual(new['team_ev'],reliability*30+(1-reliability)*40)
             self.assertEqual([a['name'] for a in new['actions']],['solo','team','family'])
 
@@ -405,18 +414,14 @@ class CandidateExtraction(unittest.TestCase):
 class RuntimeExtraction80(unittest.TestCase):
     def test_snapshot_hash_calendar_and_rollback(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_popsim(day,snapshot,sha256);'
-                            'create table integration_aevum(actor,day,tick,snapshot,sha256);'
+            c.executescript('create table integration_aevum(actor,day,tick,snapshot,sha256);'
                             'create table integration_aeon(tick,snapshot,sha256);'
                             'create table integration_aeon_rng(state,sha256);')
             raw='{"x": 1}';h=sha(raw)
-            c.execute('insert into integration_popsim values(2,?,?)',(raw,h))
             c.execute('insert into integration_aevum values(7,2,96,?,?)',(raw,h))
             c.execute('insert into integration_aeon values(96,?,?)',(raw,h))
             c.execute('insert into integration_aeon_rng values(?,?)',(raw,h));c.commit()
-            self.assertEqual(historical_popsim_snapshot(c,2,N).x,1)
             self.assertEqual(historical_aevum_snapshot(c,2,expected_tick=96)[3],{'x':1})
-            with self.assertRaises(AssertionError):historical_popsim_snapshot(c,3,N)
             with self.assertRaises(AssertionError):historical_aevum_snapshot(c,2,expected_tick=97)
             c.execute('begin')
             persist_historical_aeon(c,97,dict(snapshot={'x':2},rng={'x':3}))
@@ -427,18 +432,6 @@ class RuntimeExtraction80(unittest.TestCase):
             with self.assertRaises(AssertionError):historical_aeon_snapshot(c)
 
     def test_need_projection_and_cycle_are_explicit(self):
-        n=N(id='a',history=[]);stats=[];observed=[]
-        tracker=N(update=lambda w:observed.append(w.tick))
-        board=N(generate=lambda w,r:observed.append(w.state_hash()))
-        balances={'a':{'food':2,'coin':1}}
-        report=historical_daily_need_projection(board,tracker,None,[n],stats,balances,4,N(FOOD='food'),
-            N(MERCHANT='merchant'),lambda:N(result=[]),lambda w,b:observed.append(w.npcs_in_order()))
-        self.assertEqual(n.history[0].unmet,{'food':4})
-        self.assertEqual(n.history[0].unaffordable,{'food':4})
-        self.assertEqual(stats[0].prices,{'food':2})
-        self.assertEqual(observed[0],4)
-        self.assertEqual(balances,{'a':{'food':2,'coin':1}})
-        self.assertEqual(report.result,[])
         ch={'hours':[]}
         apply_daily_need_cycle(ch,lambda ch,h:ch['hours'].append(h),lambda ch,h:ch['hours'].append(h),
                               awake_hours=16,sleep_hours=8)
@@ -502,7 +495,7 @@ class RuntimeExtraction80(unittest.TestCase):
                              dict(snapshot={'mission':1},rng={'rng':2},tick=48))
             db=Path(d)/'x.db'
             with sqlite3.connect(db) as c:c.execute('create table fixture(x)')
-            self.assertNotEqual(database_digest(db),database_digest(db,trailing_newline=True))
+            with sqlite3.connect(db) as c:self.assertEqual(database_digest(db),digest(c))
 
 # Runtime extraction pass81
 class RuntimeExtraction81(unittest.TestCase):
@@ -529,21 +522,18 @@ class RuntimeExtraction81(unittest.TestCase):
             positions:dict
             holdings:dict
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_questless(day,snapshot,sha256);'
-                            'create table integration_popsim(day,snapshot,sha256);'
-                            'create table integration_aevum(actor,day,tick,snapshot,sha256);')
-            snapshot=({'status':'accepted'},[],{},[],[])
-            self.assertGreater(persist_historical_board(c,3,snapshot,mode='insert'),0)
-            self.assertEqual(load_historical_board(c,3)[0],snapshot)
+            from rpg_world.economy import persist_reservations,restore_reservations
+            c.executescript('create table integration_aevum(actor,day,tick,snapshot,sha256);')
             e=local_stock_projection(lambda:Economy({},{}),1,7,'food:3',5)
-            persist_historical_popsim(c,3,e,mode='insert')
-            self.assertEqual(historical_popsim_snapshot(c,3,Economy),e)
+            c.execute('begin')
+            persist_reservations(c,e,144)
+            self.assertEqual(restore_reservations(c,Economy,144),e)
             c.execute('insert into integration_aevum values(1,3,144,"{}","bad")')
             persist_historical_aevum(c,145,{'needs':{'hunger':4}})
             self.assertEqual(historical_aevum_snapshot(c,3,expected_tick=145)[3],{'needs':{'hunger':4}})
             with self.assertRaises(AssertionError):historical_aevum_snapshot(c,3,expected_tick=146)
-            c.execute("update integration_questless set sha256='bad'")
-            with self.assertRaises(ValueError):load_historical_board(c,3)
+            c.execute("update procurement_reservations set sha256='bad'")
+            with self.assertRaises(ValueError):restore_reservations(c,Economy,144)
 
     def test_layout_graph_object_policy_and_diagonal_routes(self):
         import numpy as np

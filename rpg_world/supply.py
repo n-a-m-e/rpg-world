@@ -8,7 +8,7 @@ import collections,json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from .economy import (transfer_cash,create_dispatch_trade,offer_and_dispatch_trade,write_action_economy_journal,
-                      local_actor_sellers,local_market_lot,historical_need_world,historical_market_stat,project_ledger_purchase,refresh_need_contracts)
+                      local_actor_sellers,local_market_lot,project_ledger_purchase)
 from .environment import RegionalNavigation
 from .state import data,dump,row,val, actor_location, actor_mind, schema_installed, begin_layer_install
 from .characters import best_scored_action
@@ -286,17 +286,3 @@ def bounded_demand_offset(need, relief, *, fraction=.5):
     return min(relief,need*fraction)
 
 
-def historical_daily_need_projection(board,tracker,ledger,npcs,stats,balances,day,
-                                    Asset,Profession,ContractTickReport,check_board):
-    """Reconstruct the archived daily household-need projection, not native balances.
-
-    Only the saved specialist need tracker and board are refreshed. The caller
-    owns the actual world calendar and must reconcile any resulting contracts.
-    """
-    for npc in npcs:
-        gap=max(0,6-balances[npc.id]['food'])
-        npc.history.append(N(unmet={Asset.FOOD:gap},unfilled={Asset.FOOD:0},
-            unaffordable={Asset.FOOD:gap if balances[npc.id]['coin']<2 else 0},produced={},idle=0))
-    stats.append(historical_market_stat(Asset,2))
-    world=historical_need_world(npcs,stats,ledger,tracker,balances,day,2,Asset,Profession)
-    return refresh_need_contracts(world,tracker,board,ContractTickReport,check_board)

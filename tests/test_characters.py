@@ -11,7 +11,6 @@ from rpg_world.characters import learning_clock
 from rpg_world.characters import preparation_scores
 import sqlite3
 from rpg_world.characters import persist_memory
-from tests.scenarios import persist_fixture_memory
 from rpg_world.state import sha
 import tempfile
 from pathlib import Path
@@ -145,7 +144,7 @@ class PersistenceTests(unittest.TestCase):
     def setUp(self):
         self.c = sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
-        self.c.executescript('create table explore_memory(actor integer primary key,memory blob,sha256 text); create table integration_actor_memory(actor_id integer primary key,memory blob,sha256 text);')
+        self.c.executescript('create table explore_memory(actor integer primary key,memory blob,sha256 text);')
     def test_runtime_upsert_and_rollback(self):
         c=self.c
         self.assertEqual(persist_memory(c,1,b'a'),sha(b'a'))
@@ -154,15 +153,13 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(c.execute('select memory from explore_memory order by actor').fetchall(),[(b'c',),(b'b',)])
         c.rollback()
         self.assertEqual(c.execute('select memory from explore_memory where actor=1').fetchone(),(b'a',))
-    def test_historical_modes(self):
+    def test_canonical_memory_has_one_row_per_actor(self):
         c=self.c
-        persist_fixture_memory(c,1,b'a',mode='insert')
-        with self.assertRaises(sqlite3.IntegrityError):
-            persist_fixture_memory(c,1,b'b',mode='insert')
-        persist_fixture_memory(c,1,b'b',mode='replace')
-        persist_fixture_memory(c,1,b'c',mode='update')
-        persist_fixture_memory(c,2,b'd',mode='update')
-        self.assertEqual(c.execute('select * from integration_actor_memory').fetchall(),[(1,b'c',sha(b'c'))])
+        self.assertEqual(persist_memory(c,1,b'a'),sha(b'a'))
+        persist_memory(c,1,b'b')
+        persist_memory(c,2,b'c')
+        self.assertEqual(c.execute('select * from explore_memory order by actor').fetchall(),
+                         [(1,b'b',sha(b'b')),(2,b'c',sha(b'c'))])
     def test_invalid_mode(self):
         before=list(self.c.iterdump())
         with self.assertRaises(TypeError):
@@ -228,10 +225,10 @@ class TestLearning(unittest.TestCase):
         for profile,key in [('exploration','access-roundtrip:47'),('purchase','scarcity-purchase:47')]:
             with self.subTest(profile=profile):
                 c=sqlite3.connect(':memory:'); self.addCleanup(c.close)
-                c.executescript('create table integration_receipts(event_key,day,result);create table integration_checkpoint(payload);create table integration_actor_memory(actor_id primary key,memory,sha256);create table integration_learning(receipt primary key,actor,source_tick,expectation,memory_hash);create table civilian_enterprises(id,owner_actor_id);insert into civilian_enterprises values(113,1);')
+                c.executescript('create table integration_receipts(event_key,day,result);create table integration_checkpoint(payload);create table explore_memory(actor primary key,memory,sha256);create table integration_learning(receipt primary key,actor,source_tick,expectation,memory_hash);create table civilian_enterprises(id,owner_actor_id);insert into civilian_enterprises values(113,1);')
                 c.execute('insert into integration_receipts values(?,?,?)',(key,1,profile)); c.execute('insert into integration_checkpoint values(?)',(json.dumps(dict(access_roundtrip=dict(tick_before=47,tick_after=48,path=[1],return_path=[2],actor=1,site=3),scarcity_purchase=dict(tick=48))),))
                 if profile=='purchase':
-                    b=b'{"saved_at":100,"value":0.7}'; c.execute('insert into integration_actor_memory values(?,?,?)',(1,b,sha(b)))
+                    b=b'{"saved_at":100,"value":0.7}'; c.execute('insert into explore_memory values(?,?,?)',(1,b,sha(b)))
                 c.commit(); before=digest(c); val=SimpleNamespace(POSITIVE=1)
                 self.assertTrue(learn(c,key,profile,OutcomeMemory,val)); trial=digest(c); c.rollback(); self.assertEqual(digest(c),before)
                 self.assertTrue(learn(c,key,profile,OutcomeMemory,val)); self.assertEqual(digest(c),trial); self.assertFalse(learn(c,key,profile,OutcomeMemory,val))
@@ -312,7 +309,7 @@ def family_fixture(c):
     create table integration_aevum(actor,day,tick,snapshot,sha256);
     create table integration_aeon(tick,snapshot,sha256);
     create table integration_aeon_rng(state,sha256);
-    create table integration_actor_memory(actor_id primary key,memory,sha256);
+    create table explore_memory(actor primary key,memory,sha256);
     create table integration_checkpoint(payload);
     create table integration_projection_registry(key,sha256);
     create table integration_receipts(event_key primary key,day,result);
@@ -323,7 +320,7 @@ def family_fixture(c):
         c.execute(f'insert into {t} values('+','.join('?' for _ in vals)+')',vals)
     for actor in (645,140):
         old=json.dumps({'saved_at':100,'actor':actor}).encode()
-        c.execute('insert into integration_actor_memory values(?,?,?)',(actor,old,sha(old)))
+        c.execute('insert into explore_memory values(?,?,?)',(actor,old,sha(old)))
     s={'current_projection':{'action_tick':15036,'plan_status':'ready'},'immutable':{'keep':True}}
     c.execute('insert into integration_checkpoint values(?)',(json.dumps(s),))
     c.execute('insert into integration_projection_registry values(?,?)',('immutable',sha(json.dumps(s['immutable'],sort_keys=True))))
@@ -364,7 +361,7 @@ class HistoricalFamilyPolicy(unittest.TestCase):
         family_fixture(self.c)
 
     def test_family_and_feedback_chain(self):
-        c=self.c; spouse=c.execute('select memory from integration_actor_memory where actor_id=140').fetchone()[0]
+        c=self.c; spouse=c.execute('select memory from explore_memory where actor=140').fetchone()[0]
         with c:
             c.execute('begin immediate');r=family_duty(c,score,resolve,recent,worker)
         self.assertEqual(r['kin'],[[140,'Spouse']])
@@ -380,12 +377,12 @@ class HistoricalFamilyPolicy(unittest.TestCase):
             c.execute('begin immediate');res=family_feedback(c,perception,FamilyMemory,N(POSITIVE='positive'))
         self.assertEqual(set(res['perceptions']),{'645','140'})
         self.assertEqual(res['perceptions']['645']['140'],['Spouse','5','Home','unknown','co-location proxy',313,313])
-        saved,h=c.execute('select memory,sha256 from integration_actor_memory where actor_id=645').fetchone()
+        saved,h=c.execute('select memory,sha256 from explore_memory where actor=645').fetchone()
         self.assertEqual(h,sha(saved));m=json.loads(saved)
         self.assertEqual(m['saved_at'],10900);self.assertEqual(m['last_observed'],10900)
         self.assertEqual(m['observation']['event_signature'],'family:140')
         self.assertEqual(m['observation']['delta_seconds'],10800)
-        self.assertEqual(c.execute('select memory from integration_actor_memory where actor_id=140').fetchone()[0],spouse)
+        self.assertEqual(c.execute('select memory from explore_memory where actor=140').fetchone()[0],spouse)
         self.assertEqual(c.execute('select count(*) from integration_receipts').fetchone()[0],2)
         s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
         self.assertEqual(s['current_projection']['plan_status'],'invalidated')
@@ -442,7 +439,7 @@ class HistoricalFamilyPolicy(unittest.TestCase):
         with self.assertRaises(KeyError),c:family_feedback(c,perception,FamilyMemory,N(POSITIVE='positive'))
         with c:
             c.execute('begin immediate');family_duty(c,score,resolve,recent,worker)
-        for sql in ("update actors set current_location_id=8 where id=140","update integration_actor_memory set sha256='bad' where actor_id=645"):
+        for sql in ("update actors set current_location_id=8 where id=140","update explore_memory set sha256='bad' where actor=645"):
             before=digest(c)
             with self.assertRaises(AssertionError),c:
                 c.execute('begin immediate');c.execute(sql);family_feedback(c,perception,FamilyMemory,N(POSITIVE='positive'))
