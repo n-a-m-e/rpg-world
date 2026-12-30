@@ -1085,10 +1085,12 @@ class Scheduler(Loop,InstructionOperations):
             if row(c,"select 1 from sched_activities where cohort=? and status='running' and due_tick>?",(cohort,tick)):continue
             states,frontier=load_execution_subsets(c,cohort)
             if frontier!=tick:raise ValueError('Activity subset frontier mismatch')
-            # Keep explicit cohort instructions on the common activity path until
-            # per-subset instruction receipts are implemented.
-            if not row(c,"select 1 from sched_instructions where cohort=? and cancelled_tick is null and (expires_tick is null or expires_tick>?)",(cohort,tick)):
+            # Sleep instructions use per-subset receipts; other requests retain
+            # their existing handlers until those actions are converted.
+            if not row(c,"select 1 from sched_instructions where cohort=? and cancelled_tick is null and (expires_tick is null or expires_tick>?) and (choice!='sleep' or kind not in ('once','prefer','avoid'))",(cohort,tick)):
                 if self.schedule_subset_sleep(c,cohort,tick,model,scale,threshold):continue
+                # Do not replay a completed subset sleep via the cohort handler.
+                if row(c,"select 1 from sched_instructions where cohort=? and choice='sleep' and kind in ('once','prefer','avoid') and cancelled_tick is null and (expires_tick is null or expires_tick>?)",(cohort,tick)):continue
             needs=max((state['needs'] for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
             actions=self.basic_activity_candidates(needs)
