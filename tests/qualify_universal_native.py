@@ -8,9 +8,9 @@ import doltlite
 import sqlite3
 import sys
 from pathlib import Path
-from rpg_world.runtime import SCHEMA,Scheduler,release_native_camera,advance_native_with_instructions
+from rpg_world.runtime import SCHEMA,Scheduler,release_native_camera,advance_native_with_instructions,within_location,enforce_stay_constraints
 from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val
-from engine import simulation
+from engine import simulation,ecology
 
 
 def qualify(source,destination):
@@ -73,6 +73,39 @@ def qualify(source,destination):
         assert branch_world_tick(c,original,'instruction_verify_original')==tick+48
         assert digest(c)==first
         print('PASS native character instructions, exact logical replay, alternative timeline and original restoration',first)
+        assert branch_world_tick(c,initial,'stay_qualification')==tick
+        # Find a real actor with a usable outbound native route. Start a native
+        # plan as test calibration, then exercise the same stay instruction API.
+        pair=None
+        for actor,location,target in c.execute("""select a.id,a.current_location_id,
+                    case when r.from_location_id=a.current_location_id then r.to_location_id else r.from_location_id end
+                    from actors a join travel_routes r on r.from_location_id=a.current_location_id
+                    or (r.bidirectional=1 and r.to_location_id=a.current_location_id)
+                    join simulation_profiles p on p.actor_id=a.id
+                    where a.actor_type='character' and a.status='active' and r.status in ('open','restricted')
+                    and not exists(select 1 from travel_plans x where x.subject_kind='actor' and x.subject_id=a.id and x.status in ('active','stalled'))
+                    order by a.id,r.id"""):
+            if not within_location(c,target,location) and ecology.find_route_path(c,location,target,day=day):
+                pair=(actor,location,target);break
+        assert pair is not None,'opening world lacks an eligible native route fixture'
+        actor,location,target=pair
+        plan=ecology.start_travel(c,'actor',actor,target)
+        scheduler.instruct(c,'stay-seven-days',actor,ticks=336,kind='stay',location=location)
+        # Cancellation uses native ecology, not a forced location rewrite.
+        enforce_stay_constraints(c,tick)
+        assert val(c,'select status from travel_plans where id=?',(plan,))=='cancelled'
+        assert val(c,'select count(*) from sched_constraint_events where instruction=?',('stay-seven-days',))==1
+        commit_world_tick(c)
+        for offset in range(1,8):
+            c.execute('begin immediate')
+            advance_native_with_instructions(simulation,c,day+offset)
+            c.execute('update explore_clock set tick=?',(tick+offset*48,))
+            assert within_location(c,val(c,'select current_location_id from actors where id=?',(actor,)),location)
+            assert val(c,'select interrupted_tick from sched_instructions where id=?',('stay-seven-days',)) is None
+            commit_world_tick(c)
+        assert val(c,'select expires_tick from sched_instructions where id=?',('stay-seven-days',))==tick+336
+        print('PASS seven native world days with outbound travel cancelled and location retained',actor,location)
+
 
 
 if __name__=='__main__':

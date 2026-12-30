@@ -39,7 +39,7 @@ Example: `instruct rest-request --actor ID --choice native:hold:current_commitme
 Use `--kind prefer` or `--kind avoid` for persistent behaviour, `--delay N`
 for time-based activation, and `cancel-instruction ID --actor ID` to cancel.
 These are action-key preferences/restrictions, not semantic goals or spatial
-constraints. Exact location restrictions and general semantic goals remain future work. A hunger-at-100 rule interrupts sleep and overrides action preferences when an actual food candidate exists; species-specific safety rules remain to be developed. Explicit specialist `step --choice` requests are submitted as one-tick instructions rather than bypassing conflict resolution.
+constraints. General semantic goals remain future work. A finite `stay` instruction now uses native hierarchical location containment and cancels disallowed actor travel plans on the shared frontier. Forced native relocation/death interrupts the constraint and keeps the actual location; no teleport or invented movement. A hunger-at-100 rule interrupts sleep and overrides action preferences when an actual food candidate exists; species-specific safety rules remain to be developed. Explicit specialist `step --choice` requests are submitted as one-tick instructions rather than bypassing conflict resolution.
 
 ## Next scheduling milestone
 
@@ -74,3 +74,16 @@ active. This is not a completed universal scheduler: multi-stage exploration mus
 specialist roster and human-centric mind initialization are still calibrated
 fixtures, not universal registration. Native actor reviews continue on the
 native daily timeline while specialist activities use the half-hour frontier.
+
+### Temporary location constraints
+
+Use `instruct town-stay --actor ID --kind stay --location LOCATION_ID --ticks 336`
+to request a seven-day stay in the character's native current location or its
+ancestor. If omitted, the area is the current location. Only one stay per
+character governs at a time, selected by the same priority, issue tick and ID
+ordering; lower-priority stays remain pending. Native active or stalled travel
+plans whose destination or current segment leaves the area are cancelled using
+Caerness ecology and recorded in `sched_constraint_events`. The constraint
+does not prevent native forced relocation or death; that interrupts it. These
+checks are at the shared frontier and before/after native day processing, not
+a full preventive constraint integrated into every domain action provider.

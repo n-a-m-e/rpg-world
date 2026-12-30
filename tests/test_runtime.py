@@ -943,6 +943,31 @@ class SchedulerMigrationTest(unittest.TestCase):
             run();self.assertEqual(digest(c),first)
             c.execute('release replay')
 
+    def test_stay_constraint_uses_native_location_hierarchy_and_interrupts(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
+                insert into actors values(1,'character','active',3);
+                create table locations(id integer primary key,parent_location_id integer);
+                insert into locations values(1,null),(2,1),(3,2),(4,1);
+                create table travel_plans(id integer primary key,subject_kind text,subject_id integer,
+                    status text,destination_location_id integer,metadata_json text);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+            """)
+            self.assertTrue(runtime.within_location(c,3,2))
+            self.assertFalse(runtime.within_location(c,4,2))
+            with self.assertRaises(ValueError):scheduler.instruct(c,'invalid',1,ticks=336,kind='stay',location=4)
+            receipt=scheduler.instruct(c,'town',1,ticks=336,kind='stay',location=2)
+            self.assertEqual(receipt['expires_tick'],376)
+            runtime.enforce_stay_constraints(c,40)
+            self.assertIsNone(val(c,'select interrupted_tick from sched_instructions where id=?',('town',)))
+            c.execute('update actors set current_location_id=4 where id=1')
+            runtime.enforce_stay_constraints(c,41)
+            self.assertEqual(val(c,'select interrupted_tick from sched_instructions where id=?',('town',)),41)
+            self.assertEqual(val(c,'select current_location_id from actors where id=1'),4)
+
     def test_physical_floor_overrides_requested_sleep_only_when_food_feasible(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
