@@ -455,7 +455,19 @@ jobs:
           rm -rf "$scratch"
       - name: Record bundle identity and checksums
         run: |
-          printf 'commit=%s\npython=%s\nplatform=linux-x86_64\nqualification=core-only\n' "$GITHUB_SHA" "$(python -V)" > bundle/runtime.txt
+          python - <<'PY'
+          import pathlib,json,os,sys
+          root=pathlib.Path("bundle")
+          worker=root/"worker-status.txt"
+          lines=worker.read_text().splitlines() if worker.exists() else []
+          counts={key:sum(line.split(": ",1)[-1].startswith(key) for line in lines) for key in ("PASS","FAIL","MISSING","NOT TESTED")}
+          dolt=root/"caerness-doltlite-status.txt"
+          replay=dolt.exists() and "PASS: rollback and exact logical replay" in dolt.read_text() and "Exit status: 0" in dolt.read_text()
+          qualification={"commit":os.environ["GITHUB_SHA"],"python":sys.version.split()[0],"platform":"linux-x86_64","core_tests":True,"native_caerness":True,"doltlite_replay":replay,"worker_counts":counts,"all_worker_probes_pass":counts["PASS"]==26}
+          (root/"qualification.json").write_text(json.dumps(qualification,indent=2,sort_keys=True)+"\n")
+          (root/"runtime.txt").write_text("commit="+qualification["commit"]+"\npython="+qualification["python"]+"\nplatform=linux-x86_64\nqualification=see qualification.json\n")
+          print(json.dumps(qualification,indent=2))
+          PY
           cd bundle
           find . -type d -name __pycache__ -prune -exec rm -rf {} +
           find . -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
