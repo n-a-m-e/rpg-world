@@ -1042,6 +1042,23 @@ class Scheduler(Loop,InstructionOperations):
                     store_execution_subsets(c,cohort,feed_execution_subsets(states,food['portions'],recover),tick)
             c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,due,action))
 
+    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold):
+        """Use the common activity scoring and instruction selection for a subset."""
+        if state.get('activity') is not None:return state
+        needs=state['needs']
+        mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
+        actions=self.basic_activity_candidates(needs)
+        if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
+            actions=[a for a in actions if a['name']!='sleep']
+        scores=self.score_activity_candidates(c,mind,actions,threshold)
+        allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores)
+        instruction=None
+        if request is not None:instruction,kind,mode=request
+        else:kind=best_scored_action({key:scores[key] for key in allowed})
+        if kind!='sleep':return state
+        duration=self.activity_duration(c,mind,kind,scale)
+        return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction))
+
     def start_collective_activities(self,c,tick):
         """Schedule supported anonymous actions on the common frontier."""
         if not schema_installed(c,'sched_activities'):return
