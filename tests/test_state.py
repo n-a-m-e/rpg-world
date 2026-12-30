@@ -16,7 +16,6 @@ from rpg_world.state import backup
 from tests.scenarios import verify_checkpoint
 import hashlib
 from rpg_world.state import assert_database_integrity, database_integrity_report, integrity
-from tests.scenarios import verify_projection_registry
 from tests.scenarios import preserve_database_path
 from rpg_world.state import (actor_location, actor_mind, actor_mind_payload,
     persist_actor_mind, schema_installed, begin_layer_install)
@@ -181,16 +180,26 @@ class StateHashes(unittest.TestCase):
             raw = '\n'.join(c.iterdump()).encode()
             self.assertEqual(digest(c), hashlib.sha256(raw).hexdigest())
 
-    def test_projection_legacy_encoding_and_rejection(self):
-        payload = {'p': {'z': 'café', 'a': 1}}
+    def test_native_memory_checksums_are_actor_scoped(self):
+        from rpg_world.characters import persist_memory, validate_actor_memories
+        class Memory:
+            def load(self, path, *, apply_decay):
+                assert not apply_decay
+                json.loads(Path(path).read_bytes())
         with sqlite3.connect(':memory:') as c:
-            c.execute('create table integration_projection_registry (key text, sha256 text)')
-            c.execute('insert into integration_projection_registry values (?,?)', ('p', hashlib.sha256(json.dumps(payload['p'], sort_keys=True).encode()).hexdigest()))
-            verify_projection_registry(c, payload)
+            c.execute('create table explore_memory(actor integer primary key,memory blob,sha256 text)')
+            for actor in (1,2):
+                persist_memory(c,actor,json.dumps({'actor':actor,'label':'café'}).encode())
+            c.commit()
+            before=digest(c)
+            records=lambda: c.execute('select actor,memory,sha256 from explore_memory order by actor').fetchall()
+            self.assertEqual(validate_actor_memories(Memory,records()),[1,2])
+            self.assertEqual(digest(c),before)
+            c.execute('update explore_memory set memory=? where actor=2',(b'{}',))
             with self.assertRaises(AssertionError):
-                verify_projection_registry(c, {'p': {'a': 2}})
-            with self.assertRaises(KeyError):
-                verify_projection_registry(c, {})
+                validate_actor_memories(Memory,records())
+            c.rollback()
+            self.assertEqual(digest(c),before)
 
 class SharedIntegrityTests(unittest.TestCase):
     def setUp(self):

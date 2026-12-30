@@ -20,7 +20,6 @@ import random
 import uuid
 from tests.scenarios.knowledge import apply_reports,run_reports,apply_received
 from tests.scenarios.knowledge import derive_map_objectives,apply_map_objectives,derive_decision,SCHEMAS,run
-from tests.scenarios.checkpoint import build_registry,inspect_registry,perception_gate,HISTORICAL_GROUPS
 from tests.scenarios.investigation import record_native_witness, close_observation
 from tests.scenarios.knowledge import derive_knowledge
 from copy import deepcopy
@@ -383,13 +382,12 @@ class InvestigationAttemptTest(unittest.TestCase):
         create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14690);
         create table explore_minds(actor integer primary key,payload text not null); insert into explore_minds values(142,'{}');
         create table actors(id,current_location_id); insert into actors values(142,12);
+        create table commercial_stock(enterprise_id,good_id,quantity); insert into commercial_stock values(1,2,8);
         create table integration_checkpoint(payload);
-        create table integration_projection_registry(key,sha256);
         create table integration_receipts(event_key primary key,day,result);
         ''')
-        self.payload={'current_projection':{'witness_inference':{'inferred':['followup'],'identity_verified':False,'anonymous_key':'unknown:142:14690','claim':93}},'other':{'food':8}}
+        self.payload={'current_projection':{'witness_inference':{'inferred':['followup'],'identity_verified':False,'anonymous_key':'unknown:142:14690','claim':93}}}
         self.c.execute('insert into integration_checkpoint values(?)',(json.dumps(self.payload),))
-        self.c.execute('insert into integration_projection_registry values(?,?)',('other',sha(json.dumps(self.payload['other'],sort_keys=True))))
         self.c.commit()
         self.steps=['observe']; self.expanded={'elapsed':2,'trajectory':['observed']}; self.views=[]
 
@@ -421,12 +419,12 @@ class InvestigationAttemptTest(unittest.TestCase):
         self.assertEqual(s['current_projection']['witness_inference'],self.payload['current_projection']['witness_inference'])
         self.assertEqual(s['current_projection']['investigation_attempt'],x)
         self.assertEqual(s['current_projection']['plan_status'],'invalidated')
-        self.assertEqual(s['other'],self.payload['other'])
+        self.assertEqual(self.c.execute('select quantity from commercial_stock').fetchone(),(8,))
         self.c.rollback()
         self.assertEqual(digest(self.c),before)
 
     def test_rejects_invalid_plan_and_missing_evidence(self):
-        for mutation in ('plan','expand','identity','registry','receipt'):
+        for mutation in ('plan','expand','identity','duration','receipt'):
             with self.subTest(mutation=mutation):
                 self.steps=['observe']; self.expanded={'elapsed':2,'trajectory':[]}
                 self.c.execute('begin immediate')
@@ -436,9 +434,9 @@ class InvestigationAttemptTest(unittest.TestCase):
                     self.payload['current_projection']['witness_inference']['identity_verified']=True
                     self.c.execute('update integration_checkpoint set payload=?',(json.dumps(self.payload),))
                     self.payload['current_projection']['witness_inference']['identity_verified']=False
-                if mutation=='registry': self.c.execute("update integration_projection_registry set sha256='wrong'")
+                if mutation=='duration': self.expanded['elapsed']=0
                 if mutation=='receipt': self.c.execute("insert into integration_receipts values('investigate:142:14690',306,'observe')")
-                with self.assertRaises((AssertionError,sqlite3.IntegrityError)):
+                with self.assertRaises((AssertionError,ValueError,sqlite3.IntegrityError)):
                     investigation_attempt(self.c,*self.args())
                 self.c.rollback()
                 self.assertEqual(self.c.execute('select tick from explore_clock').fetchone(),(14690,))
@@ -809,7 +807,7 @@ class MapChain(unittest.TestCase):
             with sqlite3.connect(dest) as c:self.assertEqual(c.execute('select count(*) from integration_map_objectives').fetchone()[0],2)
 
 
-def registry_fixture(c):
+def witness_fixture(c):
     c.executescript("""
     create table integration_checkpoint(day,payload);
     create table actors(id primary key,name,current_location_id);insert into actors values(142,'Aven',5),(645,'Sable',5);
@@ -817,50 +815,43 @@ def registry_fixture(c):
     create table commercial_stock(enterprise_id,good_id,quantity);insert into commercial_stock values(113,2,9),(114,2,2);
     create table locations(id primary key,name);insert into locations values(5,'Isles'),(12,'Village');
     """)
-    payload={key:{'day':300,'value':key} for keys in HISTORICAL_GROUPS.values() for key in keys}
-    payload['inferred']=['confirmed'];payload['memory']={'645':{'where':'5','seen_day':139}}
-    payload['politics']={'end':302}
+    payload={'current_projection':{'investigation':{'645':{'where':'5','seen_day':139}}}}
     c.execute('insert into integration_checkpoint values(306,?)',(json.dumps(payload),));c.commit()
 
-class RegistryWitness(unittest.TestCase):
+class NativeWitness(unittest.TestCase):
     def setUp(self):
-        self.c=sqlite3.connect(':memory:');self.addCleanup(self.c.close);registry_fixture(self.c)
+        self.c=sqlite3.connect(':memory:');self.addCleanup(self.c.close);witness_fixture(self.c)
 
-    def test_registry_historical_payload_verification_and_current_native_facts(self):
+    def test_current_native_stock_facts_refresh_after_change(self):
+        from rpg_world.economy import procurement_balances
         c=self.c
-        historical=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
-        with c:c.execute('begin immediate');build_registry(c)
-        report=inspect_registry(c);self.assertEqual(report['historical_records'],19)
-        self.assertEqual(report['current']['balances']['113']['food'],9)
-        self.assertEqual(c.execute("select source_day from integration_projection_registry where key='politics'").fetchone()[0],302)
-        self.assertIsNone(c.execute("select source_day from integration_projection_registry where key='inferred'").fetchone()[0])
-        current=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
-        self.assertEqual({k:v for k,v in current.items() if k!='current_projection'},historical)
+        self.assertEqual(procurement_balances(c,[113,114]),
+                         {'113':{'coin':16,'food':9},'114':{'coin':8,'food':2}})
         c.execute('update commercial_stock set quantity=100 where enterprise_id=113')
-        self.assertEqual(inspect_registry(c)['current']['balances']['113']['food'],9) # snapshot, not refresh
-        current['purchase']={'new':'invalid'}
-        c.execute('update integration_checkpoint set payload=?',(json.dumps(current),))
-        with self.assertRaises(AssertionError):inspect_registry(c)
+        self.assertEqual(procurement_balances(c,[113])['113']['food'],100)
+        c.rollback()
+        self.assertEqual(procurement_balances(c,[113])['113']['food'],9)
 
     def test_remote_perception_preserves_previous_knowledge(self):
         c=self.c
-        with c:c.execute('begin immediate');build_registry(c)
-        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
-        s['current_projection']['investigation']=s['memory'].copy()
-        c.execute('update integration_checkpoint set payload=?',(json.dumps(s),));c.commit()
-        before=digest(c)
-        with self.assertRaises(AssertionError),c:
-            c.execute('begin immediate');perception_gate(c)
-        self.assertEqual(digest(c),before)
+        memory={'645':{'where':'5','seen_day':139}}
+        prior=deepcopy(memory)
         c.execute('update actors set current_location_id=12 where id=645');c.commit()
-        with c:c.execute('begin immediate');r=perception_gate(c)
-        self.assertFalse(r['gate']['direct_observation_allowed'])
-        self.assertEqual(r['retained_memory'],{'645':{'where':'5','seen_day':139}})
-        self.assertEqual(inspect_registry(c)['historical_records'],19)
+        before=digest(c)
+        options=dict(label='Sable',attitude='unknown',evidence='co-location',tick=14689,day=306)
+        self.assertIsNone(environment.note_local_actor(c,lambda *a:self.fail('remote perception'),memory,142,645,**options))
+        self.assertEqual(memory,prior)
+        self.assertEqual(digest(c),before)
+        c.execute('update actors set current_location_id=12 where id=142')
+        def perceive(mem,key,label,location,location_name,attitude,evidence,tick,day):
+            mem[key]={'where':location,'seen_day':day}
+            return mem[key]
+        self.assertEqual(environment.note_local_actor(c,perceive,memory,142,645,**options),
+                         {'where':'12','seen_day':306})
+        self.assertEqual(memory['645'],{'where':'12','seen_day':306})
 
     def witness_setup(self):
         c=self.c
-        with c:c.execute('begin immediate');build_registry(c)
         c.executescript("""
         create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14689);
         create table explore_minds(actor integer primary key,payload text not null);
@@ -868,9 +859,7 @@ class RegistryWitness(unittest.TestCase):
         """)
         ch=json.dumps({'needs':{'hunger':50}})
         c.execute('insert into explore_minds values(142,?)',(ch,))
-        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
-        s['current_projection']['investigation']=s['memory'].copy()
-        c.execute('update integration_checkpoint set payload=?',(json.dumps(s),));c.commit()
+        c.commit()
         return c
 
     def native(self,sim,observer,subject):
@@ -905,7 +894,7 @@ class RegistryWitness(unittest.TestCase):
         self.assertIn('unknown:142:14691',s['current_projection']['investigation'])
         self.assertEqual(c.execute('select tick from explore_clock').fetchone()[0],14691)
         self.assertEqual(c.execute('select count(*) from integration_receipts').fetchone()[0],3)
-        self.assertEqual(inspect_registry(c)['historical_records'],19)
+        self.assertEqual(c.execute('select quantity from commercial_stock order by enterprise_id').fetchall(),[(9,),(2,)])
 
     def test_wrong_identity_or_location_rejected(self):
         c=self.witness_setup();before=digest(c)

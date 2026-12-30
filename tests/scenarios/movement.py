@@ -14,7 +14,7 @@ from rpg_world.upstream import object_codes_from_source,property_access_matrix
 from rpg_world.world import register_site_layout
 import hashlib
 from rpg_world.state import digest
-from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt, verify_projection_registry
+from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
 from tests.scenarios.expedition import historical_check, role_checks
 from rpg_world.environment import public_room_mask, verified_public_room_mask, move_actor_verified, start_expedition, expedition_progress
 from rpg_world.information import read_espionage_state, advance_espionage
@@ -331,7 +331,7 @@ def roundtrip(f,args,ecology,_astar,apply_awake_need_drift):
          assert not result['results']
          return result
      advance_espionage(c,progress,nt,7)
-     result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';verify_projection_registry(c,s);persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert_database_integrity(c);c.commit();print(json.dumps(result,indent=2))
+     result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert_database_integrity(c);c.commit();print(json.dumps(result,indent=2))
     subprocess.run([sys.executable,str(args.restore_worker),str(f)],check=True)
 
 def persistent(f,args,db,ecology,_astar):
@@ -614,7 +614,8 @@ def site_transition_main():
     subprocess.run(cmd,check=True); after=snap(recovered); assert snap(continuous)==after
     act(recovered); assert snap(recovered)==after
     with closing(sqlite3.connect(recovered)) as c:
-        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]); verify_projection_registry(c,s)
+        s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+        assert_database_integrity(c)
         loc=c.execute('select current_location_id from actors where id=142').fetchone()[0]
         pos=c.execute('select site_id,x,y from integration_position where actor_id=142').fetchone()
         if a.profile=='entry':

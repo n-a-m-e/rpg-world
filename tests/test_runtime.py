@@ -308,7 +308,7 @@ class RuntimeBoundaryTest(unittest.TestCase):
         modules = (ROOT/'rpg_world').glob('*.py')
         fixture_formats=('integration_checkpoint','integration_actor_memory','integration_popsim',
                          'integration_aeon','integration_questless','integration_aevum',
-                         'integration_projection_registry','integration_receipts')
+                         'integration_receipts')
         for p in modules:
             code=p.read_text()
             for name in fixture_formats:

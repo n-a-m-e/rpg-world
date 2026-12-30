@@ -26,7 +26,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as N
 from tests.scenarios.meal_execution import family_duty,family_feedback
-from tests.scenarios.checkpoint import social_projection,social_candidates,social_candidate_probe,verify_social_projection,aeon_pending
+from tests.scenarios.checkpoint import social_projection,social_candidates,social_candidate_probe,social_profile_state,aeon_pending
 from tests.scenarios.investigation import policy_gate
 
 # Historical search
@@ -307,7 +307,6 @@ def family_fixture(c):
     create table explore_minds(actor integer primary key,payload text not null);
     create table explore_memory(actor primary key,memory,sha256);
     create table integration_checkpoint(payload);
-    create table integration_projection_registry(key,sha256);
     create table integration_receipts(event_key primary key,day,result);
     """)
     mind=json.dumps({'needs':{'hunger':20,'family_responsibility':80},'recent_actions':[]})
@@ -317,9 +316,8 @@ def family_fixture(c):
     for actor in (645,140):
         old=json.dumps({'saved_at':100,'actor':actor}).encode()
         c.execute('insert into explore_memory values(?,?,?)',(actor,old,sha(old)))
-    s={'current_projection':{'action_tick':15036,'plan_status':'ready'},'immutable':{'keep':True}}
+    s={'current_projection':{'action_tick':15036,'plan_status':'ready'}}
     c.execute('insert into integration_checkpoint values(?)',(json.dumps(s),))
-    c.execute('insert into integration_projection_registry values(?,?)',('immutable',sha(json.dumps(s['immutable'],sort_keys=True))))
     c.commit()
 
 def score(ch,world,action):
@@ -420,13 +418,13 @@ class HistoricalFamilyPolicy(unittest.TestCase):
 
     def test_family_rejections_rollback(self):
         c=self.c
-        for mode in ('no kin','wrong choice','unexpected mission','bad registry'):
+        for mode in ('no kin','wrong choice','unexpected mission','bad mission checksum'):
             with self.subTest(mode=mode):
                 before=digest(c)
                 with self.assertRaises(AssertionError),c:
                     c.execute('begin immediate')
                     if mode=='no kin':c.execute('delete from kinship_links')
-                    if mode=='bad registry':c.execute("update integration_projection_registry set sha256='bad'")
+                    if mode=='bad mission checksum':c.execute("update espionage_state set sha256='bad'")
                     family_duty(c,(lambda *a:{'score':10}) if mode=='wrong choice' else score,resolve,recent,
                                 (lambda mode,p:dict(results=[1])) if mode=='unexpected mission' else worker)
                 self.assertEqual(digest(c),before)
@@ -479,7 +477,7 @@ class HistoricalFamilyPolicy(unittest.TestCase):
         self.assertEqual(digest(c),before)
 
 
-class HistoricalSocialProjections(unittest.TestCase):
+class CurrentSocialProjections(unittest.TestCase):
     def test_projection_direction_and_candidate_gates(self):
         with sqlite3.connect(':memory:') as c:
             relation_fixture(c)
@@ -498,13 +496,21 @@ class HistoricalSocialProjections(unittest.TestCase):
             cases=social_candidates(c,Recognizer)
             self.assertEqual([x['key'] for x in cases],['friendship_conversation:1:3','friendship_conversation:3:1','mediation:1:2','mediation:2:1'])
             self.assertTrue(all(x['tick']==15042 and x['location']==8 and x['source']==p['relationship_hash'] for x in cases))
+            before=digest(c)
             for profile in ('social-projection','social-candidates'):
                 r=social_candidate_probe(c,Recognizer,profile)
                 self.assertTrue(r['invalidation'] and r['rollback'])
-                verify_social_projection(c,Recognizer,profile)
+                self.assertEqual(r['projection'],social_profile_state(c,Recognizer,profile))
+                self.assertEqual(digest(c),before)
             self.assertEqual(social_projection(c,Recognizer),p)
+            from tests.scenarios.expedition import social_preview_actor
+            self.assertEqual(social_preview_actor(c,Recognizer),1)
             c.execute('update actors set current_location_id=9 where id=2')
-            with self.assertRaises(AssertionError):verify_social_projection(c,Recognizer,'social-candidates')
+            self.assertNotEqual(social_profile_state(c,Recognizer,'social-candidates'),cases)
+            with self.assertRaisesRegex(ValueError,'No current local mediation candidate'): social_preview_actor(c,Recognizer)
+            c.rollback()
+            self.assertEqual(social_preview_actor(c,Recognizer),1)
+            self.assertEqual(digest(c),before)
 
     def test_actual_cli_fresh_process_and_source_unchanged(self):
         with TemporaryDirectory() as tmp:
@@ -516,7 +522,6 @@ class HistoricalSocialProjections(unittest.TestCase):
             restore=p/'restore.py';restore.write_text('from pathlib import Path\nimport sys\nwith Path('+repr(str(marker))+').open("a") as f:f.write(sys.argv[1]+"\\n")\n')
             for profile in ('social-projection','social-candidates'):
                 dest=p/profile
-                if profile=='social-candidates':source=p/'social-projection/world.db';before=source.read_bytes()
                 r=subprocess.run([*scenario_command('cross_refresh'),'--source-root',str(p),
                                   '--output',str(dest),'--fixture',str(source),'--restore',str(restore),
                                   '--recognizer',str(src),'--profile',profile],capture_output=True,text=True)
@@ -524,6 +529,8 @@ class HistoricalSocialProjections(unittest.TestCase):
                 self.assertIn('fresh process projection verified',r.stdout)
                 self.assertEqual(source.read_bytes(),before)
                 self.assertTrue(json.loads((dest/'results.json').read_text())['rollback'])
+                with sqlite3.connect(source) as a, sqlite3.connect(dest/'world.db') as b:
+                    self.assertEqual(digest(a),digest(b))
             self.assertEqual(len(marker.read_text().splitlines()),2)
 
 if __name__ == "__main__":

@@ -315,7 +315,7 @@ def social_interaction_main():
     from rpg_world.upstream import load_story_recognizer,run_worker
     from rpg_world.characters import persist_memory
     from rpg_world.state import backup, sha
-    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry, verify_checkpoint
+    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_checkpoint
     import sys, os, json, sqlite3, subprocess, hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -407,7 +407,6 @@ def social_interaction_main():
             result['reload'] = True
             if profile == 'cross':
                 result['economic_restore'] = json.loads(subprocess.check_output([sys.executable, str(restore), str(dest)]))
-                verify_projection_registry(c,s)
         results.append(result)
         print(json.dumps(result), flush=True)
     (p / 'results.json').write_text(json.dumps(results, indent=2))

@@ -116,13 +116,10 @@ class CouncilProfiles(unittest.TestCase):
         c=self.c
         c.executescript("""
         create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14450);
-        create table integration_projection_registry(key,sha256);
         create table integration_receipts(event_key primary key,day,result);
         """)
-        payload={'day306_projection':{'followup_inference':{'claim':48,'identity_verified':False}},
-                 'current_projection':{},'protected':{'fixed':True}}
+        payload={'current_projection':{'followup_inference':{'claim':48,'identity_verified':False}}}
         c.execute('update integration_checkpoint set payload=?',(json.dumps(payload),))
-        c.execute('insert into integration_projection_registry values(?,?)',('protected',sha(json.dumps(payload['protected'],sort_keys=True))))
         m={'is_active':False,'rewards':{'intel_gathered':True},'target_entity_id':None,'description':'Review claim 48'}
         def set_mission(m):
             from tests.fixtures import seed_espionage
@@ -649,11 +646,11 @@ class Recognizer:
 class SocialRefreshTests(unittest.TestCase):
  def test_projection_and_rollback(self):
   with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0); insert into relationships(actor_a_id,actor_b_id,stance) values(1,2,-20),(2,1,-20),(140,645,30); create table actors(id,current_location_id,name default "Character",actor_type default "character",status default "active"); insert into actors(id,current_location_id) values(1,9),(2,9); create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15034); create table integration_checkpoint(payload); insert into integration_checkpoint values(\'{}\'); create table integration_projection_registry(key,sha256);')
+   c.executescript('create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0); insert into relationships(actor_a_id,actor_b_id,stance) values(1,2,-20),(2,1,-20),(140,645,30); create table actors(id,current_location_id,name default "Character",actor_type default "character",status default "active"); insert into actors(id,current_location_id) values(1,9),(2,9); create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15034);')
    ns={'StoryRecognizer':Recognizer}; self.assertEqual(recognize(c,ns),[(1,2)])
-   result=social_refresh(c,ns); self.assertEqual(result['local_rivalries'],[(1,2)])
-   self.assertEqual(json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['social_refresh_313']['day'],313)
-   c.rollback(); self.assertEqual(c.execute('select payload from integration_checkpoint').fetchone()[0],'{}')
+   before=digest(c); result=social_refresh(c,ns); self.assertEqual(result['local_rivalries'],[(1,2)])
+   self.assertEqual(result['day'],313); self.assertEqual(digest(c),before)
+   c.rollback(); self.assertEqual(digest(c),before)
    c.execute('update relationships set stance=-30 where actor_a_id=140 and actor_b_id=645'); c.execute('insert into actors(id,current_location_id) values(140,9),(645,9)')
    with self.assertRaises(AssertionError): social_refresh(c,ns)
 
