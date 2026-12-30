@@ -138,28 +138,43 @@ def urgent_choice(decision):
     return next(iter(owned),None) or next((k for k in ('meal','market:delivery','aid:collect') if k in decision['scores']),None)
 
 
-def instruction_selection(c, actor, tick, candidates):
-    """Resolve instructions against feasible candidates, never synthesize an action.
-
-    Higher priority wins, then submission tick, then lexical ID. An avoidance
-    filters lower-priority requests; it cannot override higher-priority choices.
-    The caller supplies its own capability/knowledge-bounded candidates.
-    """
+def select_instruction(candidates, requests):
+    """Shared deterministic policy for every instruction target."""
     allowed=set(candidates)
-    for id,choice,kind in c.execute("""select id,choice,kind from sched_instructions
+    for id,choice,kind in requests:
+        if choice not in allowed:continue
+        if kind=='avoid':allowed.remove(choice)
+        else:return allowed,(id,choice,kind)
+    return allowed,None
+
+
+def instruction_selection(c, actor, tick, candidates):
+    """Resolve instructions against feasible candidates, never synthesize an action."""
+    requests=c.execute("""select id,choice,kind from sched_instructions
             where actor=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and interrupted_tick is null
             and consumed_action is null and consumed_decision is null and kind in ('once','prefer','avoid')
             and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
                  or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
-            order by priority desc,issued_tick,id""",(actor,tick,tick,tick,tick,tick,tick)):
-        if choice not in allowed:
-            continue
-        if kind=='avoid':
-            allowed.remove(choice)
-        else:
-            return allowed,(id,choice,kind)
-    return allowed,None
+            order by priority desc,issued_tick,id""",(actor,tick,tick,tick,tick,tick,tick))
+    return select_instruction(candidates,requests)
+
+
+def collective_instruction_selection(c,cohort,tick,candidates):
+    """Use the same policy for feasible anonymous collective activities."""
+    requests=[]
+    for id,choice,payload in c.execute("""select id,choice,terms from sched_collective_instructions
+        where cohort=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
+        and cancelled_tick is null order by json_extract(terms,'$.priority') desc,issued_tick,id""",
+        (cohort,tick,tick)):
+        terms=json.loads(payload);kind=terms['kind']
+        if kind not in ('once','prefer','avoid'):continue
+        window=terms['window']
+        if window is not None:
+            start,end=window;hour=tick%48
+            if not (start<=hour<end if start<end else hour>=start or hour<end):continue
+        requests.append((id,choice,kind))
+    return select_instruction(candidates,requests)
 
 
 def within_location(c, location, area):
