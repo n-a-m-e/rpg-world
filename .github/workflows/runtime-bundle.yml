@@ -288,9 +288,13 @@ jobs:
               "metallurgy":{"intelligence":0.5,"conscientiousness":0.5,"tick":1,"ore_kind":"iron","ore":1,"furnace":"bloomery"},
               "material_aging":{"time":1,"instances":[]},
               "material_aging_sequence":{"times":[1,2,3],"instances":[]},
+              "access":{"layout":{"rooms":[{"x":0,"y":0,"w":5,"h":5,"room_type":"common"}]},"prop":{"id":1,"metadata":{"archetype":"tavern"}},"actors":[1,2],"hour":12},
+              "witness":{"operation":"transmit","original":{"identification":"recognized","suspect_eid":2,"presented_name":"Merchant","identity_confidence":0.9,"observation":{"quality":0.9},"description":{}},"parameters":{"channel":"rumor","source_eid":1,"confidence":0.8,"propagation_depth":2}},
+              "disease_progression":{"seed":1,"parameters":["fictional",1,0.3,0.1,0.0],"elapsed_days":10},
           }
           from rpg_world.upstream import WORKER_ENGINES,run_worker
-          report=[f"{mode}: NOT TESTED (fixture required)" for mode in sorted(set(WORKER_ENGINES)-set(cases))]
+          assert set(cases)==set(WORKER_ENGINES),"Worker qualification coverage mismatch"
+          report=[]
           for mode,value in cases.items():
               engine=WORKER_ENGINES[mode]
               executable=pathlib.Path(os.environ["RPG_WORLD_ENGINE_ENVS"])/engine/"bin/python"
