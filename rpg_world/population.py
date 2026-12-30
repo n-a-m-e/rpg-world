@@ -400,6 +400,11 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     if view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
     if ordinal!=1+val(c,'select count(*) from cohort_memberships where cohort_id=?',(cohort,)):
         raise ValueError('Group member ordinals are allocated sequentially')
+    partition=None
+    if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
+        states,frontier=load_physiological_subsets(c,cohort)
+        if frontier!=tick:raise ValueError('Resolution requires current subset physiology')
+        partition=extract_physiological_member(states)
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
@@ -409,6 +414,9 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     saved=row(c,'select payload from sched_group_needs where cohort=?',(cohort,)) if schema_installed(c,'sched_group_needs') else None
     if saved is not None:initial=json.loads(saved[0])
+    if partition is not None:
+        initial,survivors=partition
+        store_physiological_subsets(c,cohort,survivors,tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     scheduler.refresh_roster(c)
     return actor
