@@ -128,13 +128,13 @@ class SharedOperationTests(unittest.TestCase):
     def test_contact_handlers_nest_and_cancel_only_owned_contact(self):
         with connect(':memory:') as c:
             c.executescript("""
-            create table actors(id integer,current_location_id integer,status text);
+            create table actors(id integer primary key,current_location_id integer,status text);
             insert into actors values(1,3,'active'),(2,3,'active'),(3,4,'active'),(4,null,'active');
             create table story_contacts(interaction integer,actor integer,target integer);
             insert into story_contacts values(10,1,2),(11,1,4);
             create table news_contacts(interaction integer,actor integer,target integer);
             insert into news_contacts values(20,1,2),(21,1,3);
-            create table interactions(id integer,status text,resolved_day integer,resolution_summary text);
+            create table interactions(id integer primary key,status text,resolved_day integer,resolution_summary text);
             insert into interactions values(10,'pending',null,null),(11,'pending',null,null),(20,'pending',null,null),(21,'pending',null,null);
             """)
             def relationship(c,x,y):return (x,y)
@@ -395,7 +395,7 @@ class CandidateExtraction(unittest.TestCase):
         import json
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
-            c.executescript("create table interactions(id,status,recipient_actor_id,proposer_actor_id);"
+            c.executescript("create table interactions(id integer primary key,status,recipient_actor_id,proposer_actor_id);"
                             "insert into interactions values(1,'accepted',5,9),(2,'rejected',6,9),(3,'pending',7,9),(4,'accepted',3,2);")
             self.assertEqual(resolved_social_outcomes(c,9,{1}),[{'id':2,'status':'rejected','recipient_actor_id':6}])
             def submit(c,rid,payload):
@@ -451,9 +451,9 @@ class RuntimeExtraction80(unittest.TestCase):
     def test_new_interactions_and_belief_gates(self):
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
-            c.executescript("create table model_requests(id,input_json);create table interactions(id,proposer_actor_id,recipient_actor_id,status);"
+            c.executescript("create table model_requests(id,input_json);create table interactions(id integer primary key,proposer_actor_id,recipient_actor_id,status);"
                 "insert into interactions values(1,2,3,'accepted');"
-                "create table actors(id,current_location_id);insert into actors values(2,5),(3,5),(4,7),(5,null);"
+                "create table actors(id integer primary key,current_location_id);insert into actors values(2,5),(3,5),(4,7),(5,null);"
                 "create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(2,8,'accepts'),(2,9,'rejects');")
             def create(c,*args):
                 c.execute('insert into model_requests values(1,?)',(json.dumps({'candidate_options':['A']}),));return {'request_id':1}
@@ -579,7 +579,7 @@ class RuntimeExtraction81(unittest.TestCase):
             c.row_factory=sqlite3.Row
             c.executescript("create table locations(id integer primary key,name,kind,parent_location_id,notes);"
                             "insert into locations values(1,'parent','region',null,'{}');"
-                            "create table actors(id,current_location_id);insert into actors values(1,1);"
+                            "create table actors(id integer primary key,current_location_id);insert into actors values(1,1);"
                             "create table travel_plans(id,subject_id,status,current_location_id);")
             site=register_site_layout(c,1,'site','{"rooms":[]}')
             c.execute("insert into travel_plans values(3,1,'arrived',?)",(site,))
@@ -629,7 +629,7 @@ class Pass82(unittest.TestCase):
 
     def test_remote_sources_and_injuries_are_not_observed(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table actors(id,current_location_id);insert into actors values(1,10),(2,10),(3,11)')
+            c.executescript('create table actors(id integer primary key,current_location_id);insert into actors values(1,10),(2,10),(3,11)')
             n=N(get_links_for_event=lambda k:[N(predicted_value=.7)] if k=='lead:2' else self.fail('remote or self memory used'))
             scores,_=local_informant_scores(c,lambda ch,w,a:{'score':ch['activity_preferences']['socialize']},
                 lambda:{'day':1,'hour':10},1,[1,2,3],n,connection=57)
@@ -698,7 +698,7 @@ class Pass83(unittest.TestCase):
 
     def test_unnamed_observation_and_testimony_do_not_grant_identity(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table actors(id,current_location_id);insert into actors values(1,2),(3,2),(4,null);create table locations(id,name);insert into locations values(2,"home")')
+            c.executescript('create table actors(id integer primary key,current_location_id);insert into actors values(1,2),(3,2),(4,null);create table locations(id integer primary key,name);insert into locations values(2,"home")')
             memory={'3':{'where':'old'}}
             account={'suspect_eid':None,'identity_confidence':0,'description':{'shape':'unknown'}}
             key,_=note_anonymous_observation(c,lambda m,k,*a:m.update({k:list(a)}),memory,1,3,2,100,2,account)
@@ -709,7 +709,7 @@ class Pass83(unittest.TestCase):
 
     def test_social_projection_excludes_unknown_location_and_keeps_direction(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table actors(id,current_location_id,name default "Character",actor_type default "character",status default "active");insert into actors(id,current_location_id) values(3,9),(2,9),(1,null),(4,null);create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0);insert into relationships(actor_a_id,actor_b_id,stance) values(3,2,30),(1,4,-20),(4,1,-20)')
+            c.executescript('create table actors(id integer primary key,current_location_id,name default "Character",actor_type default "character",status default "active");insert into actors(id,current_location_id) values(3,9),(2,9),(1,null),(4,null);create table relationships(id integer primary key,actor_a_id,actor_b_id,stance,trust default 0,resentment default 0,updated_day default 0);insert into relationships(actor_a_id,actor_b_id,stance) values(3,2,30),(1,4,-20),(4,1,-20)')
             class Recognizer:
                 def __init__(self,w):self.people=w.town.residents
                 def _excavate_rivalries(self):return [N(subjects=(a,b)) for a in self.people for b in self.people if a.dislikes(b) and b.dislikes(a)]
@@ -738,10 +738,10 @@ class SchedulerMigrationTest(unittest.TestCase):
         # inventory boundary, not a substitute for native meal/craft replay.
         with sqlite3.connect(':memory:') as c:
             c.executescript("""
-                create table actors(id integer,current_location_id integer);
-                create table civilian_enterprises(id integer,cash real,
+                create table actors(id integer primary key,current_location_id integer);
+                create table civilian_enterprises(id integer primary key,cash real,
                     location_id integer,status text);
-                create table commercial_stock(id integer,enterprise_id integer,
+                create table commercial_stock(id integer primary key,enterprise_id integer,
                     location_id integer,good_id integer,quantity real);
                 create table work_sites(enterprise integer);
                 create table work_config(escrow integer);
@@ -881,7 +881,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.executescript("""
                 create table sched_accounts(actor integer,enterprise integer,food_good integer);
-                create table civilian_enterprises(id integer,cash real,location_id integer);
+                create table civilian_enterprises(id integer primary key,cash real,location_id integer);
                 create table commercial_stock(enterprise_id integer,location_id integer,
                     good_id integer,quantity real);
                 insert into sched_accounts values(645,106,2);

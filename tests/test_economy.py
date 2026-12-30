@@ -46,7 +46,7 @@ class AccountingAudit(unittest.TestCase):
     def test_native_stock_scope_and_missing_conventions(self):
         with connect(':memory:') as c:
             c.executescript("""
-            create table civilian_enterprises(id integer,cash real,location_id integer);
+            create table civilian_enterprises(id integer primary key,cash real,location_id integer);
             insert into civilian_enterprises values(1,7,5),(2,0,5);
             create table commercial_stock(enterprise_id integer,good_id integer,location_id integer,quantity real);
             insert into commercial_stock values(1,2,5,4),(1,2,6,1.5),(1,3,5,99);
@@ -104,12 +104,12 @@ class AccountingAudit(unittest.TestCase):
     def test_local_food_selection_respects_actual_location_and_reserved_stock(self):
         with connect(':memory:') as c:
             c.executescript("""
-            create table actors(id integer,current_location_id integer,status text);
+            create table actors(id integer primary key,current_location_id integer,status text);
             insert into actors values(142,5,'active'),(645,5,'active'),(700,6,'active');
-            create table civilian_enterprises(id integer,cash real,location_id integer,status text);
+            create table civilian_enterprises(id integer primary key,cash real,location_id integer,status text);
             insert into civilian_enterprises values(11,1,5,'active'),(12,2,5,'strained'),(13,3,6,'active'),
                 (14,4,5,'closed'),(15,5,5,'active'),(16,6,5,'active');
-            create table commercial_stock(id integer,enterprise_id integer,good_id integer,location_id integer,quantity real);
+            create table commercial_stock(id integer primary key,enterprise_id integer,good_id integer,location_id integer,quantity real);
             insert into commercial_stock values(20,11,2,5,3),(21,12,2,5,3.5),(22,13,2,6,8),(23,14,2,5,20),(24,15,2,5,1),(25,16,2,5,9);
             create table sched_accounts(actor integer,enterprise integer,food_good integer);
             insert into sched_accounts values(645,16,2);
@@ -152,7 +152,7 @@ class AccountingAudit(unittest.TestCase):
     def test_cash_transfer_missing_recipient_or_nonfinite_amount_does_not_debit(self):
         with connect(':memory:') as c:
             c.executescript("""
-            create table civilian_enterprises(id integer,cash real,updated_day integer);
+            create table civilian_enterprises(id integer primary key,cash real,updated_day integer);
             insert into civilian_enterprises values(1,10.5,2),(2,0,2);
             create table commercial_cash_transfers(day integer,from_enterprise_id integer,to_enterprise_id integer,
                 amount real,transfer_kind text,trade_contract_id integer,metadata_json text);
@@ -253,7 +253,7 @@ def operate(e,actor,process,tick,request):
             with connect(base) as c:
                 c.executescript("""
                 create table explore_clock(id integer primary key,tick integer);insert into explore_clock values(1,14544);
-                create table actors(id integer,current_location_id integer);insert into actors values(645,7);
+                create table actors(id integer primary key,current_location_id integer);insert into actors values(645,7);
                 create table commercial_stock(enterprise_id integer,good_id integer,quantity integer);
                 insert into commercial_stock values(113,2,12);
                 """)
@@ -385,7 +385,7 @@ class ProcurementTests(unittest.TestCase):
     def setUp(self):
         self.c=sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
-        self.c.executescript('create table civilian_enterprises(id,cash); create table commercial_stock(enterprise_id,good_id,quantity); create table merchant_trade_contracts(id,status); insert into civilian_enterprises values(1,10.5),(2,20); insert into commercial_stock values(1,2,2.5),(1,2,1),(1,3,99);')
+        self.c.executescript('create table civilian_enterprises(id integer primary key,cash); create table commercial_stock(enterprise_id,good_id,quantity); create table merchant_trade_contracts(id,status); insert into civilian_enterprises values(1,10.5),(2,20); insert into commercial_stock values(1,2,2.5),(1,2,1),(1,3,99);')
     def test_exact_whole_unit_balances(self):
         before=digest(self.c)
         with self.assertRaises(ValueError):procurement_balances(self.c,[1])
@@ -444,7 +444,7 @@ class ReservationProfilesTests(unittest.TestCase):
         package=types.ModuleType('popsim');package.__path__=[]
         with patch.dict(sys.modules,{'popsim':package,'popsim.resources':resources,'popsim.primitives':primitives}):
             with contextlib.closing(sqlite3.connect(':memory:')) as c:
-                c.executescript('create table actors(id integer,current_location_id integer); insert into actors values(645,10); create table civilian_enterprises(id integer,location_id integer); insert into civilian_enterprises values(114,10);')
+                c.executescript('create table actors(id integer primary key,current_location_id integer); insert into actors values(645,10); create table civilian_enterprises(id integer primary key,location_id integer); insert into civilian_enterprises values(114,10);')
                 h=digest(c);ct=types.SimpleNamespace(id='C-0001',qty=2);before={'113':{'food':12}}
                 e1,r1=historical_reservation_probe(c,645,113,114,ct,303,before)
                 tick=14544
@@ -918,7 +918,7 @@ class WorkMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.row_factory = sqlite3.Row
             c.executescript(economy.SCHEMA + """
-                create table civilian_enterprises(id integer,cash real);
+                create table civilian_enterprises(id integer primary key,cash real);
                 insert into civilian_enterprises values(1,8),(2,0);
                 create table commercial_stock(enterprise_id integer,
                     good_id integer,quantity real);

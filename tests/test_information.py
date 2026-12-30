@@ -120,7 +120,7 @@ class InformationAudit(unittest.TestCase):
     def test_physical_verification_rejects_stale_remote_or_rejected_evidence(self):
         with connect(':memory:') as c:
             c.execute('pragma foreign_keys=off')
-            c.executescript(environment.SCHEMA+"create table actors(id,current_location_id); insert into actors values(1,5);create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(1,9,'accepts')")
+            c.executescript(environment.SCHEMA+"create table actors(id integer primary key,current_location_id); insert into actors values(1,5);create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(1,9,'accepts')")
             c.execute('pragma foreign_keys=off')
             objective=dict(site=5,room=2,coords=[1,2],claim=9)
             c.execute("insert into explore_objectives values('verify','original','copy',1,9,'pending',?)",(dump(objective),))
@@ -165,7 +165,7 @@ class InformationAudit(unittest.TestCase):
     def test_search_replan_keeps_historical_local_urgency_and_never_queries_remote_subject(self):
         from rpg_world.characters import social_character
         with connect(':memory:') as c:
-            c.executescript('create table actors(id,current_location_id);insert into actors values(1,5),(2,5),(3,6),(4,null)')
+            c.executescript('create table actors(id integer primary key,current_location_id);insert into actors values(1,5),(2,5),(3,6),(4,null)')
             calls=[]
             def score(ch,w,act):
                 calls.append((ch.copy(),dict(w),act))
@@ -187,7 +187,7 @@ class InformationAudit(unittest.TestCase):
         self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True),[])
         self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True),[])
         with connect(':memory:') as c:
-            c.executescript('create table actors(id,current_location_id);insert into actors values(1,5),(2,6);create table locations(id,name);insert into locations values(5,"home")')
+            c.executescript('create table actors(id integer primary key,current_location_id);insert into actors values(1,5),(2,6);create table locations(id integer primary key,name);insert into locations values(5,"home")')
             memory={}
             with self.assertRaises(AssertionError):information.note_anonymous_observation(c,lambda *a:self.fail('remote perception'),memory,1,2,5,100,2,{'suspect_eid':None,'identity_confidence':0})
             self.assertEqual(memory,{})
@@ -229,8 +229,8 @@ class InformationAudit(unittest.TestCase):
     def test_scheduler_verification_reuses_persisted_decision_without_rescoring(self):
         with connect(':memory:') as c:
             c.execute('pragma foreign_keys=off');c.executescript(environment.SCHEMA+"""
-                create table actors(id,current_location_id);insert into actors values(2,8);
-                create table locations(id,parent_location_id);insert into locations values(5,8);
+                create table actors(id integer primary key,current_location_id);insert into actors values(2,8);
+                create table locations(id integer primary key,parent_location_id);insert into locations values(5,8);
                 create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(2,9,'accepts');
             """)
             c.execute("insert into explore_objectives values('verify','original','copy',2,9,'pending',?)",
@@ -284,7 +284,7 @@ class InitialRumorActionTest(unittest.TestCase):
                 c.row_factory=sqlite3.Row
                 c.executescript('''create table calendar(day);insert into calendar values(306);
                   create table model_requests(id,input_json);
-                  create table interactions(id,proposer_actor_id,recipient_actor_id,status);
+                  create table interactions(id integer primary key,proposer_actor_id,recipient_actor_id,status);
                   insert into interactions values(1,140,99,'accepted');''')
                 opts=[{'candidate_key':'a','target_actor_id':99,'utility_hint':2},
                       {'candidate_key':'z','target_actor_id':142,'utility_hint':2},
@@ -382,7 +382,7 @@ class InvestigationAttemptTest(unittest.TestCase):
         self.c.executescript('''
         create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14690);
         create table explore_minds(actor integer primary key,payload text not null); insert into explore_minds values(142,'{}');
-        create table actors(id,current_location_id); insert into actors values(142,12);
+        create table actors(id integer primary key,current_location_id); insert into actors values(142,12);
         create table commercial_stock(enterprise_id,good_id,quantity); insert into commercial_stock values(1,2,8);
         create table integration_checkpoint(payload text not null);
         create table integration_receipts(event_key primary key,day,result);
@@ -937,7 +937,7 @@ class ObjectiveKnowledgeTests(unittest.TestCase):
             self.assertEqual(derive_decision(c,score,actor=1)['selected'],'map');c.execute("update actor_beliefs set stance='rejects'");self.assertNotIn('map',derive_decision(c,score,actor=1)['scores'])
     def test_knowledge(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_checkpoint(payload text not null);create table integration_receipts(event_key,day,result);create table locations(id,notes);create table integration_rooms(site_id,room_id,geometry,layout_hash);create table integration_objects(site_id,object_id,room_id,kind,layout_hash);')
+            c.executescript('create table integration_checkpoint(payload text not null);create table integration_receipts(event_key,day,result);create table locations(id integer primary key,notes);create table integration_rooms(site_id,room_id,geometry,layout_hash);create table integration_objects(site_id,object_id,room_id,kind,layout_hash);')
             c.execute('insert into integration_checkpoint values(?)',(json.dumps(dict(access_roundtrip=dict(actor=142,tick_before=1,tick_after=2,site=1,path=[[0,0]],return_path=[]))),));c.execute("insert into integration_receipts values('access-roundtrip:1',0,'exploration')");c.execute("insert into locations values(1,'layout')")
             for room,x in [('a',0),('b',2)]:
                 c.execute('insert into integration_rooms values(1,?,?,?)',(room,json.dumps(dict(x=x,y=0,w=1,h=1)),sha('layout')));c.execute('insert into integration_objects values(1,?,?,?,?)',(room,room,'item',sha('layout')))
@@ -1155,7 +1155,7 @@ class RevisitTest(unittest.TestCase):
     def test_visit_and_remote(self):
         for branch in ('visit','remote'):
             with self.subTest(branch=branch), sqlite3.connect(':memory:') as c:
-                c.executescript('create table actors(id,current_location_id); insert into actors values(142,1),(645,2); create table locations(id,name); insert into locations values(1,"old"),(2,"new");')
+                c.executescript('create table actors(id integer primary key,current_location_id); insert into actors values(142,1),(645,2); create table locations(id integer primary key,name); insert into locations values(1,"old"),(2,"new");')
                 clock=[140]; events=[]
                 def advance(c,n): clock[0]+=n
                 def travel(c,kind,actor,target,metadata):
@@ -1177,7 +1177,7 @@ class NewsMigrationTest(unittest.TestCase):
         self.addCleanup(c.close)
         c.row_factory = sqlite3.Row
         c.executescript(SCHEMA + """
-            create table actors(id integer,name text,status text,
+            create table actors(id integer primary key,name text,status text,
                 actor_type text,current_location_id integer);
             insert into actors values
                 (1,'Sender','active','character',51),
@@ -1187,15 +1187,15 @@ class NewsMigrationTest(unittest.TestCase):
                 stance integer,trust integer,resentment integer,familiarity integer);
             insert into relationships values
                 (1,2,30,40,0,50),(2,1,-20,-20,0,50),(1,3,30,40,0,50);
-            create table interactions(id integer,status text);
+            create table interactions(id integer primary key,status text);
             insert into interactions values(10,'accepted'),(11,'accepted'),(12,'pending');
-            create table interaction_actions(id integer,interaction_id integer,
+            create table interaction_actions(id integer primary key,interaction_id integer,
                 action_type text,actor_id integer);
             insert into interaction_actions values(100,11,'accept',1),
                 (101,11,'reject',2),(102,12,'accept',2);
             create table story_contacts(interaction integer,actor integer,target integer);
             insert into story_contacts values(10,1,2);
-            create table claim_evidence(id integer,reliability real);
+            create table claim_evidence(id integer primary key,reliability real);
             insert into claim_evidence values(21,1.0);
             create table information_claims(id integer,proposition_text text);
             insert into information_claims values(1,'Completed paid work');
