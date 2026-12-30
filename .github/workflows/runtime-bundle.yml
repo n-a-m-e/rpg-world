@@ -79,6 +79,46 @@ jobs:
           (root/"engine-status.txt").write_text("\n".join(report)+"\n")
           print("\n".join(report))
           PY
+      - name: Audit Caerness SQLite API surface
+        run: |
+          python - <<'PY'
+          import ast, pathlib, sqlite3, collections
+          root=next(pathlib.Path("bundle/engines").glob("Caerness-*"))
+          types=(sqlite3.Connection,sqlite3.Cursor,sqlite3.Row,sqlite3.Blob)
+          names=set().union(*(set(dir(t)) for t in types))-set(dir(object))
+          hits=collections.defaultdict(list)
+          errors=[]
+          count=0
+          for p in sorted(root.rglob("*.py")):
+              try:
+                  tree=ast.parse(p.read_bytes(),filename=str(p))
+              except (SyntaxError,ValueError) as e:
+                  errors.append(str(e)); continue
+              count+=1
+              aliases={"sqlite3"}
+              for n in ast.walk(tree):
+                  if isinstance(n,ast.Import):
+                      aliases.update(a.asname or a.name for a in n.names if a.name=="sqlite3")
+                  if isinstance(n,ast.ImportFrom) and n.module=="sqlite3":
+                      for a in n.names: hits["module."+a.name].append(f"{p.relative_to(root)}:{n.lineno}")
+              for n in ast.walk(tree):
+                  if isinstance(n,ast.Attribute):
+                      key=None
+                      if isinstance(n.value,ast.Name) and n.value.id in aliases:
+                          key="module."+n.attr
+                      elif n.attr in names:
+                          key="candidate."+n.attr
+                      if key: hits[key].append(f"{p.relative_to(root)}:{n.lineno}")
+          lines=[f"Scanned {count} Python files; parse errors {len(errors)}",
+                 "Module references are explicit; member candidates include non-SQLite receivers."]
+          for key,locations in sorted(hits.items()):
+              lines.append(f"{key}: {len(locations)} occurrences")
+              lines.extend("  "+x for x in locations)
+          lines.extend(errors)
+          pathlib.Path("bundle/caerness-sqlite-audit.txt").write_text("\n".join(lines)+"\n")
+          print("\n".join(x for x in lines if not x.startswith("  ")))
+          assert not errors
+          PY
       - name: Resolve and compile Brileta offline runtime
         run: |
           shopt -s nullglob
