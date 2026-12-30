@@ -17,8 +17,8 @@ from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_w
 def qualify_universal(sources,opening,destination):
     """Production installation, all opening identities plus new life/species."""
     from rpg_world.state import actor_detail
-    from engine.household_life import set_life_profile
     scheduler=Scheduler(sources)
+    from engine.household_life import set_life_profile
     with sqlite3.connect(str(destination)+'.universal') as c:
         c.row_factory=sqlite3.Row
         c.executescript(Path(opening).read_text())
