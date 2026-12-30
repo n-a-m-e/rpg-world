@@ -146,10 +146,11 @@ jobs:
               c.executescript(SCHEMA+"""
                   create table world_state(id integer primary key,current_day integer);
                   insert into world_state values(1,0);
-                  create table actors(id integer primary key);
+                  create table actors(id integer primary key,actor_type text,status text);
+                  create table decisions(id integer primary key);
                   create table civilian_enterprises(id integer primary key);
                   create table market_goods(id integer primary key);
-                  insert into actors values(645);
+                  insert into actors values(645,'character','active');
                   create table explore_clock(tick integer);
                   insert into explore_clock values(40);
                   create table explore_minds(actor integer,payload text);
