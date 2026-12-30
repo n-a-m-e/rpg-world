@@ -119,6 +119,29 @@ jobs:
           print("\n".join(x for x in lines if not x.startswith("  ")))
           assert not errors
           PY
+      - name: Trace actual SQLite receivers during Caerness qualification
+        run: |
+          mkdir -p /tmp/caerness-trace
+          cat > /tmp/caerness-trace/sitecustomize.py <<'PY'
+          import sys, sqlite3, os, atexit, collections
+          counts=collections.Counter()
+          types=(sqlite3.Connection,sqlite3.Cursor,sqlite3.Row,sqlite3.Blob)
+          def profile(frame,event,arg):
+              if event=="c_call":
+                  receiver=getattr(arg,"__self__",None)
+                  if isinstance(receiver,types):
+                      kind=next(t.__name__ for t in types if isinstance(receiver,t))
+                      counts[(kind,arg.__name__,frame.f_code.co_filename,frame.f_lineno)]+=1
+                  elif getattr(arg,"__module__",None) in ("sqlite3","_sqlite3"):
+                      counts[("module",arg.__name__,frame.f_code.co_filename,frame.f_lineno)]+=1
+          def finish():
+              sys.setprofile(None)
+              with open(os.environ["CAERNESS_SQL_TRACE"],"a") as f:
+                  for (kind,name,path,line),count in sorted(counts.items()):
+                      f.write(f"{kind}.{name} {path}:{line} {count}\\n")
+          atexit.register(finish)
+          sys.setprofile(profile)
+          PY
       - name: Resolve and compile Brileta offline runtime
         run: |
           shopt -s nullglob
@@ -226,6 +249,8 @@ jobs:
           scratch=$(mktemp -d)
           cp -a "$src" "$scratch/caerness"
           cd "$scratch/caerness"
+          export CAERNESS_SQL_TRACE="$scratch/sqlite-runtime.txt"
+          cp /tmp/caerness-trace/sitecustomize.py "$(/tmp/caerness-offline/bin/python -c 'import site; print(site.getsitepackages()[0])')"
           /tmp/caerness-offline/bin/python tools/run_suite.py --out "$scratch/results" --only tenyear02_opening_activation_gate_test --timeout 180
           cat "$scratch/results/tenyear02_opening_activation_gate_test.log"
           /tmp/caerness-offline/bin/python - "$scratch/results/progress.jsonl" <<'PY'
@@ -250,6 +275,9 @@ jobs:
           finally:
               c.close()
           PY
+          test -s "$CAERNESS_SQL_TRACE"
+          cut -d " " -f1 "$CAERNESS_SQL_TRACE" | sort | uniq -c
+          cp "$CAERNESS_SQL_TRACE" "$GITHUB_WORKSPACE/bundle/caerness-sqlite-runtime.txt"
           rm -rf "$scratch"
       - name: Record bundle identity and checksums
         run: |
