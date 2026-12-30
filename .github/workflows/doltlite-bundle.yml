@@ -135,6 +135,10 @@ jobs:
               assert cli("--timeline","midpoint","fork",before_action,"--branch","cli_action")=={"tick":10,"branch":"cli_action"}
               assert cli("--timeline","cli_action","checkpoint")["commit"]==before_action
               print("Independent CLI exact action checkpoint fork PASS")
+              history=cli("--timeline","midpoint","history")["checkpoints"]
+              assert history[:2]==[{"commit":after_action,"tick":10},{"commit":before_action,"tick":10}]
+              assert cli("--timeline","cli_action","history")["checkpoints"][0]=={"commit":before_action,"tick":10}
+              print("Branch-specific action history PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]

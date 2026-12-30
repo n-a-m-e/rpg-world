@@ -362,6 +362,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     s.add_parser('verify')
     s.add_parser('checkpoint')
+    s.add_parser('history')
     adv=s.add_parser('advance');adv.add_argument('ticks',type=int)
     rb=s.add_parser('rollback');rb.add_argument('tick',type=int);rb.add_argument('--branch',required=True)
     fork=s.add_parser('fork');fork.add_argument('commit');fork.add_argument('--branch',required=True)
@@ -388,9 +389,10 @@ def scheduler_cli(argv, factories, *, default_layer):
             message=('Use the news layer for this campaign; supply CLI is disabled.' if layer=='supply'
                      else f'Use {later} for this campaign; {layer} CLI is disabled.')
             p.error(message)
-    if a.cmd in ('checkpoint','rollback','fork'):
+    if a.cmd in ('checkpoint','rollback','fork','history'):
         with contextlib.closing(open_campaign()) as c:
-            result=({'commit':commit_world_tick(c)} if a.cmd=='checkpoint' else
+            result=({'checkpoints':[{'commit':r[0],'tick':int(r[1][11:])} for r in c.execute("SELECT commit_hash,message FROM dolt_log WHERE message LIKE 'world tick %'")]} if a.cmd=='history' else
+                    {'commit':commit_world_tick(c)} if a.cmd=='checkpoint' else
                     {'tick':branch_world_tick(c,a.commit,a.branch),'branch':a.branch} if a.cmd=='fork' else
                     {'tick':rollback_world_tick(c,a.tick,a.branch),'branch':a.branch})
             print(dump(result))
