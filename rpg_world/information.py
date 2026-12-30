@@ -178,9 +178,9 @@ class NewsScheduler(_SupplyScheduler):
     def pending_news_cues(self,c,a,limit):
         out=[v for v in self.scene(c,a)['visible_work_reports'] if not row(c,'select 1 from news_deliveries where actor=? and claim=?',(a,v['claim']))]
         return out[:limit]
-    def step(self,c,action,actor=None,dc=12):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc)
-        self.origins(c);out=super().step(c,action,actor,dc);self.origins(c);self.check(c);return out
+    def step(self,c,action,actor=None,dc=12,*,choice=None):
+        if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
+        self.origins(c);out=super().step(c,action,actor,dc,choice=choice);self.origins(c);self.check(c);return out
     def check(self,c):
         super().check(c)
         if not self.installed_news(c):return

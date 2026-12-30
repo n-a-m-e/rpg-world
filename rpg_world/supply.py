@@ -215,9 +215,9 @@ class RegionalSupplyOperations:
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         super().advance(c,n,sleep_actor,skip_actor)
         if self.supply_installed(c):self.collect_supply(c)
-    def step(self,c,action,actor=None,dc=12):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc)
-        self.collect_supply(c);self.procure(c);out=super().step(c,action,actor,dc)
+    def step(self,c,action,actor=None,dc=12,*,choice=None):
+        if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
+        self.collect_supply(c);self.procure(c);out=super().step(c,action,actor,dc,choice=choice)
         self.daily_needs(c);self.check(c);return out
     def check(self,c):
         super().check(c)

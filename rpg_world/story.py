@@ -238,9 +238,9 @@ class StoryScheduler(WorkScheduler):
         payload={'scene':scene,'new_cues':new,'news_cues':news,'narration_envelope':envelope,'narration':narration}
         c.execute('insert into story_packets values(?,?,?,?)',(action,a,self.clock(c),dump(payload)))
         return {'new_cues':new,'news_cues':news,'mood':scene['mood']['pad'],'narration':narration}
-    def step(self,c,action,actor=None,dc=12):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc)
-        out=super().step(c,action,actor,dc)
+    def step(self,c,action,actor=None,dc=12,*,choice=None):
+        if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
+        out=super().step(c,action,actor,dc,choice=choice)
         self.refresh_patterns(c);out['story']=self.packet(c,action,out['actor'],out)
         self.complete_action(c,action,out)
         self.check(c)

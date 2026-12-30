@@ -363,9 +363,9 @@ class WorkScheduler(Scheduler):
         super().advance(c,n,sleep_actor,skip_actor)
         if self.sim.current_day(c)!=old and schema_installed(c,'work_config'):
             self.refresh(c,post=False)
-    def step(self,c,action,actor=None,dc=12):
+    def step(self,c,action,actor=None,dc=12,*,choice=None):
         if not self.action_exists(c,action):self.refresh(c)
-        return super().step(c,action,actor,dc)
+        return super().step(c,action,actor,dc,choice=choice)
     def check(self,c):
         super().check(c)
         if not schema_installed(c,'work_config'):return
