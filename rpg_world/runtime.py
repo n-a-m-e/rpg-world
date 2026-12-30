@@ -822,15 +822,35 @@ class Scheduler(Loop,InstructionOperations):
 
     def instruct_group(self,c,id,cohort,ordinal,choice=None,ticks=None,**terms):
         """Select an anonymous cohort member and use the common instruction API."""
-        return self._instruct_resolved(c,lambda:resolve_group_member(self,c,cohort,ordinal),id,choice,ticks,terms)
+        return self._instruct_resolved(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),id,choice,ticks,terms)
 
     def set_group_detail(self,c,cohort,ordinal,policy):
         return self._set_resolved_detail(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),policy)
 
     def resolve_instruction_member(self,c,cohort,ordinal):
+        existing=row(c,'select actor_id from cohort_memberships where cohort_id=? and role=?',(cohort,f'resolved:{ordinal}'))
         actor=resolve_group_member(self,c,cohort,ordinal)
         self.refresh_collective_instructions(c)
+        if existing is None:self.inherit_collective_activity(c,cohort,actor)
         return actor
+
+    def inherit_collective_activity(self,c,cohort,actor):
+        """Transfer an already elapsed anonymous sleep without replaying its effects."""
+        if not schema_installed(c,'sched_group_activities'):return
+        tick=self.clock(c)
+        activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_group_activities
+            where cohort=? and started_tick<=? and due_tick>? order by started_tick desc limit 1""",(cohort,tick,tick))
+        if activity is None:return
+        start,due,kind,instruction=activity
+        action=f'cohort-handoff:{cohort}:{start}:{actor}'
+        execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
+        decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start)
+        if execution is not None:decision['instruction']=execution
+        c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(decision)))
+        c.execute("""insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status)
+            values(?,?,?,?,?,?,'running')""",(action,actor,kind,tick,due,actor_location(c,actor)))
+        if execution is not None:
+            c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
 
     def configure_activity_kernels(self):
         """Load the same pinned core activity kernels for the runtime and qualification."""
