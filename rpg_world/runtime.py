@@ -150,32 +150,23 @@ def select_instruction(candidates, requests):
 
 
 def instruction_selection(c, actor, tick, candidates):
-    """Resolve instructions against feasible candidates, never synthesize an action."""
+    """Resolve either target against the same feasible-action and timing policy."""
+    cohort=None
+    if isinstance(actor,dict):
+        if set(actor)=={'cohort'}:cohort=actor['cohort'];actor=None
+        elif set(actor)=={'actor'}:actor=actor['actor']
+        else:raise ValueError('Unknown instruction target')
     requests=c.execute("""select id,choice,kind from sched_instructions
-            where actor=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
+            where ((actor=? and cohort is null) or (cohort=? and actor is null))
+            and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and interrupted_tick is null
             and consumed_action is null and consumed_decision is null and kind in ('once','prefer','avoid')
             and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
                  or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
-            order by priority desc,issued_tick,id""",(actor,tick,tick,tick,tick,tick,tick))
-    return select_instruction(candidates,requests)
-
-
-def collective_instruction_selection(c,cohort,tick,candidates):
-    """Use the same policy for feasible anonymous collective activities."""
-    requests=[]
-    for id,choice,payload in c.execute("""select id,choice,json_object('kind',kind,'window',case when window_start is null then null else json_array(window_start,window_end) end) from sched_instructions
-        where cohort=? and activates_tick<=? and (expires_tick is null or expires_tick>?)
-        and cancelled_tick is null order by priority desc,issued_tick,id""",
-        (cohort,tick,tick)):
-        terms=json.loads(payload);kind=terms['kind']
-        if kind not in ('once','prefer','avoid'):continue
-        window=terms['window']
-        if window is not None:
-            start,end=window;hour=tick%48
-            if not (start<=hour<end if start<end else hour>=start or hour<end):continue
-        if kind=='once' and schema_installed(c,'sched_activities') and row(c,'select 1 from sched_activities where instruction=?',(id,)):continue
-        requests.append((id,choice,kind))
+            order by priority desc,issued_tick,id""",(actor,cohort,tick,tick,tick,tick,tick,tick)).fetchall()
+    if cohort is not None:
+        requests=[(id,choice,kind) for id,choice,kind in requests
+            if kind!='once' or not row(c,'select 1 from sched_activities where instruction=?',(id,))]
     return select_instruction(candidates,requests)
 
 
@@ -218,7 +209,7 @@ def enforce_stay_constraints(c,tick):
     is deliberately not a blanket prohibition on other native activities.
     """
     active=c.execute("""select id,actor,target_location from sched_instructions
-        where kind='stay' and activates_tick<=? and expires_tick>? and cancelled_tick is null
+        where actor is not null and kind='stay' and activates_tick<=? and expires_tick>? and cancelled_tick is null
         and interrupted_tick is null order by actor,priority desc,issued_tick,id""",(tick,tick)).fetchall()
     seen=set()
     for id,actor,area in active:
@@ -294,7 +285,7 @@ def advance_native_with_instructions(simulation,c,day):
     """Scope the selector to one native call, preserving the original on failure."""
     synchronize_native_goals(c,day*48)
     enforce_stay_constraints(c,day*48)
-    pending=row(c,"""select 1 from sched_instructions where choice like 'native:%'
+    pending=row(c,"""select 1 from sched_instructions where actor is not null and choice like 'native:%'
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and consumed_action is null and consumed_decision is null limit 1""",(day*48,day*48))
     occupied=row(c,"""select 1 from sched_activities where status='running' and kind<>'idle'
@@ -1002,7 +993,7 @@ class Scheduler(Loop,InstructionOperations):
             if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
                 actions=[a for a in actions if a['name']!='sleep']
             scores=self.score_activity_candidates(c,mind,actions,threshold)
-            allowed,request=collective_instruction_selection(c,cohort,tick,scores)
+            allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores)
             id=None
             if request is not None:id,kind,mode=request
             else:kind=best_scored_action({key:scores[key] for key in allowed})
