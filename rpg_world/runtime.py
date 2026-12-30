@@ -1274,17 +1274,25 @@ class Scheduler(Loop,InstructionOperations):
         return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
+    def debit_food_possession(self,c,item,owner,portions):
+        """Debit authorized native food atomically, with no partial consumption."""
+        if type(portions) is not int or portions<=0:raise ValueError('Positive whole portions required')
+        food=row(c,"""select name from possessions where id=? and holder_actor_id=?
+            and status='held' and item_type='food' and quantity>=?""",(item,owner,portions))
+        if food is None:return None
+        changed=c.execute("""update possessions set quantity=quantity-?,
+            status=case when quantity=? then 'consumed' else 'held' end
+            where id=? and holder_actor_id=? and status='held' and item_type='food' and quantity>=?""",
+            (portions,portions,item,owner,portions))
+        if changed.rowcount!=1:raise ValueError('Native possession changed during consumption')
+        return food[0]
+
     def consume_possession(self,c,action,actor,item,duration):
         """Eat one portion of held native food without inventing an enterprise."""
-        food=row(c,"""select name,quantity from possessions where id=? and holder_actor_id=?
-            and status='held' and item_type='food' and quantity>=1""",(item,actor))
+        food=self.debit_food_possession(c,item,actor,1)
         if food is None:return {'status':'invalidated','reason':'food is no longer held or edible'}
-        changed=c.execute("""update possessions set quantity=quantity-1,
-            status=case when quantity=1 then 'consumed' else 'held' end
-            where id=? and holder_actor_id=? and status='held' and item_type='food' and quantity>=1""",(item,actor))
-        if changed.rowcount!=1:raise ValueError('Native possession changed during consumption')
         self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
-        return {'status':'completed','possession':item,'food':food[0],'food_consumed':1,
+        return {'status':'completed','possession':item,'food':food,'food_consumed':1,
                 'learning':self.learn(c,action,actor,'food:consumed')}
 
     def consume_owned_stock(self,c,action,actor,stock,duration):
