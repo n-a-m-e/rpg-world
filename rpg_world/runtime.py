@@ -346,6 +346,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     """
     p=argparse.ArgumentParser()
     p.add_argument('--sources',required=True);p.add_argument('--db',required=True)
+    p.add_argument('--checkpoint-actions',action='store_true',help='Save each completed action in DoltLite history')
     if len(factories)>1:
         p.add_argument('--layer',choices=tuple(factories),default=default_layer,
                        help=f'Canonical scheduler layer (default: {default_layer})')
@@ -407,10 +408,15 @@ def scheduler_cli(argv, factories, *, default_layer):
         # remain durable if a subsequent independent transaction fails.
         actions=[a.id] if a.cmd=='step' else (f'{a.prefix}:{i}' for i in range(a.count))
         for action in actions:
-            with contextlib.closing(connect(a.db)) as c, c:
-                c.execute('begin immediate')
-                result=(w.step(c,action,a.actor,a.dc) if a.cmd=='step' and layer=='scheduler'
-                        else w.step(c,action,a.actor) if a.cmd=='step' else w.step(c,action))
+            with contextlib.closing(connect(a.db)) as c:
+                if a.checkpoint_actions:
+                    c.execute('SELECT * FROM dolt_log LIMIT 1').fetchone()
+                with c:
+                    c.execute('begin immediate')
+                    result=(w.step(c,action,a.actor,a.dc) if a.cmd=='step' and layer=='scheduler'
+                            else w.step(c,action,a.actor) if a.cmd=='step' else w.step(c,action))
+                if a.checkpoint_actions:
+                    result=dict(result,checkpoint=commit_world_tick(c))
                 print(dump(result),flush=a.cmd=='run' and layer!='scheduler')
 
 
