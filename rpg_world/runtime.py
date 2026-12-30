@@ -410,6 +410,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         with contextlib.closing(open_campaign()) as c:
             if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):
                 p.error('Actor is not in the scheduler roster')
+            c.execute('PRAGMA query_only=ON')
             c.execute('begin')
             state=digest(c)
             decision=w.decide(c,a.actor)

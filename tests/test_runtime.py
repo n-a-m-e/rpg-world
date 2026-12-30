@@ -98,6 +98,25 @@ class SharedCLITests(unittest.TestCase):
                          [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
 
+    def test_choices_are_read_only_and_return_state(self):
+        with connect(self.db) as c:
+            c.execute('create table sched_roster(actor integer)')
+            c.execute('insert into sched_roster values(142)')
+            before=digest(c)
+        base=self.factory('news')
+        class Reader(base):
+            def decide(self,c,actor):
+                return {'tick':40,'scores':{'sleep':10,'idle':0}}
+        self.assertEqual(self.invoke('news',['choices','--actor','142'],factories={'news':Reader}),
+                         [{'actor':142,'tick':40,'state':before,'actions':['idle','sleep']}])
+        class Writer(base):
+            def decide(self,c,actor):
+                c.execute('delete from sched_roster')
+                return {'tick':40,'scores':{}}
+        with self.assertRaises(sqlite3.OperationalError):
+            self.invoke('news',['choices','--actor','142'],factories={'news':Writer})
+        with connect(self.db) as c:self.assertEqual(digest(c),before)
+
     def test_same_tick_state_change_rejects_player_choice(self):
         with connect(self.db) as c:
             c.execute('create table sched_actions(id text primary key)')
