@@ -237,7 +237,13 @@ jobs:
           shared=root/"wheelhouse"
           count=0
           saved=0
-          for wheel in sorted((root/"engine-dependencies").glob("*/wheelhouse/*.whl")):
+          brileta=root/"engine-dependencies/brileta"
+          brileta.mkdir(parents=True,exist_ok=True)
+          (brileta/"resolved.txt").write_bytes((root/"brileta-resolved.txt").read_bytes())
+          wheels=list((root/"engine-dependencies").glob("*/wheelhouse/*.whl"))
+          wheels+=list((root/"brileta-wheelhouse").glob("*.whl"))
+          wheels+=list((root/"probe-wheelhouse").glob("*.whl"))
+          for wheel in sorted(wheels):
               dest=shared/wheel.name
               if dest.exists():
                   assert hashlib.file_digest(wheel.open("rb"),"sha256").digest()==hashlib.file_digest(dest.open("rb"),"sha256").digest(), wheel.name
@@ -246,9 +252,12 @@ jobs:
                   wheel.replace(dest)
               wheel.unlink(missing_ok=True)
               count+=1
-          print("Consolidated wheels:",count,"duplicate bytes removed:",saved)
+          report=f"Consolidated wheels: {count}; duplicate bytes removed: {saved}"
+          (root/"wheelhouse-status.txt").write_text(report+"\n")
+          print(report)
           PY
           python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
+          /tmp/rpg-engine-envs/brileta/bin/python -m pip check
           /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
       - name: Qualify available isolated engine workers
         run: |
