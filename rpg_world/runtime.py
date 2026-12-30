@@ -1065,9 +1065,9 @@ class Scheduler(Loop,InstructionOperations):
         else:return state
         return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction,instruction_kind=mode))
 
-    def schedule_subset_sleep(self,c,cohort,tick,model,scale,threshold):
+    def finish_subset_activities(self,c,cohort,tick):
         states,frontier=load_execution_subsets(c,cohort)
-        if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
+        if frontier!=tick:raise ValueError('Subset completion frontier mismatch')
         updated=[]
         for count,state in states:
             if state.get('activity') is not None and state['activity']['due_tick']<=tick:
@@ -1085,7 +1085,14 @@ class Scheduler(Loop,InstructionOperations):
                         state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
                 if success and completed.get('instruction_kind')=='once':
                     state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
-            updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
+            updated.append((count,state))
+        store_execution_subsets(c,cohort,updated,tick)
+
+
+    def schedule_subset_sleep(self,c,cohort,tick,model,scale,threshold):
+        states,frontier=load_execution_subsets(c,cohort)
+        if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
+        updated=[(count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)) for count,state in states]
         store_execution_subsets(c,cohort,updated,tick)
         return any(state.get('activity') is not None for _,state in updated)
 
@@ -1286,6 +1293,9 @@ class Scheduler(Loop,InstructionOperations):
             advance_group_needs(c,old,new,self.api.apply_awake_need_drift,self.sleep)
             advance_groups(c,new)
             self.finish_collective_activities(c,new)
+            if schema_installed(c,'sched_group_subsets'):
+                for (cohort,) in c.execute('select distinct cohort from sched_group_subsets order by cohort').fetchall():
+                    self.finish_subset_activities(c,cohort,new)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
