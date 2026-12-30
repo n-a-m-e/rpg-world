@@ -111,6 +111,15 @@ jobs:
               assert c.execute("SELECT id FROM events").fetchone()[0]==expected
               print("Nonzero sequence with deleted rows replay PASS")
               c.close()
+              c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
+              c.execute("SELECT dolt_checkout('main')").fetchone()
+              c.execute("SELECT dolt_branch('reopened',?)",(saved,)).fetchone()
+              c.execute("SELECT dolt_checkout('reopened')").fetchone()
+              restore_sequence_allocators(c)
+              c.execute("INSERT INTO events(name) VALUES('next')")
+              assert c.execute("SELECT id FROM events").fetchone()[0]==expected
+              print("Reopened database sequence replay PASS")
+              c.close()
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
