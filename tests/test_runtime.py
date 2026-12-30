@@ -959,6 +959,37 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_counted_physiology_partition_storage_and_replay(self):
+        from rpg_world.population import GROUP_SCHEMA,partition_physiology,store_physiological_subsets,load_physiological_subsets
+        from unittest.mock import patch
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(GROUP_SCHEMA)
+            c.execute('begin')
+            with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
+                def recover(needs):needs['hunger']=max(0,needs['hunger']-40)
+                initial=[(100,{'hunger':80})]
+                store_physiological_subsets(c,7,initial,0)
+                c.execute('savepoint feeding')
+                def execute():
+                    states,tick=load_physiological_subsets(c,7)
+                    self.assertEqual(tick,0)
+                    fed=partition_physiology(states,60,recover)
+                    self.assertEqual(sorted((n,x['hunger']) for n,x in fed),[(40,80),(60,40)])
+                    store_physiological_subsets(c,7,fed,1)
+                    self.assertEqual(load_physiological_subsets(c,7),(fed,1))
+                    merged=partition_physiology(fed,40,recover)
+                    self.assertEqual(merged,[(100,{'hunger':40})])
+                    store_physiological_subsets(c,7,merged,2)
+                    with self.assertRaises(ValueError):
+                        store_physiological_subsets(c,7,[(99,{'hunger':40})],2)
+                    self.assertEqual(load_physiological_subsets(c,7),(merged,2))
+                    return digest(c)
+                expected=execute()
+                c.execute('rollback to feeding')
+                self.assertEqual(load_physiological_subsets(c,7),(initial,0))
+                self.assertEqual(execute(),expected)
+
     def test_quantity_aware_food_debit_conserves_native_inventory(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
