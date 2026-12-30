@@ -23,24 +23,23 @@ from rpg_world.characters import native_decision_options,apply_tracked_decision,
 from rpg_world.environment import actors_colocated,start_report_guided_travel
 from rpg_world.information import objective_actions,publish_rumor_claim
 from rpg_world.state import sha
-from tests.scenarios import historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, database_digest
-from tests.scenarios import historical_mission_snapshot
+from tests.scenarios import database_digest
+from rpg_world.information import read_espionage_state
+from tests.fixtures import seed_espionage
 from rpg_world.story import apply_mediation_relationship_effects
 from rpg_world.upstream import seeded_cartography
-from tests.scenarios import historical_aeon_worker
 from dataclasses import dataclass
 from rpg_world import upstream
 from rpg_world.characters import capacity_check,loom_state,roll_in_state
 from rpg_world.economy import local_stock_projection
 from rpg_world.environment import validated_rooms, layout_objects, property_projection, expedition_role_checks, expedition_progress, room_navigation_preview, move_actor_verified
-from tests.scenarios import persist_historical_aevum
+from rpg_world.state import actor_mind, persist_actor_mind, advance_subday_clock, exploration_time
 from rpg_world.world import register_site_layout
 from rpg_world.economy import (advance_quest_projection, procurement_shortfall,
     project_procurement_terminal, reconcile_procurement)
 from rpg_world.characters import local_informant_scores,resolve_family_activity
 from rpg_world.information import publish_location_lead,observed_injury_inference
 from rpg_world.runtime import perceived_state
-from tests.scenarios import advance_historical_subday
 from rpg_world.information import (infer_known_facts,completed_anonymous_mission,verify_pending_mission,
     note_anonymous_observation,publish_identity_allegation,unverified_policy_vote)
 from rpg_world.story import social_interaction_candidates
@@ -414,22 +413,27 @@ class CandidateExtraction(unittest.TestCase):
 class RuntimeExtraction80(unittest.TestCase):
     def test_snapshot_hash_calendar_and_rollback(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_aevum(actor,day,tick,snapshot,sha256);'
-                            'create table integration_aeon(tick,snapshot,sha256);'
-                            'create table integration_aeon_rng(state,sha256);')
+            c.executescript('create table explore_minds(actor integer primary key,payload text not null);')
             raw='{"x": 1}';h=sha(raw)
-            c.execute('insert into integration_aevum values(7,2,96,?,?)',(raw,h))
-            c.execute('insert into integration_aeon values(96,?,?)',(raw,h))
-            c.execute('insert into integration_aeon_rng values(?,?)',(raw,h));c.commit()
-            self.assertEqual(historical_aevum_snapshot(c,2,expected_tick=96)[3],{'x':1})
-            with self.assertRaises(AssertionError):historical_aevum_snapshot(c,2,expected_tick=97)
+            c.execute('insert into explore_minds values(7,?)',(raw,))
+            seed_espionage(c,96,{'x':1},{'x':1});c.commit()
+            self.assertEqual(actor_mind(c,7),{'x':1})
             c.execute('begin')
-            persist_historical_aeon(c,97,dict(snapshot={'x':2},rng={'x':3}))
-            self.assertEqual(historical_aeon_snapshot(c,expected_tick=97),(97,{'x':2},{'x':3}))
+            persist_actor_mind(c,7,{'x':2})
+            self.assertEqual(actor_mind(c,7),{'x':2})
             c.rollback()
-            self.assertEqual(historical_aeon_snapshot(c),(96,{'x':1},{'x':1}))
-            c.execute("update integration_aeon_rng set state='{}'")
-            with self.assertRaises(AssertionError):historical_aeon_snapshot(c)
+            self.assertEqual(actor_mind(c,7),{'x':1})
+            c.execute("update explore_minds set payload='not JSON' where actor=7")
+            with self.assertRaises(json.JSONDecodeError):actor_mind(c,7)
+            c.rollback()
+            c.execute('begin')
+            seed_espionage(c,97,{'x':2},{'x':3})
+            self.assertEqual(read_espionage_state(c,expected_tick=97),(97,{'x':2},{'x':3}))
+            with self.assertRaises(ValueError):read_espionage_state(c,expected_tick=98)
+            c.rollback()
+            self.assertEqual(read_espionage_state(c),(96,{'x':1},{'x':1}))
+            c.execute("update espionage_state set payload='{}'")
+            with self.assertRaises(AssertionError):read_espionage_state(c)
 
     def test_need_projection_and_cycle_are_explicit(self):
         ch={'hours':[]}
@@ -489,10 +493,6 @@ class RuntimeExtraction80(unittest.TestCase):
         b=seeded_cartography(api,1,'room',3,4,100,'abcdef00')
         self.assertEqual(vars(a),vars(b));self.assertEqual(random.getstate(),before)
         with TemporaryDirectory() as d:
-            p=Path(d)/'worker.py'
-            p.write_text("import sys,json\nx=json.load(sys.stdin);print(json.dumps(x))")
-            self.assertEqual(historical_aeon_worker(p,{'mission':1},{'rng':2},48),
-                             dict(snapshot={'mission':1},rng={'rng':2},tick=48))
             db=Path(d)/'x.db'
             with sqlite3.connect(db) as c:c.execute('create table fixture(x)')
             with sqlite3.connect(db) as c:self.assertEqual(database_digest(db),digest(c))
@@ -523,15 +523,15 @@ class RuntimeExtraction81(unittest.TestCase):
             holdings:dict
         with sqlite3.connect(':memory:') as c:
             from rpg_world.economy import persist_reservations,restore_reservations
-            c.executescript('create table integration_aevum(actor,day,tick,snapshot,sha256);')
+            c.executescript('create table explore_minds(actor integer primary key,payload text not null);')
             e=local_stock_projection(lambda:Economy({},{}),1,7,'food:3',5)
             c.execute('begin')
             persist_reservations(c,e,144)
             self.assertEqual(restore_reservations(c,Economy,144),e)
-            c.execute('insert into integration_aevum values(1,3,144,"{}","bad")')
-            persist_historical_aevum(c,145,{'needs':{'hunger':4}})
-            self.assertEqual(historical_aevum_snapshot(c,3,expected_tick=145)[3],{'needs':{'hunger':4}})
-            with self.assertRaises(AssertionError):historical_aevum_snapshot(c,3,expected_tick=146)
+            c.execute("insert into explore_minds values(1,'{}'),(2,'{}')")
+            persist_actor_mind(c,1,{'needs':{'hunger':4}})
+            self.assertEqual(actor_mind(c,1),{'needs':{'hunger':4}})
+            self.assertEqual(actor_mind(c,2),{})
             c.execute("update procurement_reservations set sha256='bad'")
             with self.assertRaises(ValueError):restore_reservations(c,Economy,144)
 
@@ -661,29 +661,28 @@ class Pass83(unittest.TestCase):
         with self.assertRaises(ValueError):
             infer_known_facts(api([]),facts,{'bad':({'secret'},'verify')},{'testimony'},5)
 
-    def test_legacy_subday_clock_bounds(self):
+    def test_shared_subday_clock_bounds(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_clock(day,tick);insert into integration_clock values(3,190);create table integration_aevum(tick);insert into integration_aevum values(190)')
+            c.executescript('create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,190);')
             c.execute('begin immediate')
             before=digest(c)
             for elapsed in (0,-1,2):
-                with self.assertRaises(AssertionError):advance_historical_subday(c,3,190,elapsed)
+                with self.assertRaises(ValueError):advance_subday_clock(c,elapsed,expected_tick=190)
                 self.assertEqual(digest(c),before)
-            self.assertEqual(advance_historical_subday(c,3,190,1),191)
-            self.assertEqual(c.execute('select tick from integration_aevum').fetchone(),(191,))
+            self.assertEqual(advance_subday_clock(c,1,expected_tick=190),191)
+            self.assertEqual(exploration_time(c),(3,191))
 
     def test_mission_binding_and_in_place_worker_mutation(self):
         with sqlite3.connect(':memory:') as c:
-            c.execute('create table integration_aeon(tick,snapshot,sha256)')
             def update(description):
-                snap=json.dumps({'missions':{'1':{'is_active':False,'rewards':{'intel_gathered':True},'target_entity_id':None,'description':description}}})
-                c.execute('delete from integration_aeon');c.execute('insert into integration_aeon values(?,?,?)',(10,snap,sha(snap)))
+                snap={'missions':{'1':{'is_active':False,'rewards':{'intel_gathered':True},'target_entity_id':None,'description':description}}}
+                seed_espionage(c,10,snap,[7])
             update('Investigate anonymous report 148')
-            with self.assertRaises(AssertionError):completed_anonymous_mission(historical_mission_snapshot(c,expected_tick=10)[1],1,48,False)
+            with self.assertRaises(AssertionError):completed_anonymous_mission(read_espionage_state(c,expected_tick=10)[1],1,48,False)
             update('Investigate anonymous report 48')
-            self.assertEqual(completed_anonymous_mission(historical_mission_snapshot(c,expected_tick=10)[1],1,48,False)['description'],'Investigate anonymous report 48')
+            self.assertEqual(completed_anonymous_mission(read_espionage_state(c,expected_tick=10)[1],1,48,False)['description'],'Investigate anonymous report 48')
         prior={'missions':{'1':{'is_active':True}}};rng=[1]
-        def bad_worker(request):
+        def bad_worker(mode,request):
             request['snapshot']['missions']['1']['is_active']=False
             request['rng'].append(2)
             return dict(request,results=[])

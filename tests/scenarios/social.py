@@ -652,7 +652,7 @@ def run(profile,source,dest,restore,NAc,Valence):
             try: learn(c,'missing',profile,NAc,Valence)
             except ValueError: pass
             else: raise AssertionError('accepted missing receipt')
-            assert digest(c)==after; print('clock',c.execute('select * from integration_clock').fetchall())
+            assert digest(c)==after; print('clock',c.execute('select * from explore_clock').fetchall())
         print('learning',c.execute('select * from integration_learning').fetchall()); assert_database_integrity(c)
     subprocess.run([sys.executable,str(restore),str(dest)],check=True)
 

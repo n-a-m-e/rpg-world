@@ -789,8 +789,9 @@ class EconomyProfiles(unittest.TestCase):
             report=json.loads((dest/'results.json').read_text())
             self.assertEqual(report['after']['hunger'],96);self.assertTrue(report['projection_only'])
             with sqlite3.connect(dest/'world.db') as c:
-                tick,snapshot,h=c.execute('select tick,snapshot,sha256 from integration_aevum').fetchone()
-                self.assertEqual(tick,302*48);self.assertEqual(sha(snapshot),h)
+                tick=c.execute('select tick from explore_clock').fetchone()[0]
+                snapshot=c.execute('select payload from explore_minds where actor=645').fetchone()[0]
+                self.assertEqual(tick,302*48)
                 self.assertEqual(json.loads(snapshot)['needs']['hunger'],80)
             self.assertEqual(source.read_bytes(),original)
 

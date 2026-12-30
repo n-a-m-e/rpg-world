@@ -53,3 +53,38 @@ class Quest:
     def summary(self):return {'state_hash':f'{self.day}:{self.status}:{self.cash}','hungry_npcs':2}
     def prices(self):return {'food':2}
     def audit(self):return {'fixture':True}
+
+
+def synthetic_espionage_source(d):
+    p=Path(d)/'aeon-test'/'engine';(p/'espionage').mkdir(parents=True);(p/'utils').mkdir()
+    (p/'utils'/'rng.py').write_text("""class RNG:
+ def __init__(self,seed):self.state=[seed]
+ def set_state(self,x):self.state=list(x)
+ def get_state(self):return self.state
+""")
+    (p/'espionage'/'system.py').write_text("""from types import SimpleNamespace as N
+class MissionType:GATHER_INTEL='gather'
+class EspionageSystem:
+ def __init__(self,rng):self.rng=rng;self.missions={}
+ @classmethod
+ def from_dict(cls,x):
+  s=cls(N());s.missions=x['missions'];return s
+ def to_dict(self):return {'missions':self.missions}
+ def recruit_spy(self,actor,name,current_tick):return N(spy_id=actor)
+ def assign_mission(self,spy,kind,**kw):
+  assert kind=='gather' and kw['target_location'] is None
+  self.missions['1']={**kw,'target_entity_id':None,'is_active':True,'ends_tick':kw['current_tick']+kw['duration_days']*86400};return N()
+ def update(self,elapsed,t):
+  assert elapsed==0
+  for m in self.missions.values():
+   if m['is_active'] and t>=m['current_tick']+m['duration_days']*86400:
+    m['is_active']=False
+    self.rng.state.append(1);return [1]
+  return []
+""")
+
+
+def seed_espionage(c,tick,snapshot,rng):
+    from rpg_world.information import advance_espionage
+    if not c.in_transaction:c.execute('begin')
+    advance_espionage(c,lambda mode,request:dict(snapshot=snapshot,rng=rng,results=[]),tick,7)

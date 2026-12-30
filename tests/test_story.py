@@ -115,8 +115,7 @@ class CouncilProfiles(unittest.TestCase):
     def test_completed_mission_evidence_gate(self):
         c=self.c
         c.executescript("""
-        create table integration_clock(day,tick);insert into integration_clock values(301,14450);
-        create table integration_aeon(tick,snapshot,sha256);
+        create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14450);
         create table integration_projection_registry(key,sha256);
         create table integration_receipts(event_key primary key,day,result);
         """)
@@ -126,8 +125,8 @@ class CouncilProfiles(unittest.TestCase):
         c.execute('insert into integration_projection_registry values(?,?)',('protected',sha(json.dumps(payload['protected'],sort_keys=True))))
         m={'is_active':False,'rewards':{'intel_gathered':True},'target_entity_id':None,'description':'Review claim 48'}
         def set_mission(m):
-            raw=json.dumps({'missions':{'1':m}});c.execute('delete from integration_aeon')
-            c.execute('insert into integration_aeon values(14450,?,?)',(raw,sha(raw)))
+            from tests.fixtures import seed_espionage
+            seed_espionage(c,14450,{'missions':{'1':m}},[7])
         set_mission(m);c.commit()
         def infer(w,actor,tick):
             self.assertEqual(tick,14450)
@@ -152,7 +151,7 @@ class CouncilProfiles(unittest.TestCase):
             c.execute('begin immediate');res=apply()
         self.assertFalse(res['sanction_applied']);self.assertEqual(res['claim'],48)
         self.assertEqual(c.execute('select event_key from integration_receipts').fetchone()[0],'mission-policy:1')
-        self.assertEqual(c.execute('select tick from integration_clock').fetchone()[0],14450)
+        self.assertEqual(c.execute('select tick from explore_clock').fetchone()[0],14450)
         self.assertEqual(c.execute('select count(*) from proposals').fetchone()[0],0)
 
     def test_isolated_worker_actual_cli_modes(self):
@@ -599,10 +598,10 @@ class DramaProfilesTest(unittest.TestCase):
 class LoomChecks(unittest.TestCase):
     def setUp(self):
         self.c=sqlite3.connect(':memory:'); self.addCleanup(self.c.close)
-        self.c.executescript('''create table integration_clock(day,tick); insert into integration_clock values(3,4);
+        self.c.executescript('''create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,148);
         create table actors(id,current_location_id); insert into actors values(142,9);
         create table integration_loom_checks(key text primary key,payload text);
-        create table integration_objective_decisions(tick,actor,payload); insert into integration_objective_decisions values(4,142,'{"selected":1}');
+        create table integration_objective_decisions(tick,actor,payload); insert into integration_objective_decisions values(148,142,'{"selected":1}');
         create table integration_map_objectives(map_id,actor,payload); insert into integration_map_objectives values(1,142,'{"status":"pending","claim":2,"coordinates":[1,2]}');
         create table actor_beliefs(actor_id,claim_id,stance); insert into actor_beliefs values(142,2,'accepts');''')
     def run_check(self,c,*args):
@@ -620,7 +619,7 @@ class LoomChecks(unittest.TestCase):
     def test_service_verify(self):
         import json
         x=self.run_check(self.c,142,'a',3,12); self.c.execute('insert into integration_loom_checks values(?,?)',('a',json.dumps(x)))
-        self.assertEqual([x],verify(self.c,self.run_check)); self.c.execute('update integration_clock set tick=5')
+        self.assertEqual([x],verify(self.c,self.run_check)); self.c.execute('update explore_clock set tick=149')
         with self.assertRaises(AssertionError): verify(self.c,self.run_check)
 
 # Identity review
@@ -649,7 +648,7 @@ class Recognizer:
 class SocialRefreshTests(unittest.TestCase):
  def test_projection_and_rollback(self):
   with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('create table relationships(actor_a_id,actor_b_id,stance); insert into relationships values(1,2,-20),(2,1,-20),(140,645,30); create table actors(id,current_location_id); insert into actors values(1,9),(2,9); create table integration_clock(day,tick); insert into integration_clock values(313,10); create table integration_checkpoint(payload); insert into integration_checkpoint values(\'{}\'); create table integration_projection_registry(key,sha256);')
+   c.executescript('create table relationships(actor_a_id,actor_b_id,stance); insert into relationships values(1,2,-20),(2,1,-20),(140,645,30); create table actors(id,current_location_id); insert into actors values(1,9),(2,9); create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15034); create table integration_checkpoint(payload); insert into integration_checkpoint values(\'{}\'); create table integration_projection_registry(key,sha256);')
    ns={'StoryRecognizer':Recognizer}; self.assertEqual(recognize(c,ns),[(1,2)])
    result=social_refresh(c,ns); self.assertEqual(result['local_rivalries'],[(1,2)])
    self.assertEqual(json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])['social_refresh_313']['day'],313)

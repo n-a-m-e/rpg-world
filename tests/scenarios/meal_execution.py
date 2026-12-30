@@ -7,8 +7,9 @@ from rpg_world.characters import (score_named_actions,
 from rpg_world.runtime import perceived_state
 from rpg_world.economy import dispatch_trade
 from tests.scenarios import preserve_database_path
-from rpg_world.state import assert_database_integrity
-from tests.scenarios import historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, persist_historical_aevum
+from rpg_world.state import assert_database_integrity, advance_subday_clock, actor_mind, persist_actor_mind, dump, exploration_time
+from rpg_world.information import read_espionage_state, advance_espionage
+from rpg_world.upstream import run_worker
 from rpg_world.characters import restore_memory
 from rpg_world.characters import persist_memory
 from rpg_world.state import backup, sha
@@ -21,9 +22,10 @@ def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
     receipt='family:15036'
     if has_integration_receipt(c,receipt):
         return None
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     assert tick==15036
-    actor,day,tick,ch,_=historical_aevum_snapshot(c,day,expected_tick=tick)
+    actor=645
+    ch=actor_mind(c,actor)
     before=ch['needs'].copy()
     name,loc=c.execute('select name,current_location_id from actors where id=?',(actor,)).fetchone()
     ch['name']=name
@@ -35,13 +37,15 @@ def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
     assert max(scores,key=scores.get)=='family'
     out,duration=resolve_family_activity(resolve,record_recent,ch,day,tick,require_same_day=True,quantized_duration=False)
     nt=tick+duration
-    c.execute('update integration_clock set tick=?',(nt,))
-    persist_historical_aevum(c,nt,ch)
+    assert advance_subday_clock(c,duration,expected_tick=tick)==nt
+    persist_actor_mind(c,actor,ch)
     if crash: os._exit(81)
-    _,snap,rng=historical_aeon_snapshot(c,expected_tick=tick)
-    x=aeon_worker(dict(snapshot=snap,rng=rng,tick=nt))
-    assert not x['results']
-    persist_historical_aeon(c,nt,x)
+    read_espionage_state(c,expected_tick=tick)
+    def progress(mode,payload):
+        result=aeon_worker(mode,payload)
+        assert not result['results']
+        return result
+    advance_espionage(c,progress,nt,7)
     result=dict(actor=actor,kin=[list(k) for k in kin],location=loc,scores=scores,before=before,
                 after=ch['needs'],tick_before=tick,tick_after=nt,outcome=out)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
@@ -55,7 +59,7 @@ def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
 
 def family_feedback(c,note_perception,NAc,Valence):
     """Learn from completed family activity, not from assumed reciprocal consent."""
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     a,b=645,140
     loc=c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]
@@ -90,8 +94,8 @@ def run_family(a,f,output):
     if a.profile=='family':
         from aevum.character.decision import score_self_directed_action,record_recent_action
         from aevum.axiom.resolution import resolve_self_directed_action
-        def worker(payload):
-            return json.loads(subprocess.check_output([sys.executable,str(a.aeon_worker.resolve())],input=json.dumps(payload),text=True))
+        def worker(mode,payload):
+            return run_worker(a.source_root.resolve(strict=True),mode,payload)
     else:
         from onesim.tom import note_perception
         from maxim.decisions.nac import NAc,Valence
@@ -203,14 +207,19 @@ def initialize_motivation(c):
     assert actor==645
     ch={'needs':{'hunger':80,'family_responsibility':50,'fatigue':60},'traits':{'rule_obedience':0},
         'activity_preferences':{'train':57,'family_duty':50},'recent_actions':[]}
-    blob=json.dumps(ch,sort_keys=True)
-    c.execute('create table integration_aevum(actor_id integer primary key references actors(id),day integer,tick integer,snapshot text,sha256 text)')
-    c.execute('insert into integration_aevum values(?,?,?,?,?)',(actor,day,day*48,blob,sha(blob)))
+    c.execute('create table if not exists explore_clock(id integer primary key check(id=1),tick integer not null)')
+    c.execute('insert or ignore into explore_clock values(1,?)',(day*48,))
+    assert c.execute('select tick from explore_clock').fetchone()[0]==day*48
+    c.execute('create table if not exists explore_minds(actor integer primary key references actors(id),payload text not null)')
+    c.execute('insert into explore_minds values(?,?)',(actor,dump(ch)))
 
 
 def project_motivation(c,score,awake_drift,sleep_recovery):
     day=c.execute('select day from integration_checkpoint').fetchone()[0]
-    actor,day,tick,ch,_=historical_aevum_snapshot(c,day,expected_tick=day*48)
+    actor=645
+    tick=c.execute('select tick from explore_clock').fetchone()[0]
+    assert tick==day*48
+    ch=actor_mind(c,actor)
     acts=[{'name':'contract','action_type':'train','satisfies':{'hunger':40}},
           {'name':'family','action_type':'family_duty','satisfies':{'family_responsibility':40}}]
     def scores(hour):return score_named_actions(score,ch,lambda:{'day':day,'hour':hour},acts)
@@ -285,7 +294,7 @@ def main():
  parser.add_argument('--source', type=Path, action='append', required=True, help='Pinned upstream import directory; repeat for each dependency')
  parser.add_argument('--initialize-from', type=Path)
  parser.add_argument('--output', type=Path, required=True)
- parser.add_argument('--aeon-worker', type=Path)
+ parser.add_argument('--source-root', type=Path, help='Reviewed upstream checkout root for isolated Aeon execution')
  parser.add_argument('--crash', action='store_true')
  parser.add_argument('--motivation-restore',action='store_true',help=argparse.SUPPRESS)
  a=parser.parse_args()
@@ -296,7 +305,7 @@ def main():
   return run_unified_food(a)
  if a.motivation_restore:parser.error('Motivation profile required')
  if a.crash and a.profile=='family-feedback': parser.error('Family feedback has no crash injection')
- if a.profile=='family' and (not a.aeon_worker or not a.aeon_worker.is_file()): parser.error('Existing Aeon worker required')
+ if a.profile=='family' and (not a.source_root or not a.source_root.is_dir()): parser.error('Existing upstream source root required')
  if any(not x.is_dir() for x in a.source): parser.error('Source directories must exist')
  f=a.database.resolve(); output=a.output.resolve()
  if output.exists() or output==f: parser.error('Output must be a new separate file')

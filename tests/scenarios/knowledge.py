@@ -10,12 +10,12 @@ from contextlib import closing
 from datetime import datetime,timedelta
 from types import SimpleNamespace as N
 from unittest.mock import patch
-from rpg_world.state import assert_database_integrity
+from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import sha, digest, backup
 from rpg_world.upstream import load_cartography_api as load_api,seeded_cartography
 from rpg_world.environment import actors_colocated,current_actor_location
 from rpg_world.information import carry_rumor,publish_rumor_claim
-from tests.scenarios import historical_aevum_snapshot
+from rpg_world.state import actor_mind, actor_mind_payload
 from rpg_world.environment import visible_path_objects
 from rpg_world.information import objective_actions,infer_map_verification
 from rpg_world.characters import weighted_expectation,report_preference_scores,native_decision_options,apply_native_decision
@@ -56,7 +56,7 @@ def apply_interior(c,ns):
 
 def apply_reports(c,belief,Rumor,sender=142,recipient=645):
  """Transmit only maps actually held by the co-located historical sender."""
- day,tick=c.execute('select day,tick from integration_clock').fetchone()
+ day,tick=exploration_time(c)
  assert sender!=recipient and actors_colocated(c,sender,recipient)
  location=current_actor_location(c,sender)
  out=[]
@@ -160,8 +160,8 @@ def apply_knowledge(c,split):
  assert c.execute('select * from integration_object_knowledge order by object_id').fetchall()==rows
  return len(rows),sorted(visited),total
 
-def derive_decision(c,score_self_directed_action):
- day,tick=c.execute('select day,tick from integration_clock').fetchone();actor,_,_,ch,h=historical_aevum_snapshot(c,day,expected_tick=tick)
+def derive_decision(c,score_self_directed_action,actor=645):
+ day,tick=exploration_time(c);ch=actor_mind(c,actor);h=sha(actor_mind_payload(c,actor))
  objectives=[{**json.loads(payload),'map':mid,'actor':actor} for mid,payload in c.execute('select map_id,payload from integration_map_objectives where actor=? order by map_id',(actor,))]
  actions=objective_actions(c,actor,objectives,name=lambda o:o['map'],preserve_order=True)
  scores={a['name']:score_self_directed_action(ch,{'day':day,'hour':tick%48/2},a) for a in actions};selected=max(scores,key=lambda k:scores[k]['score']);return dict(actor=actor,day=day,tick=tick,snapshot_hash=h,scores=scores,selected=selected)
@@ -170,7 +170,7 @@ def apply_decision(c,score_self_directed_action):
 
 def derive_map_objectives(c,api):
     """Accepted secondhand maps generate pending verification, not direct facts."""
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     out=[]
     for mid,actor,raw in c.execute('select id,actor,payload from integration_received_maps order by id'):
         d=json.loads(raw)
