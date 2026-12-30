@@ -118,8 +118,10 @@ def qualify(sources,opening,destination):
             assert_database_integrity(c)
             return digest(c)
         result=contest()
+        commit_world_tick(c)
         assert branch_world_tick(c,contention_commit,'specialist_contention_replay')==tick
         assert contest()==result
+        commit_world_tick(c)
         print('PASS actual simultaneous limited resource contention and deterministic actor ordering',result)
         # An urgent need arises during an eight-hour activity, not before it.
         assert branch_world_tick(c,opening_commit,'specialist_interruption')==tick
