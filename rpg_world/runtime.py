@@ -358,7 +358,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True)
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--choice');st.add_argument('--expected-tick',type=int)
+    st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--choice');st.add_argument('--expected-tick',type=int);st.add_argument('--expected-state')
     if default_layer=='scheduler':
         st.add_argument('--dc',type=int,default=12)
         probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
@@ -374,6 +374,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     a=p.parse_args(argv)
     if a.cmd=='step' and a.choice is not None and a.actor is None:p.error('--choice requires --actor')
     if a.cmd=='step' and a.expected_tick is not None and a.choice is None:p.error('--expected-tick requires --choice')
+    if a.cmd=='step' and a.expected_state is not None and a.choice is None:p.error('--expected-state requires --choice')
     def open_campaign():
         c=connect(a.db)
         if a.timeline:
@@ -409,8 +410,11 @@ def scheduler_cli(argv, factories, *, default_layer):
         with contextlib.closing(open_campaign()) as c:
             if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):
                 p.error('Actor is not in the scheduler roster')
+            c.execute('begin')
+            state=digest(c)
             decision=w.decide(c,a.actor)
-            print(dump({'actor':a.actor,'tick':decision['tick'],'actions':sorted(decision['scores'])}))
+            if digest(c)!=state:raise ValueError('Action discovery modified world state')
+            print(dump({'actor':a.actor,'tick':decision['tick'],'state':state,'actions':sorted(decision['scores'])}))
         return
     if a.cmd=='advance':
         with contextlib.closing(open_campaign()) as c:
@@ -444,6 +448,9 @@ def scheduler_cli(argv, factories, *, default_layer):
                     c.execute('SELECT * FROM dolt_log LIMIT 1').fetchone()
                 with c:
                     c.execute('begin immediate')
+                    if a.cmd=='step' and a.expected_state is not None:
+                        if not row(c,'select 1 from sched_actions where id=?',(action,)) and digest(c)!=a.expected_state:
+                            raise ValueError('World state changed; refresh available actions')
                     if a.cmd=='step' and a.expected_tick is not None:
                         if not row(c,'select 1 from sched_actions where id=?',(action,)) and w.clock(c)!=a.expected_tick:
                             raise ValueError('World tick changed; refresh available actions')

@@ -98,6 +98,20 @@ class SharedCLITests(unittest.TestCase):
                          [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
 
+    def test_same_tick_state_change_rejects_player_choice(self):
+        with connect(self.db) as c:
+            c.execute('create table sched_actions(id text primary key)')
+            c.execute('create table world_marker(value integer)')
+            c.execute('insert into world_marker values(1)')
+            before=digest(c)
+            c.execute('update world_marker set value=2')
+            current=digest(c)
+        with self.assertRaisesRegex(ValueError,'World state changed'):
+            self.invoke('news',['step','stale','--actor','142','--choice','sleep','--expected-state',before])
+        with connect(self.db) as c:
+            self.assertEqual(digest(c),current)
+        self.assertEqual(self.invoke('news',['step','fresh','--actor','142','--choice','sleep','--expected-state',current])[0]['choice'],'sleep')
+
     def test_stale_player_choice_rejected(self):
         with connect(self.db) as c:
             c.execute('create table sched_actions(id text primary key)')
