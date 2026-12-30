@@ -140,6 +140,38 @@ def qualify(sources,opening,destination):
         assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='running'",(actors[1],))==1
         assert_database_integrity(c)
         print('PASS urgent hunger interrupts only affected activity while peer continues sleeping')
+        commit_world_tick(c)
+        # Native personal food is not a commercial stock projection. Both
+        # actors have the same feasible personal consumption mechanism.
+        assert branch_world_tick(c,opening_commit,'specialist_personal_food')==tick
+        c.execute('begin immediate')
+        apples={}
+        for actor in actors:
+            c.execute('delete from sched_accounts where actor=?',(actor,))
+            apples[actor]=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,acquired_day)
+                values(?,?,?,'food',1,?)""",(actor,actor,'Apple',day)).lastrowid
+            mind=actor_mind(c,actor);mind['needs'].update(hunger=99,fatigue=0)
+            persist_actor_mind(c,actor,mind)
+        before=digest(c)
+        for a,b in (actors,actors[::-1]):
+            assert f'eat:{apples[a]}' in scheduler.decide(c,a)['scores']
+            assert f'eat:{apples[b]}' not in scheduler.decide(c,a)['scores']
+            assert apples[a] in [item['id'] for item in scheduler.native_view(c,a)['possessions']]
+            assert apples[b] not in [item['id'] for item in scheduler.native_view(c,a)['possessions']]
+        assert digest(c)==before
+        scheduler.instruct(c,'eat-an-apple',actors[0],f'eat:{apples[actors[0]]}',8,priority=100)
+        # Other actor independently decides to eat, even without an instruction.
+        c.commit()
+        for _ in range(2):
+            c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        for actor in actors:
+            assert val(c,'select quantity from possessions where id=?',(apples[actor],))==0
+            assert val(c,'select status from possessions where id=?',(apples[actor],))=='consumed'
+            assert val(c,"select count(*) from sched_activities where actor=? and kind=? and status='completed'",
+                       (actor,f'eat:{apples[actor]}'))==1
+        assert_database_integrity(c)
+        print('PASS two equivalent characters eat only their own native possessions autonomously or by instruction')
+
 
 
 if __name__=='__main__':

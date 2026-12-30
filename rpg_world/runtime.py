@@ -73,7 +73,8 @@ def urgent_choice(decision):
     access to food or money. Other species/needs require their own parameters.
     """
     if decision.get('needs',{}).get('hunger',0)<100:return None
-    return next((k for k in ('meal','market:delivery','aid:collect') if k in decision['scores']),None)
+    owned=sorted(k for k in decision['scores'] if k.startswith('eat:'))
+    return next(iter(owned),None) or next((k for k in ('meal','market:delivery','aid:collect') if k in decision['scores']),None)
 
 
 def instruction_selection(c, actor, tick, candidates):
@@ -316,6 +317,8 @@ class InstructionOperations:
                 own=envelope['actor']
                 result['self_state']={k:own.get(k) for k in ('id','name','subtype','current_location_id','current_name','home_name','status')}
                 result['resources']=envelope['resources']
+                result['possessions']=[dict(r) for r in c.execute("""select id,name,item_type,quantity from possessions
+                    where holder_actor_id=? and status='held' order by id""",(actor,))]
                 result['goals']=[{k:g.get(k) for k in ('id','description','priority','progress','status','target_day')} for g in envelope['goals']]
                 result['beliefs']=[{k:b.get(k) for k in ('claim_id','proposition_text','stance','confidence','updated_day')} |
                     {'known_evidence':[{k:e.get(k) for k in ('id','summary','evidence_kind','reliability','polarity','access_kind')} for e in b['evidence']]}
@@ -453,6 +456,7 @@ class Scheduler(Loop,InstructionOperations):
             action=f'frontier:{tick}:{actor}'
             actor,d,_,selected=self.register_action(c,action,actor,12)
             if selected in ('sleep','family'):duration=self.waking_duration(c,actor,selected)
+            elif selected.startswith('eat:'):duration=self.waking_duration(c,actor,'eat')
             elif selected in ('idle','market:bid','market:delivery','aid:collect','travel:cancel') or selected.startswith(('work:','social:','news:exchange:')):duration=1
             elif selected=='meal':duration=len(d['meal']['steps'])
             else:raise ValueError(f'Activity {selected} has not been converted to frontier scheduling')
@@ -485,6 +489,8 @@ class Scheduler(Loop,InstructionOperations):
                     if not same_meal_intention(d,fresh):
                         outcome={'status':'invalidated','reason':'meal plan changed before completion'}
                     else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
+                elif kind.startswith('eat:'):
+                    outcome=self.consume_possession(c,action,actor,int(kind.split(':',1)[1]),now-start)
                 elif kind=='family':
                     kin=self.partners(c,actor)
                     if not kin:outcome={'status':'invalidated','reason':'kin no longer colocated'}
@@ -565,6 +571,10 @@ class Scheduler(Loop,InstructionOperations):
         if family and ch['needs']['family_responsibility']>=10:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
         acc=self.accounts(c);meal=self.meal_view(c,actor,acc)
         if meal and ch['needs']['hunger']>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
+        if ch['needs']['hunger']>=15:
+            for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
+                    and item_type='food' and quantity>=1 order by id""",(actor,)):
+                actions.append(dict(name=f'eat:{item}',action_type='eat',satisfies={'hunger':self.recovery['consume'][1]}))
         # Restore learned action preference from the SAME actor's Maxim memory.
         prefs=dict(ch.get('activity_preferences',{}));n=read_actor_memory(self,c,actor)
         if n is not None:
@@ -583,6 +593,19 @@ class Scheduler(Loop,InstructionOperations):
         return dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
+    def consume_possession(self,c,action,actor,item,duration):
+        """Eat one portion of held native food without inventing an enterprise."""
+        food=row(c,"""select name,quantity from possessions where id=? and holder_actor_id=?
+            and status='held' and item_type='food' and quantity>=1""",(item,actor))
+        if food is None:return {'status':'invalidated','reason':'food is no longer held or edible'}
+        changed=c.execute("""update possessions set quantity=quantity-1,
+            status=case when quantity=1 then 'consumed' else 'held' end
+            where id=? and holder_actor_id=? and status='held' and item_type='food' and quantity>=1""",(item,actor))
+        if changed.rowcount!=1:raise ValueError('Native possession changed during consumption')
+        self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
+        return {'status':'completed','possession':item,'food':food[0],'food_consumed':1,
+                'learning':self.learn(c,action,actor,'food:consumed')}
+
     def meal(self,c,action,actor,decision,*,advance_clock=True):
         acc=self.accounts(c);me=acc[actor];loc=decision['location'];seller,view,plan=self.meal_view(c,actor,acc)
         assert plan==decision['meal'] and seller==decision['meal_seller']
@@ -679,7 +702,7 @@ class Scheduler(Loop,InstructionOperations):
         d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
         def supported(key):
             return (key in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel')
-                    or key.startswith(('verify:','survey:','work:','social:','news:exchange:')))
+                    or key.startswith(('eat:','verify:','survey:','work:','social:','news:exchange:')))
         instruction=None
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
