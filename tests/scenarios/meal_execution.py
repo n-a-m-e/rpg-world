@@ -8,10 +8,11 @@ from rpg_world.runtime import perceived_state
 from rpg_world.economy import dispatch_trade,native_offer_trade
 from tests.scenarios import preserve_database_path
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import historical_aevum_snapshot,historical_aeon_snapshot,persist_historical_aeon,persist_historical_aevum
+from tests.scenarios import historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, persist_historical_aevum
 from rpg_world.characters import restore_memory
-from rpg_world.characters import persist_memory
-from rpg_world.state import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, backup, sha, verify_projection_registry, verify_checkpoint
+from tests.scenarios import persist_fixture_memory
+from rpg_world.state import backup, sha
+from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, verify_projection_registry, verify_checkpoint
 import argparse, os, sys, sqlite3, json, pickle, tempfile
 from pathlib import Path
 from dataclasses import asdict
@@ -80,7 +81,7 @@ def family_feedback(c,note_perception,NAc,Valence):
         clock=json.loads(old)['saved_at']+10800
         v=learn_historical_activity(n,m,signature='family:140',outcome='duty_completed',valence=Valence.POSITIVE,
                                     clock=clock,delay=10800,stamp_link=True)
-        persist_memory(c,a,m.read_bytes(),historical=True,mode='update')
+        persist_fixture_memory(c,a,m.read_bytes(),mode='update')
     result=dict(day=day,tick=tick,perceptions=perceptions,expectation=v,actor=a,spouse=b,location=loc)
     s['family_social_feedback']=result
     verify_projection_registry(c,s)
@@ -394,7 +395,7 @@ def main():
     n=NAc();n.load(str(mf),apply_decay=False)
     learn=learn_historical_activity(n,mf,signature='meal:645',outcome='prepared',valence=Valence.POSITIVE,
                                     clock=clock,stamp_link=a.profile!='feed')
-    b=mf.read_bytes();persist_memory(c,645,b,historical=True,mode='update')
+    b=mf.read_bytes();persist_fixture_memory(c,645,b,mode='update')
    result=dict(day=d,actor=actor,stock_before=before,stock_after=stock(),needs=ch['needs'],plan=plan,learning=learn)
    s=json.loads(raw)
    if learned:

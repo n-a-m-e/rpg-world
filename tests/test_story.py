@@ -20,7 +20,7 @@ from io import StringIO
 from tests.scenarios.social import rivalry,political,cooperation,invitation
 from tests.fixtures import Memory
 from tests.scenarios.social import causal,character_plan,feedback,manor_projection,stack
-from rpg_world.characters import historical_drama_recognition
+from tests.scenarios import historical_drama_recognition
 from tests.scenarios.expedition import resolve, apply, verify
 from tests.scenarios.expedition import identity_review
 from contextlib import closing
@@ -181,6 +181,33 @@ def tally(world,institution,proposal):
  assert institution.rules=={'decision_rule':'majority'}
  return 'adopted' if list(proposal.votes.values()).count('yes')>=2 else 'rejected'
 """)
+            (p/'Adventure-fixed').mkdir()
+            (p/'Adventure-fixed/items.py').touch()
+            (p/'Adventure-fixed/entities.py').write_text("""
+from types import SimpleNamespace as N
+def get_map_value(self,level):
+ assert self.world_size==100
+ return level*2
+def create_map(self,room,cartography_lvl):
+ assert room.name=='Manor'
+ return type('Map',(),dict(gx=room.gx,gy=room.gy,value=self.get_map_value(cartography_lvl)))()
+""")
+            (p/'voidnodes-fixed/engine').mkdir(parents=True)
+            (p/'voidnodes-fixed/engine/__init__.py').touch()
+            (p/'voidnodes-fixed/engine/social.py').write_text("""
+def _load_encounters():
+ return {'ignored':{'type':'dialogue'},'mediation':{'type':'challenge','steps':['speak']}}
+def create_encounter_state(key,encounter,partner,partner_name):
+ assert (key,partner,partner_name)==('mediation','140','Reeve')
+ return {'step_results':[]}
+def resolve_challenge_step(game,state,action):
+ assert action=='attempt'
+ char=game.current_character()
+ assert char.name=='Investigator'
+ state['step_results'].append(char.get_skill('diplomacy'))
+def get_challenge_resolution(state):
+ return 'success'
+""")
             def run(*args):
                 x=subprocess.run([*scenario_command('exploration_worker'),*args,'--source-root',str(p)],capture_output=True,text=True)
                 self.assertEqual(x.returncode,0,x.stderr);return json.loads(x.stdout)
@@ -188,6 +215,9 @@ def tally(world,institution,proposal):
             self.assertEqual(run('spy','1','--spy-profile','council')['actor'],142)
             self.assertEqual(run('vote','142','645','140','yes','yes','no'),'adopted')
             self.assertEqual(run('vote','142','645','140','no','yes','no'),'rejected')
+            self.assertEqual(run('map','5'),dict(recorded=[20,30],correct=True,value=10))
+            self.assertEqual(run('social','6'),dict(encounter='mediation',steps=[6],resolution='success'))
+
 
 
 class ExpeditionMemory:

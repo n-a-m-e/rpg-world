@@ -407,17 +407,6 @@ def present_joint_invitation(c,opportunity,actor,partner,*,quantity,good,reward_
 
 
 
-def historical_social_projection(c,recognizer):
-    """Read the historical all-actor relationship view, with directed asymmetry."""
-    from .characters import legacy_relationship_projection
-    from .environment import colocated_pairs
-    people,rows=legacy_relationship_projection(c,all_actors=True,ordered=True)
-    rec=recognizer(N(town=N(residents=list(people.values()))))
-    pairs=sorted({tuple(sorted(x.id for x in e.subjects)) for e in rec._excavate_rivalries()})
-    asym=sorted({tuple(x.id for x in e.subjects) for e in rec._excavate_asymmetric_friendships()})
-    return dict(rivalries=pairs,asymmetric_friendships=asym,
-                local_rivalries=colocated_pairs(c,pairs),
-                relationship_hash=sha(json.dumps(rows)))
 
 
 def social_interaction_candidates(c,projection,tick):

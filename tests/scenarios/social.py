@@ -13,7 +13,8 @@ import random
 import subprocess
 from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup
-from rpg_world.characters import historical_drama_recognition,social_character,social_tradeoff,observe_result
+from rpg_world.characters import social_character, social_tradeoff, observe_result
+from tests.scenarios import historical_drama_recognition
 from rpg_world.story import (manor_report_projection,manor_policy_snapshot,apply_manor_policy,
     apply_mediation_relationship_effects,present_joint_invitation)
 from rpg_world.information import observe_testimony,carry_rumor
@@ -29,7 +30,8 @@ from tests.scenarios.economic_feedback import accept_caravan
 from rpg_world.supply import eligible_caravan_contracts as eligible_contracts
 import tempfile
 from rpg_world.state import digest, sha
-from rpg_world.characters import restore_memory,persist_memory,observe_memory_snapshot
+from rpg_world.characters import restore_memory, observe_memory_snapshot
+from tests.scenarios import persist_fixture_memory
 
 # Drama profiles
 def worker_call(worker,source_root,mode,value):
@@ -237,7 +239,7 @@ def drama_profiles_main():
         from maxim.decisions.causal_link import Valence
     if profile in ('stack','causal','rivalry'):
         from engine import relationships
-        recognizer=load_story_recognizer(args.recognizer,legacy=True)
+        recognizer=load_story_recognizer(args.recognizer)
         recognize=lambda c:historical_drama_recognition(c,recognizer)
     if profile in ('stack','causal'):
         from engine import belief
@@ -306,12 +308,14 @@ def drama_profiles_main():
 def social_interaction_main():
     import sys as _sys
     from pathlib import Path as _Path
-    from rpg_world.characters import score_named_actions,historical_drama_recognition,observe_result
+    from rpg_world.characters import score_named_actions, observe_result
+    from tests.scenarios import historical_drama_recognition
     from rpg_world.environment import actors_colocated
     from rpg_world.story import apply_mediation_relationship_effects
     from rpg_world.upstream import load_story_recognizer,run_worker
-    from rpg_world.characters import persist_memory
-    from rpg_world.state import record_integration_receipt, persist_checkpoint_payload, backup, sha, verify_projection_registry, verify_checkpoint
+    from tests.scenarios import persist_fixture_memory
+    from rpg_world.state import backup, sha
+    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry, verify_checkpoint
     import sys, os, json, sqlite3, subprocess, hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -330,7 +334,7 @@ def social_interaction_main():
     from engine import db, simulation, relationships
     from maxim.decisions.nac import NAc, Valence
     from aevum.character.decision import score_self_directed_action
-    recognizer=load_story_recognizer(r/'retest/src/talktown-master/drama.py',legacy=True)
+    recognizer=load_story_recognizer(r/'retest/src/talktown-master/drama.py')
 
     def recognize(c):
         result=historical_drama_recognition(c,recognizer,methods=('_excavate_rivalries',))
@@ -361,7 +365,8 @@ def social_interaction_main():
             acts = [{'name': 'resolve', 'action_type': 'socialize', 'satisfies': {'connection': 40}}, {'name': 'family', 'action_type': 'family_duty', 'satisfies': {'family_responsibility': 40}}]
             scores = score_named_actions(score_self_directed_action, char, lambda: {'day': d, 'hour': 10}, acts)
             assert max(scores, key=scores.get) == 'resolve'
-            social = run_worker(r/'retest/src','historical_exploration',dict(mode='social',value=str(skill)))
+            from tests.scenarios.movement import exploration_probe
+            social = exploration_probe(r/'retest/src','social',str(skill))
             success = social['resolution'][0] == 'full_success'
             eid = simulation.log_event(c, simulation.SimEvent(d, 'rivalry_resolution', 'rivalry_resolution', json.dumps(social), source_actor_id=a, visibility='private'))
             record_integration_receipt(c,f'rivalry:{a}:{b}:{d}',d,'rivalry_resolution')
@@ -378,7 +383,7 @@ def social_interaction_main():
                 mem = (p / f'{skill}.json').read_bytes()
                 c.execute('create table if not exists integration_actor_memory(actor_id integer primary key references actors(id), memory blob, sha256 text)')
                 assert a != 142
-                persist_memory(c,a,mem,historical=True,mode='replace')
+                persist_fixture_memory(c,a,mem,mode='replace')
                 result = dict(skill=skill, day=d, pair=pair, location=loc(a), scores=scores, social=social, before=len(before), after=len(after), resolved=sorted(before - after), expectation=v)
                 s['current_projection']['political'] = {'rivalries': sorted(after), 'last_encounter': result}
             else:
@@ -387,7 +392,7 @@ def social_interaction_main():
                 mem = (p / f'{skill}.json').read_bytes()
                 c.execute('create table if not exists integration_actor_memory(actor_id integer primary key references actors(id), memory blob, sha256 text)')
                 assert a != 142
-                persist_memory(c,a,mem,historical=True,mode='insert')
+                persist_fixture_memory(c,a,mem,mode='insert')
                 result = dict(skill=skill, day=d, pair=pair, location=loc(a), scores=scores, social=social, before=len(before), after=len(after), resolved=sorted(before - after), expectation=v)
                 s['social'] = result
             persist_checkpoint_payload(c,s,checkpoint_id=1)
@@ -628,7 +633,7 @@ def learn(c,receipt,profile,NAc,Valence):
         blob=m.read_bytes()
         if profile=='exploration':
             z=NAc(); z.load(str(m),apply_decay=False); assert z.get_links_for_event(key)[0].predicted_value==v
-    h=persist_memory(c,actor,blob,historical=True,mode='upsert' if profile=='exploration' else 'update')
+    h=persist_fixture_memory(c,actor,blob,mode='upsert' if profile=='exploration' else 'update')
     c.execute('insert into integration_learning values(?,?,?,?,?)',(receipt,actor,tick,v,h)); return True
 
 

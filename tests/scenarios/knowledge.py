@@ -15,7 +15,7 @@ from rpg_world.state import sha, digest, backup
 from rpg_world.upstream import load_cartography_api as load_api,seeded_cartography
 from rpg_world.environment import actors_colocated,current_actor_location
 from rpg_world.information import carry_rumor,publish_rumor_claim
-from rpg_world.state import historical_aevum_snapshot
+from tests.scenarios import historical_aevum_snapshot
 from rpg_world.environment import visible_path_objects
 from rpg_world.information import objective_actions,infer_map_verification
 from rpg_world.characters import weighted_expectation,report_preference_scores,native_decision_options,apply_native_decision

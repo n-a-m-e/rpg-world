@@ -182,8 +182,8 @@ class InformationAudit(unittest.TestCase):
         def infer(w,a,t):
             return [N(fact_id=r.conclusion) for r in w.inference_rules.values() if r.premises<=w.player_known_facts]
         api=N(build_demo_world=lambda:N(player_id=1),Fact=N,FactInferenceRule=N,MysteryGraph=N(infer_events=infer))
-        self.assertEqual(information.witness_inference(api,'report',100),['followup'])
-        self.assertEqual(information.witness_inference(api,'report',100,identity_verified=True),[])
+        self.assertEqual(information.anonymous_report_inference(api,'report',100),['followup'])
+        self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True),[])
         self.assertEqual(information.anonymous_report_inference(api,'report',100,identity_verified=True,historical_unused_culprit_rule=True),[])
         with connect(':memory:') as c:
             c.executescript('create table actors(id,current_location_id);insert into actors values(1,5),(2,6);create table locations(id,name);insert into locations values(5,"home")')

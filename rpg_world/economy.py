@@ -76,17 +76,6 @@ def verify_procurement_ledger(after, ledger, asset_type, enterprises):
                              for k in ('coin', 'food')} for i in enterprises}
 
 
-def load_historical_board(c, expected_day):
-    """Restore a trusted legacy Questless snapshot after hash/calendar validation."""
-    import pickle
-    rows=c.execute('select * from integration_questless').fetchall()
-    if len(rows)!=1:raise ValueError('Expected one historical board snapshot')
-    day,blob,checksum=rows[0]
-    if day!=expected_day:raise ValueError('Historical board calendar differs')
-    if sha(blob)!=checksum:raise ValueError('Historical board checksum differs')
-    return pickle.loads(blob),len(blob)
-
-
 def fulfil_historical_procurement(world, board, contract, actor, check_board):
     """Fulfil an accepted specialist contract and validate its board.
 
@@ -117,10 +106,6 @@ def dispatch_trade(c,merchant,buyer,offer,quantity,*,metadata=_NO_TRADE_METADATA
     if require_local:assert shipment is None
     if require_fulfilled:assert val(c,'select status from merchant_trade_contracts where id=?',(cid,))=='fulfilled'
     return cid
-
-
-def settle_native_trade(c, merchant, buyer, offer, quantity, metadata):
-    return dispatch_trade(c,merchant,buyer,offer,quantity,metadata=metadata)
 
 
 def offer_and_dispatch_trade(c,merchant,seller,buyer,stock,quantity,unit_price,*,offer_metadata=None,
@@ -517,7 +502,7 @@ def council_settlement(c,merchant,ledger_type,asset_type,worker,day,key,seller,b
     cid=None
     if vote=='adopted' and qty:
         project_ledger_purchase(ledger,asset_type,str(buyer),str(seller),qty,qty*price,tick=day,reason=key)
-        cid=settle_native_trade(c,merchant,buyer,offer,qty,{'council_receipt':key})
+        cid=dispatch_trade(c,merchant,buyer,offer,qty,metadata={'council_receipt':key})
         if after_trade is not None:after_trade(cid)
     after=balances()
     verify_procurement_ledger(after,ledger,asset_type,ids)
@@ -757,26 +742,6 @@ def historical_procurement_observation(w, board, tracker, npc, ids, price, tick,
     for n in npc:n.history.append(N(unmet={Asset.FOOD:gap if n.id==ids[1] else 0},unfilled={Asset.FOOD:unfilled if n.id==ids[1] else 0},unaffordable={},produced={},idle=0))
     stat=historical_market_stat(Asset,price,unfilled);w.stats=w.stats[:tick]+[stat]
     return asdict(refresh_need_contracts(w,tracker,board,ContractTickReport,check_board))
-
-
-def __getattr__(name):
-    # Historical callers may still import these supply symbols from economy.
-    if name in ('RegionalSupplyOperations','SUPPLY_PARENT','SUPPLY_SCHEMA','reconcile_supply_shipments'):
-        from . import supply
-        return getattr(supply,name)
-    raise AttributeError(name)
-
-
-def persist_historical_board(c,day,snapshot,*,mode):
-    """Serialize the trusted legacy board tuple and checksum at the native day."""
-    import pickle
-    blob=pickle.dumps(snapshot,protocol=4)
-    if mode=='insert':
-        c.execute('insert into integration_questless values(?,?,?)',(day,blob,sha(blob)))
-    elif mode=='replace':
-        c.execute('update integration_questless set day=?,snapshot=?,sha256=?',(day,blob,sha(blob)))
-    else:raise ValueError('Unknown board snapshot mode')
-    return len(blob)
 
 
 def local_stock_projection(economy_type,actor,location,key,quantity,*,resource='food'):

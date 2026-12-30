@@ -6,18 +6,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command, preserve_database_path
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import persist_checkpoint_payload, backup, sha, verify_projection_registry, has_integration_receipt, record_integration_receipt
+from rpg_world.state import backup, sha
+from tests.scenarios import persist_checkpoint_payload, verify_projection_registry, has_integration_receipt, record_integration_receipt
 import sqlite3, json, glob, subprocess
-from rpg_world.characters import (historical_drama_recognition,validate_legacy_memories,resave_memory_at_clock,apply_daily_need_cycle)
-from rpg_world.story import historical_social_projection as social_projection,social_interaction_candidates
+from rpg_world.characters import validate_legacy_memories, resave_memory_at_clock, apply_daily_need_cycle
+from tests.scenarios import historical_drama_recognition
+from rpg_world.story import social_interaction_candidates
+from tests.scenarios import historical_social_projection as social_projection
 from rpg_world.environment import colocated_pairs,note_local_actor,actors_colocated
 from rpg_world.runtime import perceived_state
 from rpg_world.information import prepare_pending_investigation,verify_pending_mission
 from rpg_world.upstream import load_story_recognizer
-from rpg_world.state import (register_historical_projections,install_historical_clock,historical_mission_snapshot,
-    historical_aeon_snapshot,persist_pending_mission,initialize_historical_mission_rng,synchronize_historical_mission_clock,
-    historical_popsim_snapshot,historical_aevum_snapshot,persist_historical_aevum,persist_historical_popsim)
-from rpg_world.economy import load_historical_board,persist_historical_board,expire_reservations
+from tests.scenarios import register_historical_projections, install_historical_clock, historical_mission_snapshot, historical_aeon_snapshot, persist_pending_mission, initialize_historical_mission_rng, synchronize_historical_mission_clock, historical_popsim_snapshot, historical_aevum_snapshot, persist_historical_aevum, persist_historical_popsim
+from rpg_world.economy import expire_reservations
+from tests.scenarios import load_historical_board, persist_historical_board
 from rpg_world.supply import historical_daily_need_projection
 
 # Cross refresh
@@ -92,7 +94,7 @@ def verify_social_projection(c,recognizer,profile):
 
 
 def load_social_recognizer(path):
-    return load_story_recognizer(path,legacy=True)
+    return load_story_recognizer(path)
 
 
 def run_social_projection(a,r,restore):
@@ -128,7 +130,8 @@ def unified_refresh(c, simulation, health, NAc, BoundedPlanner, PerceivedState, 
 def unified_clock(c, simulation, health, NAc):
  import tempfile
  from rpg_world.characters import restore_memory, learning_clock
- from rpg_world.state import verify_checkpoint, advance_native_day
+ from rpg_world.state import advance_native_day
+ from tests.scenarios import verify_checkpoint
  d,s,b=verify_checkpoint(c,simulation.current_day(c))
  t=json.loads(b)['saved_at']+86400
  advance_native_day(simulation,c,d+1)
@@ -458,11 +461,13 @@ def cross_refresh_main():
 def daily_progression_main():
     import sys as _sys
     from pathlib import Path as _Path
-    from rpg_world.economy import procurement_balances,load_historical_board,expire_reservations,persist_historical_board
+    from rpg_world.economy import procurement_balances, expire_reservations
+    from tests.scenarios import load_historical_board, persist_historical_board
     from rpg_world.supply import historical_daily_need_projection
-    from rpg_world.upstream import historical_aeon_worker
+    from tests.scenarios import historical_aeon_worker
     from rpg_world.characters import restore_memory,apply_daily_need_cycle
-    from rpg_world.state import advance_native_day, persist_checkpoint_payload, backup, sha, verify_projection_registry,historical_popsim_snapshot,historical_aevum_snapshot,historical_aeon_snapshot,persist_historical_aeon,persist_historical_popsim,persist_historical_aevum
+    from rpg_world.state import advance_native_day, backup, sha
+    from tests.scenarios import persist_checkpoint_payload, verify_projection_registry, historical_popsim_snapshot, historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, persist_historical_popsim, persist_historical_aevum
     import sys,sqlite3,json,pickle,hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -543,9 +548,11 @@ def restore_checkpoint_main():
     from pathlib import Path as _Path
     from rpg_world.characters import score_named_actions
     from rpg_world.characters import restore_memory
-    from rpg_world.state import sha, verify_checkpoint, digest,historical_popsim_snapshot,historical_aevum_snapshot,historical_aeon_snapshot
-    from rpg_world.upstream import historical_aeon_worker
-    from rpg_world.economy import load_historical_board, procurement_balances
+    from rpg_world.state import sha, digest
+    from tests.scenarios import verify_checkpoint, historical_popsim_snapshot, historical_aevum_snapshot, historical_aeon_snapshot
+    from tests.scenarios import historical_aeon_worker
+    from rpg_world.economy import procurement_balances
+    from tests.scenarios import load_historical_board
     from rpg_world.upstream import plan_source
     from contextlib import closing
     import sys,sqlite3,pickle,hashlib,json,tempfile

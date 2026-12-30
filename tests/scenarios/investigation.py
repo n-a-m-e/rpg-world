@@ -5,9 +5,10 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command, preserve_database_path
+from tests.scenarios import historical_mission_snapshot
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import (record_integration_receipt,persist_checkpoint_payload,backup,sha,verify_projection_registry,
-    advance_historical_subday,historical_aevum_snapshot,persist_historical_aevum,database_integrity_report)
+from rpg_world.state import backup, sha, database_integrity_report
+from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry, advance_historical_subday, historical_aevum_snapshot, persist_historical_aevum
 from rpg_world.environment import current_actor_location,note_local_actor
 from rpg_world.runtime import perceived_state
 from rpg_world.information import (anonymous_native_account,note_anonymous_observation,
@@ -20,7 +21,7 @@ from rpg_world.characters import (observe_historical_search as learn,social_char
     social_option_scores,local_informant_scores,observe_result)
 from rpg_world.information import publish_location_lead, observed_injury_inference, search_replan
 from rpg_world.environment import current_actor_location as location, actor_present_at, start_report_guided_travel, advance_until_actor_location
-from rpg_world.state import verify_checkpoint
+from tests.scenarios import verify_checkpoint
 from contextlib import closing
 from rpg_world.characters import disclosure_scores, observe_historical_search
 
@@ -198,7 +199,7 @@ def mission_policy(c,simulation,build_demo_world,Fact,FactInferenceRule,MysteryG
     day,tick=c.execute('select day,tick from integration_clock').fetchone()
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     old=s['day306_projection']['followup_inference']
-    completed_anonymous_mission(c,tick,1,old['claim'],old['identity_verified'])
+    completed_anonymous_mission(historical_mission_snapshot(c,expected_tick=tick)[1],1,old['claim'],old['identity_verified'])
     assert day==simulation.current_day(c)
     api=N(build_demo_world=build_demo_world,Fact=Fact,FactInferenceRule=FactInferenceRule,MysteryGraph=MysteryGraph)
     inferred=mission_identity_review(api,tick)

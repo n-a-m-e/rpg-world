@@ -11,6 +11,7 @@ from rpg_world.characters import learning_clock
 from rpg_world.characters import preparation_scores
 import sqlite3
 from rpg_world.characters import persist_memory
+from tests.scenarios import persist_fixture_memory
 from rpg_world.state import sha
 import tempfile
 from pathlib import Path
@@ -155,16 +156,18 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(c.execute('select memory from explore_memory where actor=1').fetchone(),(b'a',))
     def test_historical_modes(self):
         c=self.c
-        persist_memory(c,1,b'a',historical=True,mode='insert')
+        persist_fixture_memory(c,1,b'a',mode='insert')
         with self.assertRaises(sqlite3.IntegrityError):
-            persist_memory(c,1,b'b',historical=True,mode='insert')
-        persist_memory(c,1,b'b',historical=True,mode='replace')
-        persist_memory(c,1,b'c',historical=True,mode='update')
-        persist_memory(c,2,b'd',historical=True,mode='update')
+            persist_fixture_memory(c,1,b'b',mode='insert')
+        persist_fixture_memory(c,1,b'b',mode='replace')
+        persist_fixture_memory(c,1,b'c',mode='update')
+        persist_fixture_memory(c,2,b'd',mode='update')
         self.assertEqual(c.execute('select * from integration_actor_memory').fetchall(),[(1,b'c',sha(b'c'))])
     def test_invalid_mode(self):
-        with self.assertRaises(ValueError):
+        before=list(self.c.iterdump())
+        with self.assertRaises(TypeError):
             persist_memory(self.c,1,b'a',mode='replace')
+        self.assertEqual(list(self.c.iterdump()),before)
 
 # Memory restore
 class RestoreMemory:

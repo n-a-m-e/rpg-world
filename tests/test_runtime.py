@@ -22,27 +22,31 @@ from tempfile import TemporaryDirectory
 from rpg_world.characters import native_decision_options,apply_tracked_decision,tracked_social_outcomes,apply_daily_need_cycle
 from rpg_world.environment import actors_colocated,start_report_guided_travel
 from rpg_world.information import objective_actions,publish_rumor_claim
-from rpg_world.state import (sha,historical_popsim_snapshot,historical_aevum_snapshot,
-    historical_aeon_snapshot,persist_historical_aeon,database_digest)
+from rpg_world.state import sha
+from tests.scenarios import historical_popsim_snapshot, historical_aevum_snapshot, historical_aeon_snapshot, persist_historical_aeon, database_digest
+from tests.scenarios import historical_mission_snapshot
 from rpg_world.story import apply_mediation_relationship_effects
 from rpg_world.supply import historical_daily_need_projection
-from rpg_world.upstream import seeded_cartography,historical_aeon_worker
+from rpg_world.upstream import seeded_cartography
+from tests.scenarios import historical_aeon_worker
 from dataclasses import dataclass
 from rpg_world import upstream
 from rpg_world.characters import capacity_check,loom_state,roll_in_state
-from rpg_world.economy import load_historical_board,persist_historical_board,local_stock_projection
+from rpg_world.economy import local_stock_projection
+from tests.scenarios import load_historical_board, persist_historical_board
 from rpg_world.environment import validated_rooms, layout_objects, property_projection, expedition_role_checks, expedition_progress, room_navigation_preview, move_actor_verified
-from rpg_world.state import persist_historical_popsim, persist_historical_aevum
+from tests.scenarios import persist_historical_popsim, persist_historical_aevum
 from rpg_world.world import register_site_layout
 from rpg_world.economy import (advance_quest_projection, procurement_shortfall,
     project_procurement_terminal, reconcile_procurement)
 from rpg_world.characters import local_informant_scores,resolve_family_activity
 from rpg_world.information import publish_location_lead,observed_injury_inference
 from rpg_world.runtime import perceived_state
-from rpg_world.state import advance_historical_subday
+from tests.scenarios import advance_historical_subday
 from rpg_world.information import (infer_known_facts,completed_anonymous_mission,verify_pending_mission,
     note_anonymous_observation,publish_identity_allegation,unverified_policy_vote)
-from rpg_world.story import historical_social_projection,social_interaction_candidates
+from rpg_world.story import social_interaction_candidates
+from tests.scenarios import historical_social_projection
 from rpg_world.economy import register_craft_order
 from rpg_world.upstream import identity_transmission_series
 from unittest.mock import Mock, patch
@@ -303,12 +307,27 @@ class RuntimeBoundaryTest(unittest.TestCase):
                 for name in names:
                     self.assertNotIn(name.split('.')[0], ('migration', 'finished_migration', 'tests'))
 
+    def test_runtime_does_not_implement_fixture_storage(self):
+        modules = (ROOT/'rpg_world').glob('*.py')
+        fixture_formats=('integration_checkpoint','integration_actor_memory','integration_popsim',
+                         'integration_aeon','integration_questless','integration_aevum',
+                         'integration_projection_registry','integration_receipts')
+        for p in modules:
+            code=p.read_text()
+            for name in fixture_formats:
+                self.assertNotIn(name,code,(p.name,name))
+            self.assertNotIn('pickle.loads',code,p.name)
+        self.assertFalse(hasattr(economy,'settle_native_trade'))
+        self.assertFalse(hasattr(information,'witness_inference'))
+
+
 # Runtime candidate extraction
 class CandidateExtraction(unittest.TestCase):
     def test_supply_layer_compatibility(self):
-        self.assertIs(information.SupplyScheduler,supply.SupplyScheduler)
-        self.assertIs(economy.RegionalSupplyOperations,supply.RegionalSupplyOperations)
-        self.assertIs(economy.reconcile_supply_shipments,supply.reconcile_supply_shipments)
+        self.assertFalse(hasattr(information,'SupplyScheduler'))
+        for name in ('RegionalSupplyOperations','SUPPLY_PARENT','SUPPLY_SCHEMA','reconcile_supply_shipments'):
+            self.assertFalse(hasattr(economy,name),name)
+        self.assertIs(information.NewsScheduler.__bases__[0],supply.SupplyScheduler)
         self.assertEqual(supply.SupplyScheduler.__bases__,(supply.RegionalSupplyOperations,story.StoryScheduler))
         self.assertEqual(supply.bounded_demand_offset(10,7),5)
         with self.assertRaises(ValueError):supply.bounded_demand_offset(10,-1)
@@ -670,9 +689,9 @@ class Pass83(unittest.TestCase):
                 snap=json.dumps({'missions':{'1':{'is_active':False,'rewards':{'intel_gathered':True},'target_entity_id':None,'description':description}}})
                 c.execute('delete from integration_aeon');c.execute('insert into integration_aeon values(?,?,?)',(10,snap,sha(snap)))
             update('Investigate anonymous report 148')
-            with self.assertRaises(AssertionError):completed_anonymous_mission(c,10,1,48,False)
+            with self.assertRaises(AssertionError):completed_anonymous_mission(historical_mission_snapshot(c,expected_tick=10)[1],1,48,False)
             update('Investigate anonymous report 48')
-            self.assertEqual(completed_anonymous_mission(c,10,1,48,False)['description'],'Investigate anonymous report 48')
+            self.assertEqual(completed_anonymous_mission(historical_mission_snapshot(c,expected_tick=10)[1],1,48,False)['description'],'Investigate anonymous report 48')
         prior={'missions':{'1':{'is_active':True}}};rng=[1]
         def bad_worker(request):
             request['snapshot']['missions']['1']['is_active']=False

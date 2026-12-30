@@ -13,11 +13,12 @@ from rpg_world.environment import (navigation_mask,actor_navigation_mask,validat
 from rpg_world.upstream import object_codes_from_source,property_access_matrix
 from rpg_world.world import register_site_layout
 import hashlib
-from rpg_world.state import digest, verify_checkpoint, persist_checkpoint_payload, record_integration_receipt, historical_aevum_snapshot, persist_historical_aevum, historical_aeon_snapshot, persist_historical_aeon, verify_projection_registry
+from rpg_world.state import digest
+from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt, historical_aevum_snapshot, persist_historical_aevum, historical_aeon_snapshot, persist_historical_aeon, verify_projection_registry
 from tests.scenarios.expedition import historical_check, role_checks
 from rpg_world.environment import public_room_mask, verified_public_room_mask, move_actor_verified, start_expedition, expedition_progress
-from rpg_world.upstream import historical_aeon_worker
-from rpg_world.state import has_integration_receipt
+from tests.scenarios import historical_aeon_worker
+from tests.scenarios import has_integration_receipt
 from rpg_world.environment import verified_public_room_mask as layout_mask
 from rpg_world.upstream import run_worker
 
@@ -619,6 +620,27 @@ def site_transition_main():
     (a.output/'results.json').write_text(json.dumps(result,indent=2)); print(json.dumps(result,indent=2))
 
 # Exploration worker
+def exploration_probe(root,mode,value,extra=(),*,spy_profile='historical'):
+    """Translate verification inputs into the canonical specialist worker requests."""
+    if mode=='map':
+        return run_worker(root,'cartography_probe',dict(seed=7,name='Manor',x=20,y=30,skill=int(value)))
+    if mode=='spy':
+        council=spy_profile=='council'
+        return run_worker(root,'espionage',dict(seed=7,actor=142 if council else 99,
+            name='Aven' if council else 'Investigator',skills=dict(stealth=8,deception=8,perception=8),
+            target=140,difficulty=float(value),duration=7,checkout_pattern='aeon-*' if council else 'aeon*',
+            strict_json=not council))
+    if mode=='social':
+        return run_worker(root,'mediation',dict(partner='140',partner_name='Reeve',name='Investigator',
+            default_skill=int(value),seed=7))
+    if mode=='vote':
+        if len(extra)!=5:raise ValueError('vote requires three member IDs and three votes')
+        ids=[value,*extra[:2]]
+        if len(set(ids))!=3:raise ValueError('Three distinct members required')
+        return run_worker(root,'council_vote',dict(members=ids,votes=dict(zip(ids,extra[2:]))))
+    raise ValueError(mode)
+
+
 def exploration_worker_main():
     parser=argparse.ArgumentParser(description='Historical exploration, espionage and social worker')
     parser.add_argument('mode',choices=['map','spy','social','vote'])
@@ -629,8 +651,7 @@ def exploration_worker_main():
     args=parser.parse_args()
     if args.mode=='vote' and len(args.extra)!=5:parser.error('vote requires three member IDs and three votes')
     if args.mode!='vote' and args.extra:parser.error('Unexpected positional arguments')
-    print(json.dumps(run_worker(args.source_root,'historical_exploration',dict(mode=args.mode,
-        value=args.value,extra=args.extra,spy_profile=args.spy_profile))))
+    print(json.dumps(exploration_probe(args.source_root,args.mode,args.value,args.extra,spy_profile=args.spy_profile)))
 
 if __name__ == "__main__":
     dispatch({

@@ -12,7 +12,8 @@ from rpg_world.economy import (procurement_balances, council_settlement as nativ
     reconcile_procurement, procurement_shortfall, competitive_procurement)
 from types import SimpleNamespace as N
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import backup, sha, verify_checkpoint, persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
+from rpg_world.state import backup, sha
+from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, has_integration_receipt, record_integration_receipt
 from contextlib import closing
 import subprocess
 import argparse
@@ -26,10 +27,12 @@ from rpg_world.economy import dispatch_trade,buyer_offer_scores,conditional_join
 def contract_board_replay_main():
     import sys as _sys
     from pathlib import Path as _Path
-    from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, settle_native_trade, verify_procurement_ledger, historical_reservation_probe,load_historical_board,persist_historical_board,local_stock_projection,reserve_procurement,reject_reservation_conflicts,native_stock_quantity
+    from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, dispatch_trade, verify_procurement_ledger, historical_reservation_probe, local_stock_projection, reserve_procurement, reject_reservation_conflicts, native_stock_quantity
+    from tests.scenarios import load_historical_board, persist_historical_board
     from rpg_world.characters import learn_checkpoint_memory, historical_procurement_scores
-    from rpg_world.characters import persist_memory
-    from rpg_world.state import advance_native_day, record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, backup, sha, digest,historical_popsim_snapshot,persist_historical_popsim
+    from tests.scenarios import persist_fixture_memory
+    from rpg_world.state import advance_native_day, backup, sha, digest
+    from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, historical_popsim_snapshot, persist_historical_popsim
     import sys,os,sqlite3,json,hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -138,7 +141,7 @@ def contract_board_replay_main():
         assert ct.reward==ct.qty*price
        else:fulfil_historical_procurement(w,board,ct,ids[0],check_board);assert ct.reward==ct.qty*price
        if a.profile=="actor-results": c.execute("begin immediate")
-       cid=settle_native_trade(c,merchant,buyer,offer,ct.qty,{'questless_contract':ct.id});
+       cid=dispatch_trade(c,merchant,buyer,offer,ct.qty,metadata={'questless_contract':ct.id});
        if a.crash:os._exit(76)
        if a.profile!="actor-results": c.execute("update enterprise_accounts set created_at=? where source_kind='merchant_contract' and source_id=?",(f'campaign-day-{w.tick}',cid))
        after=balances()
@@ -147,7 +150,7 @@ def contract_board_replay_main():
        result['learning'],blob=learn_checkpoint_memory(NAc,blob if blob else None,clock=float(w.tick*86400),
            signature='procurement:C-0001',outcome='fulfilled',valence=Valence.POSITIVE,
            verify_reload=True,stamp_link=a.profile!="actor-results")
-       persist_memory(c,owner,blob,historical=True,mode='replace'); assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==original; result['investigator_unchanged']=True; result['memory_owner']=owner;s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed'
+       persist_fixture_memory(c,owner,blob,mode='replace'); assert c.execute('select sha256 from integration_checkpoint').fetchone()[0]==original; result['investigator_unchanged']=True; result['memory_owner']=owner;s['contract_fixture_test']=result;s['current_projection']['economic_projection']=after;s['current_projection']['plan_status']='invalidated: inventory changed'
       else:assert not board.contracts;result['after']=balances()
       s['contract_clock_test']=result;s['day']=d+1;s['current_projection']={'day':d+1,'economic_projection':balances(),'plan_status':'invalidated','memory_status':'historical; not advanced','location_status':'requires refresh'};persist_checkpoint_payload(c,s,day=d+1,default=str)
       if a.profile!="actor-results": c.execute('update world_state set updated_at=?',(f'campaign-day-{d+1}',));c.execute('update process_execution_log set created_at=? where day=?',(f'campaign-day-{d+1}',d+1));record_integration_receipt(c,'contract-replay:303',d+1,'contract')
@@ -159,9 +162,10 @@ def contract_board_replay_main():
 def contract_procurement_main():
     import sys as _sys
     from pathlib import Path as _Path
-    from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, settle_native_trade, verify_procurement_ledger
+    from rpg_world.economy import fulfil_historical_procurement, historical_procurement_world, historical_procurement_observation, procurement_balances, dispatch_trade, verify_procurement_ledger
     from rpg_world.characters import learn_checkpoint_memory, historical_procurement_scores
-    from rpg_world.state import advance_native_day, persist_checkpoint_payload, backup, sha
+    from rpg_world.state import advance_native_day, backup, sha
+    from tests.scenarios import persist_checkpoint_payload
     import sys,os,sqlite3,json,hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -214,7 +218,7 @@ def contract_procurement_main():
        if learning:
         scores=historical_procurement_scores(score_self_directed_action,w.tick); result["scores"]=scores
        board.accept(w,ct.id,ids[0]);fulfil_historical_procurement(w,board,ct,ids[0],check_board);assert ct.reward==ct.qty*price
-       c.execute('begin immediate');cid=settle_native_trade(c,merchant,buyer,offer,ct.qty,{'questless_contract':ct.id});after=balances();verify_procurement_ledger(after,ledger,Asset,ids);result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN))
+       c.execute('begin immediate');cid=dispatch_trade(c,merchant,buyer,offer,ct.qty,metadata={'questless_contract':ct.id});after=balances();verify_procurement_ledger(after,ledger,Asset,ids);result.update(contracts=[asdict(ct)],native_contract=cid,after=after,escrow=ledger.balance(ESCROW,Asset.COIN))
        if learning:
         blob,h=c.execute('select memory,sha256 from integration_checkpoint').fetchone();assert sha(blob)==h
         result['learning'],blob=learn_checkpoint_memory(NAc,blob,
@@ -357,7 +361,7 @@ def run_need(args,p,r):
 def settlement_driver(args,p,r):
     from engine import db,simulation,merchant
     from questless.sim.ledger import Ledger,Asset
-    from rpg_world.state import database_digest
+    from tests.scenarios import database_digest
     def vote(ids,votes):
         command=exploration_command(args.worker,'vote',*map(str,ids),*votes)
         if args.worker_source_root:command.extend(['--source-root',str(args.worker_source_root.resolve())])

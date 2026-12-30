@@ -14,7 +14,8 @@ import subprocess
 from contextlib import closing
 from types import SimpleNamespace as N
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import backup, digest, sha, verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
+from rpg_world.state import backup, digest, sha
+from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
 from rpg_world.characters import roll_in_state,loom_state as role_state
 from rpg_world.environment import expedition_role_checks
 from rpg_world.information import loom_verification_preview,observe_testimony
