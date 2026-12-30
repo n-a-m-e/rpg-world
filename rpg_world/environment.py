@@ -11,7 +11,7 @@ from types import SimpleNamespace as N
 from .characters import CharacterOperations, advance_actor_minds
 from .world import register_site_layout
 from .upstream import source, run_worker,load_cartography_api,seeded_cartography,object_codes_from_source
-from .state import dump, sha, digest, row, val, data, connect, backup, integrity, actor_location, actor_mind, schema_installed
+from .state import dump, sha, digest, row, val, data, connect, backup, integrity, actor_location, actor_mind, schema_installed, advance_subday_clock
 
 def navigation_mask(layout, denied_rooms):
     """Build the historical x/y walkability grid, excluding denied room indices."""
@@ -162,9 +162,7 @@ class Loop:
         c.commit();return site
     def clock(self,c): return val(c,'select tick from explore_clock')
     def advance(self,c,n):
-        old=self.clock(c);new=old+n
-        if new//48!=old//48: raise ValueError('Day boundary requires full campaign scheduler; no silent clock divergence.')
-        c.execute('update explore_clock set tick=?',(new,))
+        advance_subday_clock(c,n)
         advance_actor_minds(c,n,self.api.apply_awake_need_drift)
     def layout(self,c,site):
         raw=val(c,'select notes from locations where id=?',(site,)); h=val(c,'select layout_hash from explore_sites where site=?',(site,))

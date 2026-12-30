@@ -305,19 +305,17 @@ def family_fixture(c):
     create table locations(id primary key,name);insert into locations values(5,'Home'),(8,'Town');
     create table kinship_links(actor_a_id,actor_b_id,ended_day);
     insert into kinship_links values(645,140,null),(645,140,null),(645,44,null),(645,142,300);
-    create table integration_clock(day,tick);insert into integration_clock values(313,15036);
-    create table integration_aevum(actor,day,tick,snapshot,sha256);
-    create table integration_aeon(tick,snapshot,sha256);
-    create table integration_aeon_rng(state,sha256);
+    create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15036);
+    create table explore_minds(actor integer primary key,payload text not null);
     create table explore_memory(actor primary key,memory,sha256);
     create table integration_checkpoint(payload);
     create table integration_projection_registry(key,sha256);
     create table integration_receipts(event_key primary key,day,result);
     """)
     mind=json.dumps({'needs':{'hunger':20,'family_responsibility':80},'recent_actions':[]})
-    c.execute('insert into integration_aevum values(645,313,15036,?,?)',(mind,sha(mind)))
-    for t,vals in [('integration_aeon',(15036,'{}',sha('{}'))),('integration_aeon_rng',('[1]',sha('[1]')))]:
-        c.execute(f'insert into {t} values('+','.join('?' for _ in vals)+')',vals)
+    c.execute('insert into explore_minds values(645,?)',(mind,))
+    from tests.fixtures import seed_espionage
+    seed_espionage(c,15036,{'missions':{}},[1])
     for actor in (645,140):
         old=json.dumps({'saved_at':100,'actor':actor}).encode()
         c.execute('insert into explore_memory values(?,?,?)',(actor,old,sha(old)))
@@ -340,9 +338,9 @@ def resolve(world,ch,action):
 def recent(ch,world,action,duration):
     ch['recent_actions'].append([world,action,duration])
 
-def worker(payload):
-    assert payload=={'snapshot':{},'rng':[1],'tick':15042}
-    return {'snapshot':{'pending':True},'rng':[1],'results':[]}
+def worker(mode,payload):
+    assert mode=='espionage_progress' and payload=={'snapshot':{'missions':{}},'rng':[1],'tick':15042,'seed':7}
+    return {'snapshot':{'missions':{}},'rng':[1],'results':[]}
 
 def perception(mem,*args):mem[args[0]]=list(args[1:])
 
@@ -352,7 +350,7 @@ def relation_fixture(c):
     insert into actors values(1,8),(2,8),(3,8),(4,9),(5,null),(6,null),(7,8);
     create table relationships(actor_a_id,actor_b_id,stance);
     insert into relationships values(2,1,-20),(1,2,-20),(3,1,30),(4,3,30),(5,6,-20),(6,5,-20);
-    create table integration_clock(day,tick);insert into integration_clock values(313,15042);
+    create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15042);
     """)
 
 class HistoricalFamilyPolicy(unittest.TestCase):
@@ -368,8 +366,9 @@ class HistoricalFamilyPolicy(unittest.TestCase):
         self.assertEqual(r['before']['family_responsibility'],80)
         self.assertEqual(r['after']['family_responsibility'],40)
         self.assertEqual(r['tick_after'],15042)
-        for table in ('integration_clock','integration_aevum','integration_aeon'):
+        for table in ('explore_clock','espionage_state'):
             self.assertEqual(c.execute('select tick from '+table).fetchone()[0],15042)
+        self.assertEqual(json.loads(c.execute('select payload from explore_minds where actor=645').fetchone()[0])['needs']['family_responsibility'],40)
         before=digest(c)
         with c:self.assertIsNone(family_duty(c,score,resolve,recent,worker))
         self.assertEqual(digest(c),before)
@@ -398,13 +397,13 @@ class HistoricalFamilyPolicy(unittest.TestCase):
                 'def record_recent_action(ch,w,a,d):ch["recent_actions"].append([w,a,d])\n')
             (up/'aevum/axiom/resolution.py').write_text(
                 'def resolve_self_directed_action(w,ch,a):\n ch["needs"]["family_responsibility"]-=40\n w["hour"]+=3\n return {"duration_hours":3,"result":"completed"}\n')
-            work=p/'worker.py';work.write_text(
-                'import sys,json\nx=json.load(sys.stdin)\nassert x["tick"]==15042\nprint(json.dumps(dict(snapshot={"pending":True},rng=x["rng"],results=[])))\n')
+            from tests.fixtures import synthetic_espionage_source
+            synthetic_espionage_source(p)
             source=p/'source.db';dest=p/'world.db';output=p/'result.json'
             with sqlite3.connect(source) as c:family_fixture(c);before=digest(c)
             original=source.read_bytes()
             args=[sys.executable,str(ROOT/'meal_execution.py'),'--profile','family','--source',str(up),
-                  '--database',str(dest),'--output',str(output),'--aeon-worker',str(work)]
+                  '--database',str(dest),'--output',str(output),'--source-root',str(p)]
             crash=subprocess.run(args+['--initialize-from',str(source),'--crash'],capture_output=True,text=True)
             self.assertEqual(crash.returncode,81,crash.stderr)
             self.assertFalse(output.exists())
@@ -431,7 +430,7 @@ class HistoricalFamilyPolicy(unittest.TestCase):
                     if mode=='no kin':c.execute('delete from kinship_links')
                     if mode=='bad registry':c.execute("update integration_projection_registry set sha256='bad'")
                     family_duty(c,(lambda *a:{'score':10}) if mode=='wrong choice' else score,resolve,recent,
-                                (lambda p:dict(results=[1])) if mode=='unexpected mission' else worker)
+                                (lambda mode,p:dict(results=[1])) if mode=='unexpected mission' else worker)
                 self.assertEqual(digest(c),before)
 
     def test_feedback_requires_completed_action_and_valid_memory(self):
@@ -460,14 +459,17 @@ class HistoricalFamilyPolicy(unittest.TestCase):
             c.execute('begin immediate');r=policy_gate(c,vote)
         self.assertFalse(r['sanction_applied']);self.assertEqual(r['claim'],48)
         self.assertEqual(c.execute('select count(*) from integration_receipts').fetchone()[0],1)
-        self.assertEqual(c.execute('select tick from integration_clock').fetchone()[0],15036)
+        self.assertEqual(c.execute('select tick from explore_clock').fetchone()[0],15036)
         # Use the actual downstream candidate's input contract.
-        c.execute('drop table integration_aeon');c.commit()
-        def assign(payload):
-            if 'snapshot' in payload:return payload['snapshot']
-            self.assertEqual(payload,dict(tick=15036,actor=142,name='Observer',claim=48))
-            return {'missions':{'1':{'is_active':True}}}
-        with c: self.assertIn('missions',aeon_pending(c,assign))
+        c.execute('drop table espionage_state');c.commit()
+        def assign(mode,payload):
+            self.assertEqual(mode,'espionage_progress')
+            if 'snapshot' in payload:return dict(snapshot=payload['snapshot'],rng=payload['rng'],results=[])
+            self.assertEqual(payload,dict(tick=15036,seed=7,assignment=dict(actor=142,name='Observer',claim=48,duration=7)))
+            return dict(snapshot={'missions':{'1':{'is_active':True}}},rng=[7],results=[])
+        with c:
+            c.execute('begin immediate')
+            self.assertIn('missions',aeon_pending(c,assign))
         s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
         self.assertEqual(s['current_projection']['aeon_pending']['claim'],48)
         before=digest(c)

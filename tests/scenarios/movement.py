@@ -7,17 +7,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command, preserve_database_path
 import argparse, dataclasses, json, os, sqlite3, subprocess, zipfile
 from contextlib import closing
-from rpg_world.state import assert_database_integrity
+from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, sha
 from rpg_world.environment import (navigation_mask,actor_navigation_mask,validated_rooms,rooms_containing,layout_objects,property_projection,room_navigation_preview,validate_navigation_path)
 from rpg_world.upstream import object_codes_from_source,property_access_matrix
 from rpg_world.world import register_site_layout
 import hashlib
 from rpg_world.state import digest
-from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt, historical_aevum_snapshot, persist_historical_aevum, historical_aeon_snapshot, persist_historical_aeon, verify_projection_registry
+from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt, verify_projection_registry
 from tests.scenarios.expedition import historical_check, role_checks
 from rpg_world.environment import public_room_mask, verified_public_room_mask, move_actor_verified, start_expedition, expedition_progress
-from tests.scenarios import historical_aeon_worker
+from rpg_world.information import read_espionage_state, advance_espionage
+from rpg_world.upstream import run_worker
+from rpg_world.state import advance_subday_clock
+from rpg_world.characters import advance_actor_minds
 from tests.scenarios import has_integration_receipt
 from rpg_world.environment import verified_public_room_mask as layout_mask
 from rpg_world.upstream import run_worker
@@ -70,11 +73,11 @@ def route(c,astar):
     validate_navigation_path(mask,start,path[1:],destination=end)
     assert not mask[24,20] and not astar(mask,start,(24,20))
     hits=[containing(geometry,*q) for q in path]; assert all(len(x)<=1 for x in hits)
-    return dict(site=SITE,tick=c.execute('select tick from integration_clock').fetchone()[0],layout_hash=h,path=[list(q) for q in path],rooms=[x[0] if x else None for x in hits],permission_policy='configured public rooms only',preview=True)
+    return dict(site=SITE,tick=c.execute('select tick from explore_clock').fetchone()[0],layout_hash=h,path=[list(q) for q in path],rooms=[x[0] if x else None for x in hits],permission_policy='configured public rooms only',preview=True)
 
 def access(c, astar, worker):
     l,h=layout(c)
-    tick=c.execute('select tick from integration_clock').fetchone()[0]
+    tick=c.execute('select tick from explore_clock').fetchone()[0]
     policy=json.loads(c.execute('select policy from integration_access_policy where site=134').fetchone()[0])
     rooms=c.execute('select room_id,room_index,layout_hash,geometry from integration_rooms order by room_index').fetchall()
     assert all(hh==h and json.loads(g)==l['rooms'][i] for _,i,hh,g in rooms)
@@ -303,7 +306,7 @@ def spatial_registry_main():
     if not a.output or not a.restore_worker: p.error('--output and --restore-worker required')
     a.output.mkdir(parents=True,exist_ok=False); f=a.output/'world.db'; backup(a.database,f)
     with closing(sqlite3.connect(f)) as c:
-        v=execute(c,a.profile,project); print(json.dumps(v)); print('clock',c.execute('select * from integration_clock').fetchall())
+        v=execute(c,a.profile,project); print(json.dumps(v)); print('clock',c.execute('select * from explore_clock').fetchall())
     cmd=[*scenario_command('spatial_registry'),a.profile,'--database',str(f),'--verify']
     for flag,path in [('--world-zip',a.world_zip),('--brileta',a.brileta),('--access-worker',a.access_worker),('--bakerrrr',a.bakerrrr)]:
         if path: cmd.extend([flag,str(path)])
@@ -312,7 +315,7 @@ def spatial_registry_main():
 # Movement profiles
 def roundtrip(f,args,ecology,_astar,apply_awake_need_drift):
     with closing(sqlite3.connect(f)) as c, c:
-     c.execute('pragma foreign_keys=on');c.execute('begin immediate');t,d=c.execute('select tick,day from integration_clock').fetchone();v=json.loads(c.execute('select payload from integration_access_projection').fetchone()[0]);raw=c.execute('select notes from locations where id=134').fetchone()[0];assert v['tick']==t and v['layout_hash']==sha(raw.encode());l=json.loads(raw);mask=actor_navigation_mask(l,v['rows'],142)
+     c.execute('pragma foreign_keys=on');c.execute('begin immediate');d,t=exploration_time(c);v=json.loads(c.execute('select payload from integration_access_projection').fetchone()[0]);raw=c.execute('select notes from locations where id=134').fetchone()[0];assert v['tick']==t and v['layout_hash']==sha(raw.encode());l=json.loads(raw);mask=actor_navigation_mask(l,v['rows'],142)
      path=[list(map(int,q)) for q in _astar(mask,(19,28),(19,20))];back=[list(map(int,q)) for q in _astar(mask,(19,20),(19,28))];assert path==v['paths']['142']['common'] and len(back)==8
      assert c.execute('select current_location_id from actors where id=142').fetchone()[0]==5
      validate_navigation_path(mask,(19,28),path,destination=(19,20));validate_navigation_path(mask,(19,20),back,destination=(19,28))
@@ -320,10 +323,14 @@ def roundtrip(f,args,ecology,_astar,apply_awake_need_drift):
      c.execute('insert into integration_position values(?,?,?,?,?)',(142,134,19,20,d));assert c.execute('select x,y from integration_position where actor_id=142').fetchone()==(19,20)
      move_actor_verified(c,ecology._move_subject,142,5,origin=134);c.execute('delete from integration_position where actor_id=142')
      nt=t+1;assert nt//48==d
-     _,_,_,ch,_=historical_aevum_snapshot(c,d,expected_tick=t)
-     c.execute('update integration_clock set tick=?',(nt,));apply_awake_need_drift(ch,.5);persist_historical_aevum(c,nt,ch)
-     _,snap,rng=historical_aeon_snapshot(c)
-     x=historical_aeon_worker(args.aeon_worker,snap,rng,nt);assert not x['results'];persist_historical_aeon(c,nt,x)
+     assert advance_subday_clock(c,1,expected_tick=t)==nt
+     advance_actor_minds(c,1,apply_awake_need_drift)
+     read_espionage_state(c,expected_tick=t)
+     def progress(mode,payload):
+         result=run_worker(args.source_root,mode,payload)
+         assert not result['results']
+         return result
+     advance_espionage(c,progress,nt,7)
      result=dict(actor=142,site=134,path=path,return_path=back,tick_before=t,tick_after=nt,final_location=5,access_policy=v['policy'],duration_configured=True);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);s['access_roundtrip']=result;s['current_projection']['action_tick']=nt;s['current_projection']['plan_status']='invalidated';verify_projection_registry(c,s);persist_checkpoint_payload(c,s);record_integration_receipt(c,f'access-roundtrip:{t}',d,'exploration');assert_database_integrity(c);c.commit();print(json.dumps(result,indent=2))
     subprocess.run([sys.executable,str(args.restore_worker),str(f)],check=True)
 
@@ -498,7 +505,7 @@ def movement_profiles_main():
     p.add_argument('--profile',choices=['roundtrip','persistent','exploration','exit','physical-expedition'],required=True)
     for name in ('database','output','caerness-source'):
         p.add_argument('--'+name,type=Path,required=True)
-    for name in ('brileta-source','aevum-source','aeon-worker','restore-worker','loom-source','layout-worker','source-root'):
+    for name in ('brileta-source','aevum-source','restore-worker','loom-source','layout-worker','source-root'):
         p.add_argument('--'+name,type=Path)
     p.add_argument('--exit-child',type=Path,help=argparse.SUPPRESS)
     p.add_argument('--crash',action='store_true',help=argparse.SUPPRESS)
@@ -506,8 +513,8 @@ def movement_profiles_main():
     if sys.flags.optimize:p.error('Assertions must be enabled')
     if args.exit_child and args.profile!='exit':p.error('Exit profile required')
     if args.crash and not args.exit_child:p.error('Crash only supported for child')
-    if args.profile=='roundtrip' and not all((args.aevum_source,args.aeon_worker,args.restore_worker)):
-        p.error('roundtrip requires --aevum-source, --aeon-worker and --restore-worker')
+    if args.profile=='roundtrip' and not all((args.aevum_source,args.source_root,args.restore_worker)):
+        p.error('roundtrip requires --aevum-source, --source-root and --restore-worker')
     if args.profile=='exploration' and not all((args.loom_source,args.layout_worker,args.source_root)):
         p.error('exploration requires --loom-source, --layout-worker and --source-root')
     if args.profile=='physical-expedition' and not args.loom_source:p.error('--loom-source required')

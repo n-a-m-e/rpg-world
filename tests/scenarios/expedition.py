@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 from contextlib import closing
 from types import SimpleNamespace as N
-from rpg_world.state import assert_database_integrity
+from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, digest, sha
 from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
 from rpg_world.characters import roll_in_state,loom_state as role_state
@@ -78,7 +78,7 @@ def run_expedition(a,evaluate_action,make_context):
 
 
 def resolve(c, actor, key, bonus, dc, evaluate_action, make_context):
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     return loom_verification_preview(c,actor,key,bonus,dc,day=day,tick=tick,
                                     api=N(evaluate_action=evaluate_action,make_context=make_context))
 
@@ -145,7 +145,7 @@ def verify(c, resolve):
 
 
 def apply(c, resolve):
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     actor,raw=c.execute('select actor,payload from integration_objective_decisions where tick=?',(tick,)).fetchone()
     mid=json.loads(raw)['selected']
     o=json.loads(c.execute('select payload from integration_map_objectives where map_id=? and actor=?',(mid,actor)).fetchone()[0])

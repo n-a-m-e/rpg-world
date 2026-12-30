@@ -191,45 +191,39 @@ class InformationAudit(unittest.TestCase):
             with self.assertRaises(AssertionError):information.note_anonymous_observation(c,lambda *a:self.fail('remote perception'),memory,1,2,5,100,2,{'suspect_eid':None,'identity_confidence':0})
             self.assertEqual(memory,{})
 
-    def test_shared_anonymous_assignment_across_worker_modes(self):
+    def test_native_anonymous_assignment_restore_and_resolution(self):
         # Isolated synthetic engine supports the exact worker request/response shapes.
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'aeon-test'/'engine';(p/'espionage').mkdir(parents=True);(p/'utils').mkdir()
-            (p/'utils'/'rng.py').write_text("""class RNG:
- def __init__(self,seed):self.state=[seed]
- def set_state(self,x):self.state=list(x)
- def get_state(self):return self.state
-""")
-            (p/'espionage'/'system.py').write_text("""from types import SimpleNamespace as N
-class MissionType:GATHER_INTEL='gather'
-class EspionageSystem:
- def __init__(self,rng):self.rng=rng;self.missions={}
- @classmethod
- def from_dict(cls,x):
-  s=cls(N());s.missions=x['missions'];return s
- def to_dict(self):return {'missions':self.missions}
- def recruit_spy(self,actor,name,current_tick):return N(spy_id=actor)
- def assign_mission(self,spy,kind,**kw):
-  assert kind=='gather' and kw['target_location'] is None
-  self.missions['1']={**kw,'target_entity_id':None,'is_active':True};return N()
- def update(self,elapsed,t):
-  assert elapsed==0
-  for m in self.missions.values():
-   if m['is_active'] and t>=m['current_tick']+m['duration_days']*86400:
-    m['is_active']=False
-    self.rng.state.append(1);return [1]
-  return []
-""")
-            assignment=dict(actor=1,name='Observer',claim=48)
-            native=run_worker(d,'espionage_progress',dict(tick=100,seed=7,assignment=dict(assignment,duration=7)))
-            pending=native['snapshot']
-            self.assertEqual(native['results'],[])
-            self.assertEqual(pending['missions']['1']['description'],'Investigate anonymous report 48')
-            self.assertEqual(run_worker(d,'espionage_progress',dict(tick=100,seed=7,snapshot=pending,rng=native['rng'])),native)
-            result=run_worker(d,'espionage_progress',dict(tick=436,seed=7,snapshot=pending,rng=native['rng']))
-            self.assertEqual(result['results'],[1]);self.assertEqual(result['rng'],[7,1])
-            repeat=run_worker(d,'espionage_progress',dict(tick=436,seed=7,snapshot=result['snapshot'],rng=result['rng']))
-            self.assertEqual(repeat['results'],[]);self.assertEqual(repeat['rng'],[7,1])
+            from tests.fixtures import synthetic_espionage_source
+            synthetic_espionage_source(d)
+            worker=lambda mode,payload:run_worker(d,mode,payload)
+            gate=dict(native_tally='rejected',identity_verified=False,claim=48)
+            with connect(':memory:') as c:
+                c.execute('begin immediate')
+                before=digest(c)
+                for invalid in (dict(gate,native_tally='adopted'),dict(gate,identity_verified=True),dict(gate,claim=49)):
+                    with self.assertRaises(AssertionError):
+                        information.assign_pending_investigation(c,worker,tick=100,actor=1,name='Observer',claim=48,gate=invalid,duration=7)
+                    self.assertEqual(digest(c),before)
+                with self.assertRaisesRegex(ValueError,'Missing espionage checkpoint'):
+                    information.synchronize_pending_mission(c,worker,100)
+                self.assertEqual(digest(c),before)
+                native=information.assign_pending_investigation(c,worker,tick=100,actor=1,name='Observer',claim=48,gate=gate,duration=7)
+                pending=native['snapshot'];rng=native['rng']
+                self.assertEqual(native['results'],[])
+                self.assertEqual(pending['missions']['1']['description'],'Investigate anonymous report 48')
+                self.assertIsNone(pending['missions']['1']['target_entity_id'])
+                self.assertEqual(information.read_espionage_state(c,expected_tick=100),(100,pending,rng))
+                c.commit();before=digest(c)
+                c.execute('begin immediate')
+                self.assertEqual(information.synchronize_pending_mission(c,worker,100),native)
+                self.assertEqual(information.advance_espionage(c,worker,435,7)['results'],[])
+                result=information.advance_espionage(c,worker,436,7)
+                self.assertEqual(result['results'],[1]);self.assertEqual(result['rng'],[7,1])
+                repeat=information.advance_espionage(c,worker,436,7)
+                self.assertEqual(repeat['results'],[]);self.assertEqual(repeat['rng'],[7,1])
+                c.rollback();self.assertEqual(digest(c),before)
+                self.assertEqual(information.read_espionage_state(c),(100,pending,rng))
 
     def test_scheduler_verification_reuses_persisted_decision_without_rescoring(self):
         with connect(':memory:') as c:
@@ -385,8 +379,8 @@ class InvestigationAttemptTest(unittest.TestCase):
         self.c=sqlite3.connect(':memory:')
         self.addCleanup(self.c.close)
         self.c.executescript('''
-        create table integration_clock(day,tick); insert into integration_clock values(306,14690);
-        create table integration_aevum(tick); insert into integration_aevum values(14690);
+        create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14690);
+        create table explore_minds(actor integer primary key,payload text not null); insert into explore_minds values(142,'{}');
         create table actors(id,current_location_id); insert into actors values(142,12);
         create table integration_checkpoint(payload);
         create table integration_projection_registry(key,sha256);
@@ -419,8 +413,8 @@ class InvestigationAttemptTest(unittest.TestCase):
         self.assertEqual(x['trajectory'],['observed'])
         self.assertEqual(self.views[0][3]['position']['value'],'12')
         self.assertEqual(self.views[0][3]['anonymous_report']['value'],'unknown:142:14690')
-        self.assertEqual(self.c.execute('select tick from integration_clock').fetchone(),(14692,))
-        self.assertEqual(self.c.execute('select tick from integration_aevum').fetchone(),(14692,))
+        self.assertEqual(self.c.execute('select tick from explore_clock').fetchone(),(14692,))
+        self.assertEqual(self.c.execute('select payload from explore_minds where actor=142').fetchone(),('{}',))
         self.assertEqual(self.c.execute('select * from integration_receipts').fetchone(),('investigate:142:14690',306,'observe'))
         s=json.loads(self.c.execute('select payload from integration_checkpoint').fetchone()[0])
         self.assertEqual(s['current_projection']['witness_inference'],self.payload['current_projection']['witness_inference'])
@@ -446,7 +440,7 @@ class InvestigationAttemptTest(unittest.TestCase):
                 with self.assertRaises((AssertionError,sqlite3.IntegrityError)):
                     investigation_attempt(self.c,*self.args())
                 self.c.rollback()
-                self.assertEqual(self.c.execute('select tick from integration_clock').fetchone(),(14690,))
+                self.assertEqual(self.c.execute('select tick from explore_clock').fetchone(),(14690,))
                 self.assertEqual(self.c.execute('select count(*) from integration_receipts').fetchone(),(0,))
 
 # Investigation recovery profiles
@@ -680,18 +674,18 @@ class Rumor:
 
 def maps_fixture(c):
     c.executescript("""
-    create table integration_clock(day,tick);insert into integration_clock values(313,15042);
+    create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,15042);
     create table actors(id integer primary key,current_location_id);insert into actors values(142,5),(645,5),(140,5);
     create table integration_interior_maps(id text primary key,actor,payload);
     create table integration_object_knowledge(actor_id,object_id);insert into integration_object_knowledge values(142,'chair');
     create table claims(id integer primary key,key unique,content);
     create table evidence(id integer primary key,claim,kind,summary,reliability,source);
     create table actor_beliefs(actor_id,claim_id,stance,confidence,primary key(actor_id,claim_id));
-    create table integration_aevum(actor,day,tick,snapshot,sha256);
+    create table explore_minds(actor integer primary key,payload text not null);
     """)
     for i,xy in [('a',[3,4]),('b',[99,98])]:
         c.execute('insert into integration_interior_maps values(?,142,?)',(i,json.dumps(dict(room='134:'+str(1 if i=='a' else 2),recorded=xy))))
-    c.execute('insert into integration_aevum values(645,313,15042,?,?)',('{}',sha('{}')))
+    c.execute('insert into explore_minds values(645,?)',('{}',))
     c.commit()
 
 def belief_api():
@@ -867,12 +861,12 @@ class RegistryWitness(unittest.TestCase):
         c=self.c
         with c:c.execute('begin immediate');build_registry(c)
         c.executescript("""
-        create table integration_clock(day,tick);insert into integration_clock values(306,14689);
-        create table integration_aevum(actor_id,day,tick,snapshot,sha256);
+        create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14689);
+        create table explore_minds(actor integer primary key,payload text not null);
         create table integration_receipts(event_key primary key,day,result);
         """)
         ch=json.dumps({'needs':{'hunger':50}})
-        c.execute('insert into integration_aevum values(142,306,14689,?,?)',(ch,sha(ch)))
+        c.execute('insert into explore_minds values(142,?)',(ch,))
         s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
         s['current_projection']['investigation']=s['memory'].copy()
         c.execute('update integration_checkpoint set payload=?',(json.dumps(s),));c.commit()
@@ -908,7 +902,7 @@ class RegistryWitness(unittest.TestCase):
         s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
         self.assertEqual(s['current_projection']['investigation']['645'],{'where':'5','seen_day':139})
         self.assertIn('unknown:142:14691',s['current_projection']['investigation'])
-        self.assertEqual(c.execute('select tick from integration_clock').fetchone()[0],14691)
+        self.assertEqual(c.execute('select tick from explore_clock').fetchone()[0],14691)
         self.assertEqual(c.execute('select count(*) from integration_receipts').fetchone()[0],3)
         self.assertEqual(inspect_registry(c)['historical_records'],19)
 
@@ -927,10 +921,10 @@ class RegistryWitness(unittest.TestCase):
 class ObjectiveKnowledgeTests(unittest.TestCase):
     def test_decision(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_aevum(actor,day,tick,raw,h);create table integration_clock(day,tick);create table integration_map_objectives(actor,map_id,payload);create table actor_beliefs(actor_id,claim_id,stance);')
-            c.execute('insert into integration_aevum values(1,2,96,?,?)',('{}',sha('{}')));c.execute('insert into integration_clock values(2,96)');c.execute('insert into integration_map_objectives values(1,?,?)',('map',json.dumps(dict(claim=3,status='pending'))));c.execute("insert into actor_beliefs values(1,3,'accepts')")
+            c.executescript('create table explore_minds(actor integer primary key,payload text not null);create table explore_clock(id integer primary key check(id=1),tick integer not null);create table integration_map_objectives(actor,map_id,payload);create table actor_beliefs(actor_id,claim_id,stance);')
+            c.execute('insert into explore_minds values(1,?)',('{}',));c.execute('insert into explore_clock values(1,96)');c.execute('insert into integration_map_objectives values(1,?,?)',('map',json.dumps(dict(claim=3,status='pending'))));c.execute("insert into actor_beliefs values(1,3,'accepts')")
             score=lambda ch,w,a:{'score':int(a['name']=='map')}
-            self.assertEqual(derive_decision(c,score)['selected'],'map');c.execute("update actor_beliefs set stance='rejects'");self.assertNotIn('map',derive_decision(c,score)['scores'])
+            self.assertEqual(derive_decision(c,score,actor=1)['selected'],'map');c.execute("update actor_beliefs set stance='rejects'");self.assertNotIn('map',derive_decision(c,score,actor=1)['scores'])
     def test_knowledge(self):
         with sqlite3.connect(':memory:') as c:
             c.executescript('create table integration_checkpoint(payload);create table integration_receipts(event_key,day,result);create table locations(id,notes);create table integration_rooms(site_id,room_id,geometry,layout_hash);create table integration_objects(site_id,object_id,room_id,kind,layout_hash);')

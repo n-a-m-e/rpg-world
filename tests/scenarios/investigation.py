@@ -5,10 +5,10 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command, preserve_database_path
-from tests.scenarios import historical_mission_snapshot
-from rpg_world.state import assert_database_integrity
+from rpg_world.information import read_espionage_state
+from rpg_world.state import assert_database_integrity, advance_subday_clock, actor_mind, persist_actor_mind, exploration_time
 from rpg_world.state import backup, sha, database_integrity_report
-from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry, advance_historical_subday, historical_aevum_snapshot, persist_historical_aevum
+from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_projection_registry
 from rpg_world.environment import current_actor_location,note_local_actor
 from rpg_world.runtime import perceived_state
 from rpg_world.information import (anonymous_native_account,note_anonymous_observation,
@@ -66,7 +66,7 @@ def run_revisit(args,p):
 
 def investigation_attempt(c, BoundedPlanner, PerceivedState, expand, initial, request, new_person):
     """Execute the historical observation attempt in the caller's transaction."""
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     cp=s['current_projection']; inf=cp['witness_inference']
     assert inf['inferred']==['followup'] and not inf['identity_verified']
@@ -86,7 +86,7 @@ def investigation_attempt(c, BoundedPlanner, PerceivedState, expand, initial, re
     assert state is not None,err
     # An attempt cannot resolve identity without fresh physical evidence.
     result=dict(actor=actor,day=day,start_tick=tick,end_tick=tick+state['elapsed'],action='observe',source_claim=inf['claim'],identity_verified=False,outcome='unresolved: no new physical evidence',condition_source='PopSim defaults, not authoritative',trajectory=state['trajectory'])
-    assert advance_historical_subday(c,day,tick,state['elapsed'])==result['end_tick']
+    assert advance_subday_clock(c,state['elapsed'],expected_tick=tick)==result['end_tick']
     cp['action_tick']=result['end_tick']; cp['plan_status']='invalidated'; cp['investigation_attempt']=result
     persist_checkpoint_payload(c,s,sort_keys=True)
     record_integration_receipt(c,f'investigate:{actor}:{tick}',day,'observe')
@@ -114,7 +114,7 @@ def anonymous_witness(c,tick,build_witness_subject_account,CreatureIdentity):
 
 
 def record_native_witness(c,build_witness_subject_account,transmitted_subject_account,CreatureIdentity):
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     account,loc=anonymous_witness(c,tick,build_witness_subject_account,CreatureIdentity)
     report=transmitted_subject_account(account,channel='rumor',source_eid=142,confidence=1.,propagation_depth=1)
@@ -130,17 +130,17 @@ def record_native_witness(c,build_witness_subject_account,transmitted_subject_ac
 
 
 def close_observation(c,build_witness_subject_account,CreatureIdentity,awake_drift,note_perception):
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     cp=s['current_projection'];attempt=cp['investigation_attempt']
     assert attempt['end_tick']==tick
-    actor,_,at,ch,_=historical_aevum_snapshot(c,day,expected_tick=tick)
-    assert actor==142
+    actor=142
+    ch=actor_mind(c,actor)
     before=dict(ch['needs'])
     elapsed=tick-attempt['start_tick']
     assert elapsed>0
     awake_drift(ch,elapsed/2)
-    persist_historical_aevum(c,tick,ch)
+    persist_actor_mind(c,actor,ch)
     account,loc=anonymous_witness(c,tick,build_witness_subject_account,CreatureIdentity)
     key,_=note_anonymous_observation(c,note_perception,cp['investigation'],142,645,loc,tick,day,account)
     result=dict(day=day,tick=tick,account=account,anonymous_key=key,identity_verified=False,
@@ -177,7 +177,7 @@ def run_observation(args,p):
 
 def policy_gate(c,vote_worker):
     """Anonymous evidence alone cannot authorize an identity-specific sanction."""
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     cp=s['current_projection']
     assert not cp['followup_inference']['identity_verified']
@@ -196,10 +196,10 @@ def policy_gate(c,vote_worker):
 
 def mission_policy(c,simulation,build_demo_world,Fact,FactInferenceRule,MysteryGraph,vote_worker):
     """A completed anonymous intelligence mission still cannot identify a culprit."""
-    day,tick=c.execute('select day,tick from integration_clock').fetchone()
+    day,tick=exploration_time(c)
     s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
     old=s['day306_projection']['followup_inference']
-    completed_anonymous_mission(historical_mission_snapshot(c,expected_tick=tick)[1],1,old['claim'],old['identity_verified'])
+    completed_anonymous_mission(read_espionage_state(c,expected_tick=tick)[1],1,old['claim'],old['identity_verified'])
     assert day==simulation.current_day(c)
     api=N(build_demo_world=build_demo_world,Fact=Fact,FactInferenceRule=FactInferenceRule,MysteryGraph=MysteryGraph)
     inferred=mission_identity_review(api,tick)
@@ -396,7 +396,7 @@ def witness_inference_main():
     backup(args.database, f)
     os.environ['CAERNESS_DB_PATH']=str(f)
     with db.connect() as c:
-     c.execute('begin immediate');day,tick=c.execute('select day,tick from integration_clock').fetchone();s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);cp=s['current_projection'];w=cp['native_witness' if args.profile=='native' else 'investigation_followup']
+     c.execute('begin immediate');day,tick=exploration_time(c);s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);cp=s['current_projection'];w=cp['native_witness' if args.profile=='native' else 'investigation_followup']
      if args.profile=='followup':w=dict(w,observer=142,location=c.execute('select current_location_id from actors where id=142').fetchone()[0])
      assert (day,tick)==(w['day'],w['tick']);a=w['account'];assert a['suspect_eid'] is None
      key,name=note_anonymous_observation(c,note_perception,cp['investigation'],w['observer'],645,w['location'],tick,day,a)

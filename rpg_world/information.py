@@ -237,6 +237,20 @@ def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,m
     return carried,dict(sender=sender,recipient=recipient,evidence=eid,confidence=carried.confidence_level,belief=str(belief))
 
 
+def read_espionage_state(c, *, expected_tick=None, required=True):
+    """Read the mission and RNG as one integrity-checked checkpoint."""
+    prior=row(c,'select tick,payload,sha256 from espionage_state where id=1') if schema_installed(c,'espionage_state') else None
+    if prior is None:
+        if required:raise ValueError('Missing espionage checkpoint')
+        return None
+    tick,raw,checksum=prior
+    if expected_tick is not None and tick!=expected_tick:
+        raise ValueError('Espionage clock mismatch')
+    from .state import verified_json
+    saved=verified_json(raw,checksum)
+    return tick,saved['snapshot'],saved['rng']
+
+
 def advance_espionage(c,worker,tick,seed,assignment=None):
     """Persist native Aeon missions and RNG in the shared transaction.
 
@@ -244,17 +258,17 @@ def advance_espionage(c,worker,tick,seed,assignment=None):
     """
     if not c.in_transaction:raise ValueError('Espionage requires an active transaction')
     if type(tick) is not int or tick<0:raise ValueError('Invalid mission clock')
-    c.execute('create table if not exists espionage_state(id integer primary key check(id=1),tick integer not null,payload text not null,sha256 text not null)')
-    prior=row(c,'select tick,payload,sha256 from espionage_state where id=1')
+    if schema_installed(c,'explore_clock') and tick!=val(c,'select tick from explore_clock'):
+        raise ValueError('Espionage clock mismatch')
+    prior=read_espionage_state(c,required=False)
     request=dict(tick=tick,seed=seed)
     if prior:
         if tick<prior[0]:raise ValueError('Espionage cannot reverse time')
-        from .state import verified_json
-        saved=verified_json(prior[1],prior[2])
-        request.update(snapshot=saved['snapshot'],rng=saved['rng'])
+        request.update(snapshot=prior[1],rng=prior[2])
     if assignment is not None:request['assignment']=assignment
     result=worker('espionage_progress',request)
     payload=dump(dict(snapshot=result['snapshot'],rng=result['rng']))
+    c.execute('create table if not exists espionage_state(id integer primary key check(id=1),tick integer not null,payload text not null,sha256 text not null)')
     c.execute('insert into espionage_state values(1,?,?,?) on conflict(id) do update set tick=excluded.tick,payload=excluded.payload,sha256=excluded.sha256',(tick,payload,sha(payload)))
     return result
 
@@ -485,25 +499,33 @@ def observed_injury_inference(c,observer,subject,build_demo_world,Fact,FactInfer
     return injury,inferred,facts['record']
 
 
-def prepare_pending_investigation(worker,*,tick,actor,name,claim,gate):
-    """Assign an anonymous investigation, not an identity-specific sanction."""
-    import copy
+def assign_pending_investigation(c,worker,*,tick,actor,name,claim,gate,duration,seed=7):
+    """Assign an anonymous investigation only after a rejected unverified policy."""
     if gate['native_tally']!='rejected' or gate['identity_verified'] or gate['claim']!=claim:
         raise AssertionError('Expected unverified rejected policy')
-    snapshot=worker(dict(tick=tick,actor=actor,name=name,claim=claim))
-    assert worker(dict(tick=tick,snapshot=copy.deepcopy(snapshot)))==snapshot
-    return snapshot
+    def assign(mode,request):
+        result=worker(mode,request)
+        assert not result['results']
+        verify_pending_mission(worker,result['snapshot'],tick,rng=result['rng'],seed=seed)
+        return result
+    return advance_espionage(c,assign,tick,seed,assignment=dict(actor=actor,name=name,claim=claim,duration=duration))
 
 
-def verify_pending_mission(worker,snapshot,tick,*,rng=None):
+def verify_pending_mission(worker,snapshot,tick,*,rng,seed=7):
     """Check that a pending mission does not silently execute or alter its state."""
     from copy import deepcopy
-    request=dict(snapshot=deepcopy(snapshot),tick=tick)
-    if rng is not None:request['rng']=deepcopy(rng)
-    x=worker(request)
-    assert not x['results'] and x['snapshot']==snapshot
-    if rng is not None:assert x['rng']==rng
+    request=dict(snapshot=deepcopy(snapshot),tick=tick,rng=deepcopy(rng),seed=seed)
+    x=worker('espionage_progress',request)
+    assert not x['results'] and x['snapshot']==snapshot and x['rng']==rng
     return x
+
+
+def synchronize_pending_mission(c,worker,tick,seed=7):
+    """Restore and validate a pending mission at the shared world tick."""
+    def verify(mode,request):
+        if 'snapshot' not in request:raise ValueError('Missing espionage checkpoint')
+        return verify_pending_mission(worker,request['snapshot'],tick,rng=request['rng'],seed=seed)
+    return advance_espionage(c,verify,tick,seed)
 
 
 def infer_known_facts(api,facts,rules,known,tick,*,source='campaign'):

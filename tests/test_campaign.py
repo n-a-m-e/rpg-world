@@ -1,8 +1,10 @@
 """Routine campaign verification."""
 import json,sqlite3,unittest
 from contextlib import closing
-from tests.scenarios.checkpoint import aeon_pending,aeon_rng_init,aeon_rng_probe
+from tests.scenarios.checkpoint import aeon_pending,aeon_rng_probe
 from rpg_world.state import sha
+from rpg_world.information import advance_espionage, read_espionage_state
+from tests.fixtures import seed_espionage
 from tests.scenarios.checkpoint import aeon_sync
 import os
 import sys
@@ -16,7 +18,7 @@ from unittest.mock import patch
 from tests.scenarios.social import campaign,scaling,select_actor_ids,FIXED_ACTORS
 from rpg_world.characters import historical_social_scores
 from tests.fixtures import Quest
-from tests.scenarios.checkpoint import clock_guard
+from rpg_world.state import advance_subday_clock, exploration_time, digest
 import time
 from tests.scenarios.checkpoint import unified_clock
 from tests.scenarios.checkpoint import unified_refresh
@@ -25,46 +27,53 @@ from tests.scenarios.checkpoint import unified_refresh
 class Lifecycle(unittest.TestCase):
  def test_lifecycle(self):
   with closing(sqlite3.connect(':memory:')) as c:
-   c.executescript('create table integration_clock(day,tick);insert into integration_clock values(2,10);create table actors(id,name);insert into actors values(142,"A");create table integration_checkpoint(payload);create table integration_receipts(event_key primary key,day,result);create table integration_projection_registry(key,sha256);')
+   c.executescript('create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,10);create table actors(id,name);insert into actors values(142,"A");create table integration_checkpoint(payload);create table integration_receipts(event_key primary key,day,result);create table integration_projection_registry(key,sha256);')
    c.execute('insert into integration_checkpoint values(?)',(json.dumps({'current_projection':{'policy_evidence_gate':{'native_tally':'rejected','identity_verified':False,'claim':'x'}}}),));c.commit()
    snapshot={'missions':{'1':{'ends_tick':36000,'is_active':True}}}
-   def assign(x):return x.get('snapshot',snapshot)
-   with c: self.assertEqual(aeon_pending(c,assign),snapshot)
-   with c: self.assertIsNone(aeon_pending(c,assign))
-   def worker(x):
+   def worker(mode,x):
+    self.assertEqual(mode,'espionage_progress')
+    if 'assignment' in x:
+     self.assertEqual(x['assignment'],dict(actor=142,name='A',claim='x',duration=7))
+     return dict(snapshot=snapshot,rng=[1],results=[])
     s=json.loads(json.dumps(x['snapshot']));rng=x.get('rng',[1]);results=[]
     if x['tick']>=20 and s['missions']['1']['is_active']:
      s['missions']['1']['is_active']=False;results=['resolved'];rng=[2]
     return dict(snapshot=s,rng=rng,results=results)
-   with c:aeon_rng_init(c,worker)
+   with c:
+    c.execute('begin immediate')
+    self.assertEqual(aeon_pending(c,worker),snapshot)
+   with c: self.assertIsNone(aeon_pending(c,worker))
+   self.assertEqual(read_espionage_state(c),(10,snapshot,[1]))
    before=list(c.iterdump());r=aeon_rng_probe(c,worker);self.assertTrue(r['actual_mission_active']);self.assertEqual(before,list(c.iterdump()))
-   c.execute("update integration_aeon_rng set sha256='bad'")
+   c.execute("update espionage_state set sha256='bad'")
    with self.assertRaises(AssertionError):aeon_rng_probe(c,worker)
 
 # Aeon sync
 class AeonSyncTest(unittest.TestCase):
  def fixture(self,c):
-  c.executescript('create table integration_clock(tick,day);insert into integration_clock values(10,2);create table integration_aeon(tick,snapshot,sha256);create table integration_aeon_rng(state,sha256);')
-  b=json.dumps({'missions':{'1':{'is_active':True}}});v='[1,2]'
-  c.execute('insert into integration_aeon values(?,?,?)',(9,b,sha(b)))
-  c.execute('insert into integration_aeon_rng values(?,?)',(v,sha(v)));c.commit()
- def worker(self,x):
-  self.assertEqual(x['tick'],10);return dict(x,results=[])
+  c.executescript('create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,9);')
+  seed_espionage(c,9,{'missions':{'1':{'is_active':True}}},[1,2])
+  advance_subday_clock(c,1,expected_tick=9);c.commit()
+ def worker(self,mode,x):
+  self.assertEqual(mode,'espionage_progress');self.assertEqual(x['tick'],10);return dict(x,results=[])
  def test_sync_and_guard(self):
   with closing(sqlite3.connect(':memory:')) as c:
    self.fixture(c);c.execute('begin immediate');r=aeon_sync(c,self.worker)
-   self.assertTrue(r['mission_active']);self.assertEqual(r['day'],2)
-   self.assertEqual(c.execute('select tick from integration_aeon').fetchone()[0],10)
-   with self.assertRaises(sqlite3.IntegrityError):c.execute('update integration_aeon set tick=11')
-   c.rollback();self.assertEqual(c.execute('select tick from integration_aeon').fetchone()[0],9)
+   self.assertTrue(r['mission_active']);self.assertEqual(r['day'],0)
+   self.assertEqual(c.execute('select tick from espionage_state').fetchone()[0],10)
+   with self.assertRaises(ValueError):advance_espionage(c,self.worker,11,7)
+   c.rollback();self.assertEqual(c.execute('select tick from espionage_state').fetchone()[0],9)
  def test_reject_corruption_and_mutation(self):
   with closing(sqlite3.connect(':memory:')) as c:
    self.fixture(c)
-   for worker in (lambda x:dict(x,results=[1]),lambda x:dict(x,results=[],rng=[]),lambda x:dict(x,results=[],snapshot={} )):
+   for worker in (lambda mode,x:dict(x,results=[1]),lambda mode,x:dict(x,results=[],rng=[]),lambda mode,x:dict(x,results=[],snapshot={} )):
+    c.execute('begin immediate')
+    before=digest(c)
     with self.assertRaises(AssertionError):aeon_sync(c,worker)
-   c.execute("update integration_aeon_rng set sha256='bad'")
+    self.assertEqual(digest(c),before);c.rollback()
+   c.execute("update espionage_state set sha256='bad'")
    with self.assertRaises(AssertionError):aeon_sync(c,self.worker)
-   self.assertEqual(c.execute('select tick from integration_aeon').fetchone()[0],9)
+   self.assertEqual(c.execute('select tick from espionage_state').fetchone()[0],9)
 
 # Campaign profiles
 class CampaignMemory:
@@ -234,14 +243,15 @@ class CampaignProfilesTest(unittest.TestCase):
 class ClockGuardTest(unittest.TestCase):
  def test_guard(self):
   with sqlite3.connect(':memory:') as c:
-   c.execute('create table integration_checkpoint(day,payload)')
-   c.execute('create table integration_aevum(tick)')
-   c.execute('insert into integration_checkpoint values(?,?)',(306,json.dumps({'current_projection':{'action_tick':306*48+2}})))
-   c.execute('insert into integration_aevum values(?)',(306*48+2,));c.commit()
-   result=clock_guard(c)
-   self.assertEqual(set(result['rejected']),{'reverse','wrong_day','actor_clock_drift'})
-   self.assertEqual(c.execute('select tick from integration_aevum').fetchone()[0],306*48+2)
-   self.assertTrue(result['unchanged_after_rejections'])
+   c.executescript('create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14690);')
+   c.execute('begin immediate')
+   before=digest(c)
+   for elapsed,expected in [(-1,14690),(46,14690),(1,14689),(True,14690)]:
+    with self.assertRaises(ValueError):advance_subday_clock(c,elapsed,expected_tick=expected)
+    self.assertEqual(digest(c),before)
+   self.assertEqual(advance_subday_clock(c,1,expected_tick=14690),14691)
+   self.assertEqual(exploration_time(c),(306,14691))
+   c.rollback();self.assertEqual(digest(c),before)
 
 # Unified clock
 class UnifiedClockTest(unittest.TestCase):

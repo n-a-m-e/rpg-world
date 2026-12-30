@@ -28,6 +28,26 @@ def persist_actor_mind(c, actor, character):
     c.execute('update explore_minds set payload=? where actor=?', (dump(character), actor))
 
 
+def exploration_time(c):
+    """Read the authoritative half-hour tick and derive its calendar day."""
+    tick = val(c, 'select tick from explore_clock')
+    return tick // 48, tick
+
+
+def advance_subday_clock(c, elapsed, *, expected_tick=None):
+    """Move the shared clock within one day; the caller owns the transaction."""
+    day, tick = exploration_time(c)
+    if expected_tick is not None and tick != expected_tick:
+        raise ValueError('Shared clock changed')
+    if type(elapsed) is not int or elapsed <= 0:
+        raise ValueError('Elapsed ticks must be a positive integer')
+    end = tick + elapsed
+    if end // 48 != day:
+        raise ValueError('Day boundary requires full campaign scheduler; no silent clock divergence.')
+    c.execute('update explore_clock set tick=?', (end,))
+    return end
+
+
 def schema_installed(c, name):
     return row(c, 'select 1 from sqlite_master where name=?', (name,)) is not None
 

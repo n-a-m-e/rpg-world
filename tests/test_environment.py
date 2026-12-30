@@ -26,7 +26,7 @@ from tests.scenarios.movement import objects
 class AccessProjectionTests(unittest.TestCase):
     def test_policy_and_rollback(self):
         c=sqlite3.connect(':memory:'); self.addCleanup(c.close)
-        c.executescript('create table locations(id integer primary key,parent_location_id integer,notes text); create table actors(id integer primary key,current_location_id integer); insert into actors values(142,5),(645,5); create table integration_clock(tick integer); insert into integration_clock values(29);')
+        c.executescript('create table locations(id integer primary key,parent_location_id integer,notes text); create table actors(id integer primary key,current_location_id integer); insert into actors values(142,5),(645,5); create table explore_clock(id integer primary key check(id=1),tick integer not null); insert into explore_clock values(1,29);')
         l=dict(width=30,height=30,tiles=[[8]*30 for _ in range(30)],rooms=[dict(x=24,y=20,w=1,h=1,connected_to=[],room_type='kitchen')])
         c.execute('insert into locations values(134,5,?)',(json.dumps(l),)); c.commit()
         execute(c,'rooms',rooms)

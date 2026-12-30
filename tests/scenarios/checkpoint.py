@@ -5,7 +5,7 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import scenario_command, preserve_database_path
-from rpg_world.state import assert_database_integrity
+from rpg_world.state import assert_database_integrity, exploration_time
 from rpg_world.state import backup, sha
 from tests.scenarios import persist_checkpoint_payload, verify_projection_registry, has_integration_receipt, record_integration_receipt
 import sqlite3, json, glob, subprocess
@@ -15,9 +15,9 @@ from rpg_world.story import social_interaction_candidates
 from tests.scenarios import historical_social_projection as social_projection
 from rpg_world.environment import colocated_pairs,note_local_actor,actors_colocated
 from rpg_world.runtime import perceived_state
-from rpg_world.information import prepare_pending_investigation,verify_pending_mission
-from rpg_world.upstream import load_story_recognizer
-from tests.scenarios import register_historical_projections, install_historical_clock, historical_mission_snapshot, historical_aeon_snapshot, persist_pending_mission, initialize_historical_mission_rng, synchronize_historical_mission_clock
+from rpg_world.information import assign_pending_investigation, read_espionage_state, synchronize_pending_mission, advance_espionage
+from rpg_world.upstream import load_story_recognizer, run_worker
+from tests.scenarios import register_historical_projections
 
 # Cross refresh
 def recognize(c, ns):
@@ -25,7 +25,7 @@ def recognize(c, ns):
  return sorted({tuple(x) for x in pairs['_excavate_rivalries']})
 
 def social_refresh(c, ns):
- d,t=c.execute('select day,tick from integration_clock').fetchone()
+ d,t=exploration_time(c)
  s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
  pairs=recognize(c,ns)
  loc=lambda a:c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]
@@ -38,7 +38,7 @@ def social_refresh(c, ns):
  return result
 
 def social_candidates(c, recognizer):
-    _,tick=c.execute('select day,tick from integration_clock').fetchone()
+    _,tick=exploration_time(c)
     return social_interaction_candidates(c,social_projection(c,recognizer),tick)
 
 
@@ -49,7 +49,7 @@ def social_candidate_probe(c,recognizer,profile):
     project=social_candidates if is_candidates else social_projection
     with c:
         c.execute('begin immediate')
-        day,tick=c.execute('select day,tick from integration_clock').fetchone()
+        day,tick=exploration_time(c)
         before=project(c,recognizer)
         if is_candidates:
             assert len({x['key'] for x in before})==len(before)
@@ -182,13 +182,14 @@ def run_unified(r,p,fixture):
 
 def aeon_pending(c, worker, crash=False):
  import os
- day,tick=c.execute('select day,tick from integration_clock').fetchone()
+ day,tick=exploration_time(c)
  key=f'aeon-investigation:{tick}'
  if has_integration_receipt(c,key):return None
  s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0]);cp=s['current_projection'];gate=cp['policy_evidence_gate']
  name=c.execute('select name from actors where id=142').fetchone()[0]
- snapshot=prepare_pending_investigation(worker,tick=tick,actor=142,name=name,claim=gate['claim'],gate=gate)
- h=persist_pending_mission(c,tick,snapshot)
+ result=assign_pending_investigation(c,worker,tick=tick,actor=142,name=name,claim=gate['claim'],gate=gate,duration=7)
+ snapshot=result['snapshot']
+ h=c.execute('select sha256 from espionage_state').fetchone()[0]
  if crash:os._exit(80)
  cp['aeon_pending']=dict(claim=gate['claim'],tick=tick,actor=142,status='pending',sha256=h)
  persist_checkpoint_payload(c,s,sort_keys=True)
@@ -196,61 +197,31 @@ def aeon_pending(c, worker, crash=False):
  assert_database_integrity(c)
  return snapshot
 
-def aeon_rng_init(c,worker):
- tick=c.execute('select tick from integration_clock').fetchone()[0]
- _,snapshot=historical_mission_snapshot(c)
- x=verify_pending_mission(worker,snapshot,tick)
- initialize_historical_mission_rng(c,tick,x['rng'])
-
 def aeon_rng_probe(c,worker):
- tick,day=c.execute('select tick,day from integration_clock').fetchone()
- _,snapshot,rng=historical_aeon_snapshot(c)
+ day,tick=exploration_time(c)
+ _,snapshot,rng=read_espionage_state(c,expected_tick=tick)
  from copy import deepcopy
- x=dict(snapshot=snapshot,rng=rng);deadline=int(x['snapshot']['missions']['1']['ends_tick']/1800)
- early=worker(dict(deepcopy(x),tick=deadline-1));assert not early['results'] and early['rng']==x['rng']
- a=worker(dict(deepcopy(x),tick=deadline));b=worker(dict(deepcopy(x),tick=deadline));assert a==b and len(a['results'])==1
- repeat=worker(dict(snapshot=deepcopy(a['snapshot']),rng=deepcopy(a['rng']),tick=deadline));assert not repeat['results'] and repeat['rng']==a['rng']
+ x=dict(snapshot=snapshot,rng=rng,seed=7);deadline=int(x['snapshot']['missions']['1']['ends_tick']/1800)
+ early=worker('espionage_progress',dict(deepcopy(x),tick=deadline-1));assert not early['results'] and early['rng']==x['rng']
+ a=worker('espionage_progress',dict(deepcopy(x),tick=deadline));b=worker('espionage_progress',dict(deepcopy(x),tick=deadline));assert a==b and len(a['results'])==1
+ repeat=worker('espionage_progress',dict(snapshot=deepcopy(a['snapshot']),rng=deepcopy(a['rng']),tick=deadline,seed=7));assert not repeat['results'] and repeat['rng']==a['rng']
  assert_database_integrity(c)
  return dict(day=day,tick=tick,deadline=deadline,early_rejected=True,deterministic_future_probe=True,duplicate_resolution_prevented=True,probe_result=a['results'],probe_mission=a['snapshot']['missions']['1'],actual_mission_active=x['snapshot']['missions']['1']['is_active'])
 
 def aeon_sync(c, worker):
  """Validate a pending mission at the authoritative tick without advancing it."""
- tick,day=c.execute('select tick,day from integration_clock').fetchone()
- _,snapshot,rng=historical_aeon_snapshot(c)
- x=verify_pending_mission(worker,snapshot,tick,rng=rng)
- synchronize_historical_mission_clock(c,tick)
+ day,tick=exploration_time(c)
+ x=synchronize_pending_mission(c,worker,tick)
  try:
-  c.execute('update integration_aeon set tick=?',(tick+1,))
- except sqlite3.IntegrityError as exc:
-  assert str(exc)=='Aeon clock mismatch'
+  advance_espionage(c,worker,tick+1,7)
+ except ValueError as exc:
+  assert str(exc)=='Espionage clock mismatch'
  else:
   raise AssertionError('guard failed')
  assert_database_integrity(c)
  return dict(day=day,tick=tick,mission_active=x['snapshot']['missions']['1']['is_active'],rng_unchanged=True,invalid_tick_rejected=True)
 
 
-
-def clock_guard(c):
- """Install and probe the historical authoritative clock guards."""
- day,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
- tick=c.execute('select tick from integration_aevum').fetchone()[0]
- assert tick==json.loads(raw)['current_projection']['action_tick']
- with c:
-  c.execute('begin immediate')
-  install_historical_clock(c,day,tick)
- before=sha('\n'.join(c.iterdump()));tests={}
- for name,sql,expected in [('reverse','update integration_clock set tick=tick-1','clock reversal'),('wrong_day','update integration_clock set day=305','CHECK constraint failed'),('actor_clock_drift','update integration_aevum set tick=tick+1','clock mismatch')]:
-  try:
-   c.execute(sql)
-  except sqlite3.IntegrityError as exc:
-   assert expected in str(exc),str(exc);tests[name]=str(exc)
-  else:
-   raise AssertionError(name)
-  finally:
-   c.rollback()
- assert before==sha('\n'.join(c.iterdump()))
- assert_database_integrity(c)
- return dict(day=day,tick=tick,rejected=tests,unchanged_after_rejections=True,sql_hash=before)
 
 HISTORICAL_GROUPS={
  "autonomous":["planner","meal","goal_execution","feed","continuation_test"],
@@ -330,15 +301,13 @@ def cross_refresh_main():
  parser.add_argument("--output",type=Path,required=True)
  parser.add_argument("--fixture",type=Path,required=True)
  parser.add_argument("--restore",type=Path)
- parser.add_argument("--profile",choices=("cross","social","unified","clock","aeon","aeon-pending","aeon-rng","clock-guard","social-projection","social-candidates","registry","perception"),default="cross")
+ parser.add_argument("--profile",choices=("cross","social","unified","clock","aeon","aeon-pending","aeon-rng","social-projection","social-candidates","registry","perception"),default="cross")
  parser.add_argument("--clock-replay",type=Path,help="Internal fresh-process clock replay database")
- parser.add_argument("--aeon-worker",type=Path,help="Trusted historical Aeon RNG worker")
  parser.add_argument("--crash",action="store_true",help="Inject historical pending assignment crash")
  parser.add_argument("--recognizer",type=Path,help="Trusted historical Talktown drama source")
  parser.add_argument("--social-verify",type=Path,help="Internal fresh-process projection verification")
  a=parser.parse_args()
  if sys.flags.optimize: parser.error("Assertions must be enabled")
- if a.profile.startswith("aeon") and a.aeon_worker is None:parser.error("--aeon-worker required for aeon")
  r=a.source_root.resolve(strict=True)
  if a.clock_replay:
   if a.profile!="clock":parser.error("clock replay requires clock profile")
@@ -359,22 +328,15 @@ def cross_refresh_main():
  
  if a.profile.startswith('aeon'):
   from contextlib import closing
-  worker_path=a.aeon_worker.resolve(strict=True)
-  def worker(payload):
-   return json.loads(subprocess.check_output([sys.executable,str(worker_path)],input=json.dumps(payload),text=True))
+  def worker(mode,payload):
+   return run_worker(r,mode,payload)
   f=p/'world.db';backup(a.fixture,f)
   with closing(sqlite3.connect(f)) as c,c:
    c.execute('begin immediate')
    if a.profile=='aeon-pending':result=aeon_pending(c,worker,a.crash)
-   elif a.profile=='aeon-rng':aeon_rng_init(c,worker)
-   else:result=aeon_sync(c,worker)
+   elif a.profile=='aeon':result=aeon_sync(c,worker)
   if a.profile=='aeon-rng':
    with closing(sqlite3.connect(f)) as c:result=aeon_rng_probe(c,worker)
-  (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result));return
- if a.profile=='clock-guard':
-  from contextlib import closing
-  f=p/'world.db';backup(a.fixture,f)
-  with closing(sqlite3.connect(f)) as c:result=clock_guard(c)
   (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result));return
  if a.profile=='clock':
   out={}
