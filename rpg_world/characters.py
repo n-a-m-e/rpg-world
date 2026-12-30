@@ -595,15 +595,6 @@ def validate_actor_memories(factory,records):
         return actors
 
 
-def resave_memory_at_clock(factory,blob,checksum,clock):
-    """Reload without decay and save at an explicit simulation clock."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path=Path(tmp)/'memory.json'
-        with learning_clock(clock):
-            n=restore_memory(factory,(blob,checksum),path)
-            n.save(str(path),overwrite=True)
-        return path.read_bytes()
-
 def experiment_action_scores(score,day,hunger,preference,enabled=True,action_name='experiment',fallback_name='family'):
     """Compete a risky experiment against family responsibilities using native Aevum."""
     char={'needs':{'hunger':hunger,'family_responsibility':50,'safety':50},'traits':{'rule_obedience':0},

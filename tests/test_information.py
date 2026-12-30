@@ -578,15 +578,6 @@ class InvestigationProfiles(unittest.TestCase):
                     lambda:self.fail('no medical inference before encounter'),N,N,None,Path(tmp)/'memory.json')
             self.assertEqual(digest(c),before)
 
-def checkpoint_fixture(c):
-    c.executescript("""
-    create table actors(id primary key,current_location_id);insert into actors values(142,5),(645,5);
-    create table calendar(day);insert into calendar values(294);
-    create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
-    """)
-    blob=b'{}';c.execute('insert into integration_checkpoint values(?)',(json.dumps(dict(day=294,location=5)),));persist_memory(c,142,blob)
-    c.commit()
-
 class AtomicProfiles(unittest.TestCase):
     def test_actor_state_process_crashes_and_duplicate(self):
         with TemporaryDirectory() as tmp:
@@ -619,33 +610,40 @@ class AtomicProfiles(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             p=Path(tmp);source=p/'source.db'
             with sqlite3.connect(source) as c:
-                checkpoint_fixture(c)
                 c.executescript("""
-                create table integration_receipts(event_key primary key,day,result);
-                create table civilian_enterprises(id integer primary key,cash);
-                create table commercial_stock(id integer primary key,enterprise_id,good_id,quantity);
-                create table merchant_trade_offers(id integer primary key,seller,stock,quantity,price);
-                create table merchant_trade_contracts(id integer primary key,offer_id,buyer,quantity);
+                create table actors(id integer primary key,current_location_id);insert into actors values(142,5),(645,5);
+                create table calendar(day);insert into calendar values(294);
+                create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14112);
+                create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
+                create table market_goods(id integer primary key);insert into market_goods values(2);
+                create table civilian_enterprises(id integer primary key,cash,owner_actor_id references actors(id),location_id);
+                create table commercial_stock(id integer primary key,enterprise_id references civilian_enterprises(id),good_id references market_goods(id),quantity);
+                create table merchant_trade_offers(id integer primary key,seller_enterprise_id references civilian_enterprises(id),stock_id references commercial_stock(id),quantity,unit_price);
+                create table merchant_trade_contracts(id integer primary key,offer_id references merchant_trade_offers(id),buyer references civilian_enterprises(id),quantity,status);
                 """)
+                from rpg_world.runtime import SCHEMA
+                c.executescript(SCHEMA)
+                persist_memory(c,142,b'{}')
             original=source.read_bytes();up=p/'up'
             for name in ('engine','maxim','maxim/decisions'):
                 x=up/name;x.mkdir(parents=True,exist_ok=True);(x/'__init__.py').touch()
-            (up/'engine/db.py').write_text('import sqlite3,os\ndef connect():return sqlite3.connect(os.environ["CAERNESS_DB_PATH"])\n')
+            (up/'engine/db.py').write_text('import sqlite3,os\ndef connect():\n c=sqlite3.connect(os.environ["CAERNESS_DB_PATH"]);c.execute("pragma foreign_keys=on");return c\n')
             (up/'engine/simulation.py').write_text('def current_day(c):return c.execute("select day from calendar").fetchone()[0]\n')
-            (up/'engine/civilian.py').write_text('def create_enterprise(c,*a,**kw):return c.execute("insert into civilian_enterprises(cash) values(?)",(kw["cash"],)).lastrowid\n')
+            (up/'engine/civilian.py').write_text('def create_enterprise(c,*a,**kw):return c.execute("insert into civilian_enterprises(cash,owner_actor_id,location_id) values(?,?,?)",(kw["cash"],kw["owner_actor_id"],kw["location_id"])).lastrowid\n')
             (up/'engine/agriculture.py').write_text('def _stock_upsert(c,seller,loc,good,qty,day):return c.execute("insert into commercial_stock(enterprise_id,good_id,quantity) values(?,?,?)",(seller,good,qty)).lastrowid\n')
             (up/'engine/merchant.py').write_text("""
 def create_trade_offer(c,seller,stock,qty,price):
- return c.execute('insert into merchant_trade_offers(seller,stock,quantity,price) values(?,?,?,?)',(seller,stock,qty,price)).lastrowid
+ return c.execute('insert into merchant_trade_offers(seller_enterprise_id,stock_id,quantity,unit_price) values(?,?,?,?)',(seller,stock,qty,price)).lastrowid
 def create_trade_contract(c,buyer,offer,qty):
- return c.execute('insert into merchant_trade_contracts(offer_id,buyer,quantity) values(?,?,?)',(offer,buyer,qty)).lastrowid
+ return c.execute('insert into merchant_trade_contracts(offer_id,buyer,quantity,status) values(?,?,?,?)',(offer,buyer,qty,'pending')).lastrowid
 def dispatch_trade_contract(c,cid):
  offer,buyer,qty=c.execute('select offer_id,buyer,quantity from merchant_trade_contracts where id=?',(cid,)).fetchone()
- seller,stock,price=c.execute('select seller,stock,price from merchant_trade_offers where id=?',(offer,)).fetchone()
+ seller,stock,price=c.execute('select seller_enterprise_id,stock_id,unit_price from merchant_trade_offers where id=?',(offer,)).fetchone()
  c.execute('update civilian_enterprises set cash=cash+? where id=?',(qty*price,seller))
  c.execute('update civilian_enterprises set cash=cash-? where id=?',(qty*price,buyer))
  c.execute('update commercial_stock set quantity=quantity-? where id=?',(qty,stock))
  c.execute('insert into commercial_stock(enterprise_id,good_id,quantity) values(?,2,?)',(buyer,qty))
+ c.execute("update merchant_trade_contracts set status='fulfilled' where id=?",(cid,))
 """)
             (up/'maxim/decisions/nac.py').write_text("""
 import json
@@ -655,7 +653,9 @@ Valence=N(POSITIVE='positive')
 class NAc:
  def load(self,p,apply_decay):self.m=json.loads(Path(p).read_text())
  def observe(self,**kw):
-  assert kw['event_signature']=='purchase:294' and kw['outcome_signature']=='fulfilled'
+  assert kw['event_signature']=='purchase:1' and kw['event_type']=='trade' and kw['outcome_signature']=='fulfilled'
+  import time
+  assert time.time()==294*86400
   self.m[kw['event_signature']]=.57
   return N(predicted_value=.57)
  def save(self,p,overwrite):Path(p).write_text(json.dumps(self.m))
@@ -672,6 +672,13 @@ class NAc:
             self.assertEqual(d['cases'][2]['state']['stock'],[18,2])
             self.assertEqual(d['cases'][2]['state'],d['cases'][3]['state'])
             self.assertTrue(d['reload'])
+            with sqlite3.connect(dest/'world.db') as c:
+                self.assertEqual(c.execute('select actor,tick_before from sched_actions').fetchall(),[(142,14112)])
+                self.assertEqual(c.execute('select status from merchant_trade_contracts').fetchall(),[('fulfilled',)])
+                self.assertEqual(c.execute('select actor,signature,prediction,memory_hash from sched_learning').fetchall(),
+                                 [(142,'purchase:1',.57,actor_memory_record(c,142)[1])])
+                self.assertEqual(json.loads(actor_memory_record(c,142)[0]),{'purchase:1':.57})
+                self.assertFalse(c.execute("select name from sqlite_master where name like 'integration_%'").fetchall())
             self.assertEqual(source.read_bytes(),original)
 
 # Map witness registry profiles
