@@ -959,6 +959,42 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_anonymous_sleep_physiology_frontier_replay(self):
+        from rpg_world.population import GROUP_SCHEMA,advance_group_needs
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+GROUP_SCHEMA+"""
+                create table cohorts(id integer primary key,status text);
+                insert into cohorts values(7,'active');
+                insert into sched_biology values('fixture',1,2,1,10);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
+                    values(7,'fixture',48,48,0,0);
+                insert into sched_group_needs values(7,'{"fatigue":80}',0);
+                insert into sched_activities(action,cohort,kind,started_tick,due_tick,status)
+                    values('sleep',7,'sleep',0,2,'running');
+            """)
+            def awake(mind,hours):mind['needs']['fatigue']+=hours*4
+            def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
+            def fatigue():
+                return json.loads(val(c,'select payload from sched_group_needs where cohort=7'))['fatigue']
+            with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
+                c.execute('savepoint physiology')
+                def execute():
+                    advance_group_needs(c,0,1,awake,sleep)
+                    self.assertEqual(fatigue(),70)
+                    advance_group_needs(c,1,2,awake,sleep)
+                    self.assertEqual(fatigue(),60)
+                    c.execute("update sched_activities set status='completed',finished_tick=2 where action='sleep'")
+                    advance_group_needs(c,2,3,awake,sleep)
+                    self.assertEqual(fatigue(),62)
+                    return digest(c)
+                expected=execute()
+                c.execute('rollback to physiology')
+                self.assertEqual(fatigue(),80)
+                self.assertEqual(execute(),expected)
+                with self.assertRaisesRegex(ValueError,'frontier mismatch'):
+                    advance_group_needs(c,2,3,awake,sleep)
+
     def test_unified_target_selection_and_collective_activity_replay(self):
         with sqlite3.connect(':memory:') as c:
             c.executescript(runtime.SCHEMA+"""
