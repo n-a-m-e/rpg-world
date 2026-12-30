@@ -178,6 +178,7 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     c.execute('insert into sched_group_needs values(?,?,?)',(cohort,dump(initial),tick))
+    store_physiological_subsets(c,cohort,[(population,initial)],tick)
     return cohort
 
 
