@@ -1,0 +1,101 @@
+name: Portable RPG World runtime
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Package runtime and pinned dependencies
+        run: |
+          mkdir -p bundle/wheelhouse bundle/engines
+          cp -r rpg_world configuration tests docs bundle/
+          cp README.md AGENTS.md bundle/
+          cp configuration/locks/routine-tests.txt bundle/requirements.txt
+          python -m pip download --only-binary=:all: --no-deps -r bundle/requirements.txt -d bundle/wheelhouse
+          # Separate probe environment: do not mix incompatible NumPy pins.
+          mkdir -p bundle/probe-wheelhouse
+          python -m pip download --only-binary=:all: --no-deps -r configuration/locks/autonomous-world-probe.txt -d bundle/probe-wheelhouse
+      - name: Fetch pinned upstream sources and report omissions
+        run: |
+          python - <<'PY'
+          import json, pathlib, re, subprocess, zipfile, tempfile, hashlib, ast, fnmatch
+          from rpg_world.upstream import archive_members
+          root = pathlib.Path("bundle")
+          registry = json.loads(pathlib.Path("configuration/engines.json").read_text())
+          report = []
+          provenance = {}
+          claimed = {}
+          for engine in registry["engines"]:
+              name, url, rev = engine["id"], engine.get("repository"), engine.get("revision")
+              if not url or not rev:
+                  report.append(f"{name}: MISSING pinned source")
+                  continue
+              assert re.fullmatch(r"https://github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", url)
+              assert re.fullmatch(r"[0-9a-f]{40}", rev)
+              with tempfile.TemporaryDirectory() as tmp:
+                  archive = pathlib.Path(tmp)/"source.zip"
+                  try:
+                      subprocess.run(["curl","--fail","--location","--retry","2","--max-time","180","--output",str(archive),url.replace("https://github.com/","https://codeload.github.com/")+"/zip/"+rev],check=True)
+                      with zipfile.ZipFile(archive) as z:
+                          names = archive_members(z,name,claimed)
+                          z.extractall(root/"engines")
+                      for folder in names:
+                          provenance[folder] = {"revision":rev,"sha256":hashlib.sha256(archive.read_bytes()).hexdigest(),"repository":url}
+                      report.append(f"{name}: packaged {rev}; not qualified")
+                  except (subprocess.CalledProcessError, ValueError, zipfile.BadZipFile) as exc:
+                      report.append(f"{name}: FAILED {exc}")
+          patterns=set()
+          for file in pathlib.Path("rpg_world").glob("*.py"):
+              for node in ast.walk(ast.parse(file.read_text())):
+                  if isinstance(node,ast.Constant) and isinstance(node.value,str) and re.fullmatch(r"[A-Za-z0-9_-]+\*",node.value):
+                      patterns.add(node.value)
+          for pattern in sorted(patterns):
+              matches=[p for p in provenance if fnmatch.fnmatchcase(p,pattern)]
+              if len(matches)!=1: report.append(f"adapter {pattern}: UNRESOLVED ({len(matches)} matches)")
+          (root/"engines"/"reviewed-sources.json").write_text(json.dumps(provenance,indent=2))
+          (root/"engine-status.txt").write_text("\n".join(report)+"\n")
+          print("\n".join(report))
+          PY
+      - name: Test offline core runtime
+        run: |
+          python -m venv /tmp/rpg-offline
+          /tmp/rpg-offline/bin/python -m pip install --no-index --no-deps --find-links=bundle/wheelhouse -r bundle/requirements.txt
+          cd bundle
+          /tmp/rpg-offline/bin/python -m pip check
+          /tmp/rpg-offline/bin/python -m unittest discover -s tests -v
+          /tmp/rpg-offline/bin/python -m rpg_world --help
+          /tmp/rpg-offline/bin/python - <<'PY'
+          import apsw, numpy
+          db=apsw.Connection(":memory:")
+          db.execute("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER)")
+          db.execute("INSERT INTO actor VALUES(1,100)")
+          s=apsw.Session(db,"main")
+          s.attach("actor")
+          db.execute("UPDATE actor SET health=80")
+          delta=s.changeset()
+          s.close()
+          apsw.Changeset.apply(apsw.Changeset.invert(delta),db)
+          assert db.execute("SELECT health FROM actor").fetchone()==(100,)
+          apsw.Changeset.apply(delta,db)
+          assert db.execute("SELECT health FROM actor").fetchone()==(80,)
+          PY
+      - name: Record bundle identity and checksums
+        run: |
+          printf 'commit=%s\npython=%s\nplatform=linux-x86_64\nqualification=core-only\n' "$GITHUB_SHA" "$(python -V)" > bundle/runtime.txt
+          cd bundle
+          find . -type d -name __pycache__ -prune -exec rm -rf {} +
+          find . -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rpg-world-runtime-cp313-linux-x86_64
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 30
