@@ -345,14 +345,15 @@ jobs:
           set +e
           /tmp/rpg-offline/bin/python - <<'PY' > "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt" 2>&1
           import doltlite
-          import sqlite3,os,pathlib,hashlib
+          import sqlite3,os,pathlib,hashlib,sys
+          sys.path.insert(0,os.environ['GITHUB_WORKSPACE'])
+          from rpg_world.state import install_world_clock
           db=sqlite3.connect(os.environ["CAERNESS_DB_PATH"])
           db.executescript(pathlib.Path(os.environ["CAERNESS_IMPORT_SQL"]).read_text())
           db.close()
           from engine.db import connect
           from engine.simulation import advance_connection,current_day
           c=connect()
-          from datetime import datetime,timedelta
           try:
               start=current_day(c)
               print("Opening day",start,flush=True)
@@ -373,14 +374,12 @@ jobs:
                   return result
               # Use a world-day clock, never the host clock, for SQL timestamp writes.
               def advance_world_day():
-                  stamp=(datetime(2000,1,1)+timedelta(days=current_day(c)+1)).strftime("%Y-%m-%d %H:%M:%S")
-                  c.create_function("current_timestamp",0,lambda:stamp,deterministic=True)
-                  assert c.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]==stamp
+                  install_world_clock(c,(current_day(c)+1)*48)
+                  c.execute("BEGIN IMMEDIATE")
                   advance_connection(c,1)
               initial=logical_digest()
               initial_tables=table_digests()
               advance_world_day()
-              c.commit()
               assert current_day(c)==start+1
               assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
               assert not c.execute("PRAGMA foreign_key_check").fetchall()
