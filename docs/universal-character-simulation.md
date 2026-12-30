@@ -97,9 +97,9 @@ for craft is not implemented.
 
 A pristine Caerness world installs scheduler state without creating the
 reconstructed exploration inn, test IDs 142/645, accounts, cash, or stock.
-Existing specialist minds and newly encountered actors with explicitly
-mapped native subtypes are discovered automatically in ordered native
-identity order. Relational biology profiles configure enabled needs,
+All living native identities and existing specialist minds are enrolled automatically
+in ordered native identity order; explicitly mapped native subtypes supersede
+baseline life-stage models. Relational biology profiles configure enabled needs,
 activity capability families, initial needs and drift/recovery/duration
 multipliers. A configured animal and monster use the same rule interface
 as a human, with different parameters; no resource or new location is granted
@@ -350,17 +350,17 @@ are explicit test parameters, not default production world data.
 
 These are actual world integrations with explicit initial test calibration,
 not proof that all resident characters already have full daily lives.
-The native opening has 784 living characters and 430 descriptive subtypes;
-no authoritative biological species taxonomy was found. Unmapped characters
-retain native, often much coarser, autonomous review profiles. The first
-seven-day specialist test did not observe an additional uncalibrated native
-review. No production human mind or inventory is invented for them.
+The native opening has 782 active characters and two historical records.
+No authoritative biological species taxonomy was found across the descriptive
+subtypes. Every living identity now carries baseline physiological state,
+while native significance and review cadence remain independently authoritative.
+No production inventory, cash or location is invented for them.
 
 ## Remaining architecture blockers
 
-* Authoritative biological classifications, needs (including thirst/hygiene
-  where biologically appropriate) and reachable resources for every
-  applicable native character; actual world-wide subday autonomy.
+* More authoritative species classifications, needs (including thirst/hygiene
+  where biologically appropriate), and reachable resources for every
+  applicable native character. Baseline world-wide subday autonomy is enrolled.
 * Native review/role exposure cadence reconciliation with the subday
   frontier without double-simulating actors or altering native event rates.
 * General goal-to-plan and knowledge-bounded movement, area avoidance,
@@ -371,12 +371,11 @@ review. No production human mind or inventory is invented for them.
   events. Configured cohorts are not evidence that native animals hunt.
 * Native craft occupation, interruptible multi-stage exploration, and
   conversion/removal of the remaining synchronous step/run path.
-* Native-only actor biological enrollment, ecological resource coupling,
-  and actual integrated full-population detailed workload replay, plus wider
-  coverage of specialist environments, learning, interaction and contention.
+* Ecological resource coupling, wider coverage of specialist environments,
+  learning, interaction and contention, and universal species-specific
+  activity planning beyond the baseline provider.
 
 The shared frontier deliberately fails closed on unconverted exploration
-rather than silently inventing an idle action. The old synchronous path
-cannot run while a frontier activity is active, and is not the recommended
-conversational interface. Keep the implementation branch separate from main
+rather than silently inventing an idle action. The obsolete synchronous path is rejected in new universal campaigns;
+use the common instruction and checkpointed advance interface. Keep the implementation branch separate from main
 until these remaining limitations are addressed and qualified.

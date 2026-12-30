@@ -337,12 +337,150 @@ def synchronize_detail(c,tick):
 
 class InstructionOperations:
     """Instructions and actor-relative observations require only native state."""
+    def install_default_biologies(self,c):
+        """Conservative, explicit simulation defaults, not native health or resources.
+
+        Caerness's subtype is a narrative role, not a species taxonomy. Known
+        life stages have distinct capabilities; explicitly configured species
+        take precedence. Unknown living creatures get a minimal physical
+        provider and retain any native decision capabilities they already have.
+        """
+        physical=('sleep','eat','eat-stock')
+        ordinary=physical+('native','meal','family','verify','survey','work','social','news','market','aid')
+        common={'hunger':30,'fatigue':40,'social':0,'family_responsibility':0,'training_drive':0}
+        for stage,scale,duration,threshold,caps in (
+                ('infant',1.5,.5,25,physical),
+                ('child',1.2,1,40,physical+('family','social','native','meal')),
+                ('youth',1,1,45,ordinary),
+                ('adult',1,1,45,ordinary),
+                ('elder',1,1,40,ordinary),
+                ('unknown',1,1,45,ordinary)):
+            self.define_biology(c,'native/'+stage,awake_scale=scale,sleep_duration_scale=duration,
+                sleep_threshold=threshold,capabilities=caps,initial_needs=common)
+
+    def refresh_roster(self,c):
+        """Enrol all living identities, including births and newly resolved members."""
+        default=row(c,"select 1 from sched_biology where id='native/unknown'")
+        tick=val(c,'select tick from explore_clock')
+        if default:
+            life="left join actor_life_profiles l on l.actor_id=a.id" if schema_installed(c,'actor_life_profiles') else ''
+            phase="case when l.life_stage in ('infant','child','youth','adult','elder') then l.life_stage else 'unknown' end" if life else "'unknown'"
+            # Native life stages are checked even after initial enrolment; a
+            # maturing character changes capabilities without resetting needs.
+            rows=c.execute(f"""select a.id,coalesce(s.model,'native/'||{phase}),b.model,m.actor,d.actor
+                from actors a {life} left join sched_biology_subtypes s on s.subtype=a.subtype
+                left join sched_actor_biology b on b.actor=a.id left join explore_minds m on m.actor=a.id
+                left join sched_actor_detail d on d.actor=a.id
+                where a.actor_type='character' and a.status not in ('dead','deceased','historical')
+                and (b.actor is null or m.actor is null or (b.model like 'native/%' and b.model<>coalesce(s.model,'native/'||{phase})))
+                order by a.id""").fetchall()
+            defaults={};initial_states={}
+            for actor,model,old,mind,detail in rows:
+                if model not in defaults:
+                    defaults[model]=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+                needs=defaults[model]
+                if old is not None and mind is None:
+                    raise ValueError('Configured character lost its mind')
+                if mind is None:
+                    if detail is None:
+                        # Share the first exact state immediately, so opening
+                        # enrolment never materializes hundreds of duplicate needs.
+                        if model not in initial_states:initial_states[model]=intern_needs(c,needs)
+                        key=initial_states[model]
+                        c.execute('insert into explore_minds values(?,?)',(actor,dump({'traits':{},'activity_preferences':{},'recent_actions':[]})))
+                        c.execute("insert into sched_actor_detail values(?,'auto','aggregate',?,?)",(actor,key,tick))
+                        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
+                    else:self.bind_biology(c,actor,model,initial_needs=needs)
+                else:
+                    ch=actor_mind(c,actor)
+                    # Preserve pre-existing specialist state; add only
+                    # unrepresented baseline needs, never reset known values.
+                    current=ch.setdefault('needs',{})
+                    missing={k:v for k,v in needs.items() if k not in current}
+                    if old is not None and old!=model:
+                        # An explicit species correction supersedes baseline
+                        # drives. Preserve overlapping values and deterministically
+                        # initialise new needs; prior values remain in version history.
+                        ch['needs']={k:current.get(k,v) for k,v in needs.items()}
+                        persist_actor_mind(c,actor,ch)
+                    elif missing:
+                        current.update(missing);persist_actor_mind(c,actor,ch)
+                    if old is None:
+                        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
+                    elif old!=model:
+                        c.execute('update sched_actor_biology set model=? where actor=?',(model,actor))
+        elif row(c,'select 1 from sched_biology_subtypes limit 1'):
+            # Explicit models also support isolated specialist qualification.
+            for actor,model in c.execute("""select a.id,s.model from actors a join sched_biology_subtypes s on s.subtype=a.subtype
+                    where a.actor_type='character' and a.status not in ('dead','deceased','historical')
+                    and not exists(select 1 from sched_actor_biology b where b.actor=a.id) order by a.id""").fetchall():
+                initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
+                    c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+                self.bind_biology(c,actor,model,initial_needs=initial)
+        c.execute("""insert into sched_roster(actor,observed_tick)
+            select m.actor,? from explore_minds m join actors a on a.id=m.actor
+            where a.actor_type='character' and a.status not in ('dead','deceased','historical')
+            and not exists(select 1 from sched_roster r where r.actor=m.actor)
+            order by m.actor""",(tick,))
+
+    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,sleep_threshold=10,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive'),
+                       native_subtypes=(),initial_needs=None):
+        """Configure a species or individual biology; no actor ownership distinction."""
+        import math
+        rates=(awake_scale,sleep_scale,sleep_duration_scale)
+        if type(sleep_threshold) not in (int,float) or not math.isfinite(sleep_threshold) or not 0<=sleep_threshold<=100:raise ValueError('Invalid sleep threshold')
+        if not isinstance(id,str) or not id or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in rates):
+            raise ValueError('Biology rates must be finite and positive')
+        if any(not isinstance(x,str) or not x for x in capabilities):raise ValueError('Invalid activity capability')
+        caps=sorted(set(capabilities));active=sorted(set(needs))
+        if not set(active).issubset({'hunger','fatigue','social','family_responsibility','training_drive'}):
+            raise ValueError('Need has no pinned Aevum provider')
+        if any(not isinstance(x,str) or not x for x in native_subtypes):raise ValueError('Invalid native subtype')
+        if initial_needs is not None and (not isinstance(initial_needs,dict) or set(initial_needs)!=set(active) or any(
+                type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values())):
+            raise ValueError('Invalid default need values')
+        if native_subtypes and initial_needs is None:raise ValueError('Automatic enrollment requires explicit initial needs')
+        c.execute('insert into sched_biology values(?,?,?,?,?)',(id,*rates,sleep_threshold))
+        c.executemany('insert into sched_biology_capabilities values(?,?)',[(id,x) for x in caps])
+        c.executemany('insert into sched_biology_needs values(?,?,?)',[(id,x,(initial_needs or {}).get(x)) for x in active])
+        c.executemany('insert into sched_biology_subtypes values(?,?)',[(x,id) for x in sorted(set(native_subtypes))])
+
+    def bind_biology(self,c,actor,model,*,initial_needs=None):
+        """Bind a native identity to configurable needs without granting possessions."""
+        import math
+        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
+            raise ValueError('Unknown or inactive character')
+        if not row(c,'select 1 from sched_biology where id=?',(model,)):raise ValueError('Unknown biology')
+        required={x for x, in c.execute('select need from sched_biology_needs where model=? order by need',(model,))}
+        if row(c,'select 1 from explore_minds where actor=?',(actor,)):
+            if initial_needs is not None:raise ValueError('Cannot overwrite existing character needs')
+            if set(actor_mind(c,actor)['needs'])!=required:raise ValueError('Existing needs differ from configured biology')
+        else:
+            if not isinstance(initial_needs,dict) or set(initial_needs)!=required or any(
+                    type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values()):
+                raise ValueError('New mind requires explicit bounded initial needs')
+            c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':initial_needs,
+                'traits':{},'activity_preferences':{},'recent_actions':[]})))
+        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
+        d=detail_record(c,actor)
+        if d and d[1]=='aggregate' and d[2] is None:
+            transition_detail(c,actor,'aggregate',policy=d[0],reason='configured physiology available')
+
+    def ensure_enrolled(self,c,actor):
+        """Addressing a new identity is atomic with universal enrolment."""
+        if not row(c,"select 1 from sched_biology where id='native/unknown'") or row(c,'select 1 from sched_roster where actor=?',(actor,)):
+            return
+        if not c.in_transaction:raise ValueError('New identity enrolment requires a transaction')
+        self.refresh_roster(c)
+
     def set_detail(self,c,actor,policy):
         if policy not in ('aggregate','detailed','auto'):raise ValueError('Unknown detail policy')
-        mode=auto_detail_mode(c,actor,val(c,'select tick from explore_clock')) if policy=='auto' else policy
         if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
         c.execute('savepoint set_detail_policy')
-        try:result=transition_detail(c,actor,mode,policy=policy,reason='explicit detail policy')
+        try:
+            self.ensure_enrolled(c,actor)
+            mode=auto_detail_mode(c,actor,val(c,'select tick from explore_clock')) if policy=='auto' else policy
+            result=transition_detail(c,actor,mode,policy=policy,reason='explicit detail policy')
         except BaseException:
             c.execute('rollback to set_detail_policy')
             c.execute('release set_detail_policy')
@@ -401,6 +539,7 @@ class InstructionOperations:
             if location is None:location=current
             if type(location) is not int or not within_location(c,current,location):
                 raise ValueError('Stay area must contain the current native location')
+        self.ensure_enrolled(c,actor)
         tick=val(c,'select tick from explore_clock');activation=tick+delay;expiry=None if ticks is None else activation+ticks
         c.execute("""insert into sched_instructions
             (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end)
@@ -533,16 +672,6 @@ class Scheduler(Loop,InstructionOperations):
         super().__init__(sources,exploration=False)
         self.configure_activity_kernels()
 
-    def set_detail(self,c,actor,policy):
-        if c.in_transaction and row(c,"select 1 from sched_biology where id='native/unknown'") and not row(c,'select 1 from sched_roster where actor=?',(actor,)):
-            self.refresh_roster(c)
-        return super().set_detail(c,actor,policy)
-
-    def instruct(self,c,id,actor,choice=None,ticks=None,**terms):
-        if c.in_transaction and row(c,"select 1 from sched_biology where id='native/unknown'") and not row(c,'select 1 from sched_roster where actor=?',(actor,)):
-            self.refresh_roster(c)
-        return super().instruct(c,id,actor,choice,ticks,**terms)
-
     def instruct_group(self,c,id,cohort,ordinal,choice=None,ticks=None,**terms):
         """Select an anonymous cohort member and use the common instruction API."""
         return self._instruct_resolved(c,lambda:resolve_group_member(self,c,cohort,ordinal),id,choice,ticks,terms)
@@ -588,135 +717,6 @@ class Scheduler(Loop,InstructionOperations):
         self.refresh_roster(c)
         c.execute('insert into sched_config select 1,min(actor),? from sched_roster',(parent,))
         self.check(c);c.commit()
-
-    def install_default_biologies(self,c):
-        """Conservative, explicit simulation defaults, not native health or resources.
-
-        Caerness's subtype is a narrative role, not a species taxonomy. Known
-        life stages have distinct capabilities; explicitly configured species
-        take precedence. Unknown living creatures get a minimal physical
-        provider and retain any native decision capabilities they already have.
-        """
-        physical=('sleep','eat','eat-stock')
-        ordinary=physical+('native','meal','family','verify','survey','work','social','news','market','aid')
-        common={'hunger':30,'fatigue':40,'social':0,'family_responsibility':0,'training_drive':0}
-        for stage,scale,duration,threshold,caps in (
-                ('infant',1.5,.5,25,physical),
-                ('child',1.2,1,40,physical+('family','social','native','meal')),
-                ('youth',1,1,45,ordinary),
-                ('adult',1,1,45,ordinary),
-                ('elder',1,1,40,ordinary),
-                ('unknown',1,1,45,ordinary)):
-            self.define_biology(c,'native/'+stage,awake_scale=scale,sleep_duration_scale=duration,
-                sleep_threshold=threshold,capabilities=caps,initial_needs=common)
-
-    def refresh_roster(self,c):
-        """Enrol all living identities, including births and newly resolved members."""
-        default=row(c,"select 1 from sched_biology where id='native/unknown'")
-        tick=self.clock(c)
-        if default:
-            life="left join actor_life_profiles l on l.actor_id=a.id" if schema_installed(c,'actor_life_profiles') else ''
-            phase="case when l.life_stage in ('infant','child','youth','adult','elder') then l.life_stage else 'unknown' end" if life else "'unknown'"
-            # Native life stages are checked even after initial enrolment; a
-            # maturing character changes capabilities without resetting needs.
-            rows=c.execute(f"""select a.id,coalesce(s.model,'native/'||{phase}),b.model,m.actor,d.actor
-                from actors a {life} left join sched_biology_subtypes s on s.subtype=a.subtype
-                left join sched_actor_biology b on b.actor=a.id left join explore_minds m on m.actor=a.id
-                left join sched_actor_detail d on d.actor=a.id
-                where a.actor_type='character' and a.status not in ('dead','deceased','historical')
-                and (b.actor is null or m.actor is null or (b.model like 'native/%' and b.model<>coalesce(s.model,'native/'||{phase})))
-                order by a.id""").fetchall()
-            defaults={};initial_states={}
-            for actor,model,old,mind,detail in rows:
-                if model not in defaults:
-                    defaults[model]=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-                needs=defaults[model]
-                if old is not None and mind is None:
-                    raise ValueError('Configured character lost its mind')
-                if mind is None:
-                    if detail is None:
-                        # Share the first exact state immediately, so opening
-                        # enrolment never materializes hundreds of duplicate needs.
-                        if model not in initial_states:initial_states[model]=intern_needs(c,needs)
-                        key=initial_states[model]
-                        c.execute('insert into explore_minds values(?,?)',(actor,dump({'traits':{},'activity_preferences':{},'recent_actions':[]})))
-                        c.execute("insert into sched_actor_detail values(?,'auto','aggregate',?,?)",(actor,key,tick))
-                        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
-                    else:self.bind_biology(c,actor,model,initial_needs=needs)
-                else:
-                    ch=actor_mind(c,actor)
-                    # Preserve pre-existing specialist state; add only
-                    # unrepresented baseline needs, never reset known values.
-                    current=ch.setdefault('needs',{})
-                    missing={k:v for k,v in needs.items() if k not in current}
-                    if old is not None and old!=model:
-                        # An explicit species correction supersedes baseline
-                        # drives. Preserve overlapping values and deterministically
-                        # initialise new needs; prior values remain in version history.
-                        ch['needs']={k:current.get(k,v) for k,v in needs.items()}
-                        persist_actor_mind(c,actor,ch)
-                    elif missing:
-                        current.update(missing);persist_actor_mind(c,actor,ch)
-                    if old is None:
-                        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
-                    elif old!=model:
-                        c.execute('update sched_actor_biology set model=? where actor=?',(model,actor))
-        elif row(c,'select 1 from sched_biology_subtypes limit 1'):
-            # Explicit models also support isolated specialist qualification.
-            for actor,model in c.execute("""select a.id,s.model from actors a join sched_biology_subtypes s on s.subtype=a.subtype
-                    where a.actor_type='character' and a.status not in ('dead','deceased','historical')
-                    and not exists(select 1 from sched_actor_biology b where b.actor=a.id) order by a.id""").fetchall():
-                initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
-                    c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-                self.bind_biology(c,actor,model,initial_needs=initial)
-        c.execute("""insert into sched_roster(actor,observed_tick)
-            select m.actor,? from explore_minds m join actors a on a.id=m.actor
-            where a.actor_type='character' and a.status not in ('dead','deceased','historical')
-            and not exists(select 1 from sched_roster r where r.actor=m.actor)
-            order by m.actor""",(tick,))
-
-    def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,sleep_threshold=10,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive'),
-                       native_subtypes=(),initial_needs=None):
-        """Configure a species or individual biology; no actor ownership distinction."""
-        import math
-        rates=(awake_scale,sleep_scale,sleep_duration_scale)
-        if type(sleep_threshold) not in (int,float) or not math.isfinite(sleep_threshold) or not 0<=sleep_threshold<=100:raise ValueError('Invalid sleep threshold')
-        if not isinstance(id,str) or not id or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in rates):
-            raise ValueError('Biology rates must be finite and positive')
-        if any(not isinstance(x,str) or not x for x in capabilities):raise ValueError('Invalid activity capability')
-        caps=sorted(set(capabilities));active=sorted(set(needs))
-        if not set(active).issubset({'hunger','fatigue','social','family_responsibility','training_drive'}):
-            raise ValueError('Need has no pinned Aevum provider')
-        if any(not isinstance(x,str) or not x for x in native_subtypes):raise ValueError('Invalid native subtype')
-        if initial_needs is not None and (not isinstance(initial_needs,dict) or set(initial_needs)!=set(active) or any(
-                type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values())):
-            raise ValueError('Invalid default need values')
-        if native_subtypes and initial_needs is None:raise ValueError('Automatic enrollment requires explicit initial needs')
-        c.execute('insert into sched_biology values(?,?,?,?,?)',(id,*rates,sleep_threshold))
-        c.executemany('insert into sched_biology_capabilities values(?,?)',[(id,x) for x in caps])
-        c.executemany('insert into sched_biology_needs values(?,?,?)',[(id,x,(initial_needs or {}).get(x)) for x in active])
-        c.executemany('insert into sched_biology_subtypes values(?,?)',[(x,id) for x in sorted(set(native_subtypes))])
-
-    def bind_biology(self,c,actor,model,*,initial_needs=None):
-        """Bind a native identity to configurable needs without granting possessions."""
-        import math
-        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
-            raise ValueError('Unknown or inactive character')
-        if not row(c,'select 1 from sched_biology where id=?',(model,)):raise ValueError('Unknown biology')
-        required={x for x, in c.execute('select need from sched_biology_needs where model=? order by need',(model,))}
-        if row(c,'select 1 from explore_minds where actor=?',(actor,)):
-            if initial_needs is not None:raise ValueError('Cannot overwrite existing character needs')
-            if set(actor_mind(c,actor)['needs'])!=required:raise ValueError('Existing needs differ from configured biology')
-        else:
-            if not isinstance(initial_needs,dict) or set(initial_needs)!=required or any(
-                    type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values()):
-                raise ValueError('New mind requires explicit bounded initial needs')
-            c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':initial_needs,
-                'traits':{},'activity_preferences':{},'recent_actions':[]})))
-        c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
-        d=detail_record(c,actor)
-        if d and d[1]=='aggregate' and d[2] is None:
-            transition_detail(c,actor,'aggregate',policy=d[0],reason='configured physiology available')
 
     def bind_account(self,c,actor,enterprise,food_good):
         """Link an existing native account without granting cash or inventory."""

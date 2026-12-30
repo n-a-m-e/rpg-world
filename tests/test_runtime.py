@@ -1176,6 +1176,12 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(actor_mind(c,7),mind)
             self.assertEqual(scheduler.set_detail(c,7,'aggregate')['mode'],'aggregate')
             self.assertEqual(actor_mind(c,7),mind)
+            # A lightweight direct instruction uses the exact same enrolment
+            # as the running Scheduler, with no special controlled identity.
+            c.execute("insert into actors values(8,'character','active','unclassified')")
+            runtime.InstructionOperations().instruct(c,'new-instruction',8,'sleep',8)
+            self.assertEqual(val(c,'select model from sched_actor_biology where actor=8'),'native/unknown')
+            self.assertEqual(runtime.InstructionOperations().set_detail(c,8,'detailed')['provider'],'specialist')
             prior=actor_mind(c,3)['needs']
             scheduler.define_biology(c,'corrected-species',needs=('hunger','fatigue'),capabilities=('sleep','eat'),
                 native_subtypes=('unknown_species',),initial_needs={'hunger':5,'fatigue':5})

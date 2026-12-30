@@ -81,7 +81,7 @@ def qualify_universal(sources,opening,destination):
             # even before the next shared frontier.
             group=create_group(c,'Universal qualification wolf pack',location,'universal-wolf',5,cadence_ticks=48,birth_ppm=0,death_ppm=0)
             pet=scheduler.instruct_group(c,'universal-wolf-sleep',group,1,'sleep',48,priority=99)['actor']
-            scheduler.instruct(c,'universal-ogre-sleep',monster,'sleep',48,priority=99)
+            runtime.InstructionOperations().instruct(c,'universal-ogre-sleep',monster,'sleep',48,priority=99)
             assert actor_detail(c,baby)['provider']=='specialist'
             assert val(c,'select model from sched_actor_biology where actor=?',(baby,))=='native/infant'
             assert val(c,'select model from sched_actor_biology where actor=?',(pet,))=='universal-wolf'
@@ -93,10 +93,10 @@ def qualify_universal(sources,opening,destination):
                     and p.birth_day<=? and l.actor_id is null and l.latent_entity_id is null
                     and (l.status is null or l.status='background') order by p.partition_id,p.local_uid limit 1""",(day-18*365,))
             assert sample is not None
-            identity=scheduler.set_background_detail(c,*sample,'detailed')
+            identity=runtime.InstructionOperations().set_background_detail(c,*sample,'detailed')
             background=identity['actor'];mind=actor_mind(c,background)
             assert identity['provider']=='specialist'
-            assert scheduler.set_background_detail(c,*sample,'aggregate')['need_state'] is not None
+            assert runtime.InstructionOperations().set_background_detail(c,*sample,'aggregate')['need_state'] is not None
             assert actor_mind(c,background)==mind
             scheduler.set_detail(c,background,'auto')
             # Food and native enterprise stock are explicit test materials,
