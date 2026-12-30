@@ -1052,13 +1052,17 @@ class Scheduler(Loop,InstructionOperations):
         actions=self.basic_activity_candidates(needs)
         if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
             actions=[a for a in actions if a['name']!='sleep']
+        if needs.get('hunger',0)>=15 and row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('eat','*')",(model,)):
+            actions.extend(dict(name=f"eat:{f['item']}",action_type='eat',
+                satisfies={'hunger':self.recovery['consume'][1]}) for f in self.collective_food_candidates(c,cohort))
         scores=self.score_activity_candidates(c,mind,actions,threshold)
         allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores,subset_receipts=state.get('completed_instructions',[]))
         instruction=None;mode=None
         if request is not None:instruction,kind,mode=request
         else:kind=best_scored_action({key:scores[key] for key in allowed})
-        if kind!='sleep':return state
-        duration=self.activity_duration(c,mind,kind,scale)
+        if kind=='sleep':duration=self.activity_duration(c,mind,kind,scale)
+        elif kind and kind.startswith('eat:'):duration=self.activity_duration(c,mind,'eat')
+        else:return state
         return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction,instruction_kind=mode))
 
     def schedule_subset_sleep(self,c,cohort,tick,model,scale,threshold):
@@ -1068,7 +1072,18 @@ class Scheduler(Loop,InstructionOperations):
         for count,state in states:
             if state.get('activity') is not None and state['activity']['due_tick']<=tick:
                 completed=state.pop('activity')
-                if completed.get('instruction_kind')=='once':
+                success=True
+                if completed['kind'].startswith('eat:'):
+                    item=int(completed['kind'].split(':',1)[1])
+                    food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
+                    portions=min(count,food['portions']) if food else 0
+                    success=bool(portions and self.debit_food_possession(c,item,food['owner'],portions) is not None)
+                    if success:
+                        if portions<count:
+                            updated.append((count-portions,json.loads(dump(state))))
+                            count=portions
+                        state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
+                if success and completed.get('instruction_kind')=='once':
                     state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
             updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
         store_execution_subsets(c,cohort,updated,tick)
