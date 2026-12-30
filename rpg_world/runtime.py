@@ -57,6 +57,8 @@ create table if not exists sched_activities(
     finished_tick integer, unique(actor,started_tick),
     check(due_tick>started_tick),
     check((status='running' and finished_tick is null) or (status<>'running' and finished_tick>=started_tick)));
+create unique index if not exists sched_one_running_activity on sched_activities(actor) where status='running';
+create index if not exists sched_activity_due on sched_activities(status,due_tick,actor);
 create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
@@ -322,20 +324,24 @@ class InstructionOperations:
         if kind=='goal':synchronize_native_goals(c,tick)
         return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
 
+    def _instruct_resolved(self,c,resolve,id,choice,ticks,terms):
+        """Resolve an already represented identity and submit atomically."""
+        if not c.in_transaction:raise ValueError('Resolved instruction requires a transaction')
+        c.execute('savepoint resolved_instruction')
+        try:
+            actor=resolve()
+            result=self.instruct(c,id,actor,choice,ticks,**terms)
+        except BaseException:
+            c.execute('rollback to resolved_instruction')
+            c.execute('release resolved_instruction')
+            raise
+        c.execute('release resolved_instruction')
+        return result
+
     def instruct_background(self,c,id,partition,uid,choice=None,ticks=None,**terms):
         """The same instruction, addressed to a stable native background identity."""
         from .population import resolve_background
-        if not c.in_transaction:raise ValueError('Background instruction requires a transaction')
-        c.execute('savepoint background_instruction')
-        try:
-            actor=resolve_background(c,partition,uid,reason='external instruction:'+id)
-            result=self.instruct(c,id,actor,choice,ticks,**terms)
-        except BaseException:
-            c.execute('rollback to background_instruction')
-            c.execute('release background_instruction')
-            raise
-        c.execute('release background_instruction')
-        return result
+        return self._instruct_resolved(c,lambda:resolve_background(c,partition,uid,reason='external instruction:'+id),id,choice,ticks,terms)
 
     def cancel_instruction(self,c,id,actor):
         instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
@@ -403,15 +409,20 @@ class InstructionOperations:
         profile=row(c,"""select p.tier,p.forced_tier,p.forced_until_day from simulation_profiles p
             join actors a on a.id=p.actor_id where p.actor_id=? and a.actor_type='character'
             and a.status not in ('dead','deceased')""",(actor,))
-        if profile is None:raise ValueError('No native review profile for living character')
+        if profile is None and not row(c,"""select 1 from sched_roster r join actors a on a.id=r.actor
+                where a.id=? and a.actor_type='character' and a.status not in ('dead','deceased')""",(actor,)):
+            raise ValueError('No native or specialist review profile for living character')
         day,tick=divmod(val(c,'select tick from explore_clock'),48)
-        tier=profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0]
+        tier=None if profile is None else (profile[1] if profile[1] and profile[2] is not None and profile[2]>=day else profile[0])
         # Caerness generates an actor-context cache as part of candidate
         # discovery. Roll back the entire projection, including any writes
         # performed by providers, before returning the actor-bounded keys.
         c.execute('savepoint native_choice_projection')
         try:
-            envelope,candidates=native_decision_candidates(c,actor,tier,day)
+            if tier is None:
+                from engine.decisions import build_actor_context
+                envelope,candidates=build_actor_context(c,actor,day),[]
+            else:envelope,candidates=native_decision_candidates(c,actor,tier,day)
             result={'actor':actor,'tick':day*48+tick,'actions':sorted('native:'+x.key for x in candidates if allowed_activity(c,actor,'native:'+x.key))}
             if view:
                 own=envelope['actor']
@@ -438,6 +449,10 @@ class Scheduler(Loop,InstructionOperations):
     def __init__(self,sources):
         super().__init__(sources,exploration=False)
         self.configure_activity_kernels()
+
+    def instruct_group(self,c,id,cohort,ordinal,choice=None,ticks=None,**terms):
+        """Select an anonymous cohort member and use the common instruction API."""
+        return self._instruct_resolved(c,lambda:resolve_group_member(self,c,cohort,ordinal),id,choice,ticks,terms)
 
     def configure_activity_kernels(self):
         """Load the same pinned core activity kernels for the runtime and qualification."""
@@ -1049,7 +1064,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
-    ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
+    ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
     resume=s.add_parser('resume-autonomy');resume.add_argument('--actor',type=int,required=True)
@@ -1112,6 +1127,9 @@ def scheduler_cli(argv, factories, *, default_layer):
                 if a.background is not None:
                     sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
                     result=w.instruct_background(c,a.id,*a.background,a.choice,a.ticks,**terms)
+                elif a.group is not None:
+                    w=factories[layer](a.sources)
+                    result=w.instruct_group(c,a.id,*a.group,a.choice,a.ticks,**terms)
                 else:result=w.instruct(c,a.id,a.actor,a.choice,a.ticks,**terms)
             elif a.cmd=='resume-autonomy':result=w.resume_autonomy(c,a.actor)
             else:result=w.cancel_instruction(c,a.id,a.actor)

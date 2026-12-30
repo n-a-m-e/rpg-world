@@ -219,8 +219,14 @@ def qualify(sources,opening,destination):
                     group=create_group(c,f'Qualification {model}',location,model,11,cadence_ticks=4,
                         birth_ppm=100000 if model=='ogre' else 0,death_ppm=100000 if model=='wolf' else 0)
                     groups[model]=group
-                    actor=resolve_group_member(scheduler,c,group,1)
+                    instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
+                    actor=instruction['actor']
+                    assert scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)==instruction
                     assert resolve_group_member(scheduler,c,group,1)==actor
+                    before=digest(c)
+                    assert scheduler.native_view(c,actor)['self_state']['id']==actor
+                    assert scheduler.native_choices(c,actor)['actions']==[]
+                    assert digest(c)==before
                     view=group_view(c,group)
                     assert (view['anonymous'],view['resolved'],view['population_estimate'])==(10,1,11)
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
@@ -373,7 +379,7 @@ def qualify(sources,opening,destination):
         from engine import background_population as population
         profile=c.execute("""select p.* from background_person_profiles p
             left join background_population_identity_links l on l.partition_id=p.partition_id and l.local_uid=p.local_uid
-            where p.status='background' and p.birth_day<=? and p.current_location_id is not null and l.actor_id is null
+            where p.status='background' and p.open_core=0 and p.birth_day<=? and p.current_location_id is not null and l.actor_id is null
             and l.latent_entity_id is null and (l.status is null or l.status='background')
             order by p.partition_id,p.local_uid limit 1""",(day-18*365,)).fetchone()
         assert profile is not None
@@ -391,6 +397,12 @@ def qualify(sources,opening,destination):
             assert population.current_world_population(c)==total
             _,state=population.load_partition(c,part)
             assert uid-1 not in state.active_uids and state.snapshot(uid)['alive']
+            # Calibrate due reviews only in the test: a low-significance
+            # actor is demoted by the native two-review hysteresis, not deleted.
+            from engine.resolution_controller import review_entity
+            review=review_entity(c,'actor',actor,day=day)
+            assert review['action']=='defer' and review['proposed_level']=='STRUCTURAL',review
+            c.execute("update entity_resolution set next_review_day=? where entity_kind='actor' and entity_id=?",(day+1,actor))
             # Explicit test-only due-date calibration: exercise the normal
             # monthly partition handler at the next native midnight.
             c.execute('update background_population_partitions set next_step_day=? where id=?',(day+1,part))
@@ -398,6 +410,7 @@ def qualify(sources,opening,destination):
             for _ in range(32):
                 c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
             assert scheduler.clock(c)==(day+1)*48
+            assert val(c,"select resolution_level from entity_resolution where entity_kind='actor' and entity_id=?",(actor,))=='STRUCTURAL'
             _,after=population.load_partition(c,part)
             assert uid-1 not in after.active_uids
             assert after.snapshot(uid)['age_days']==state.snapshot(uid)['age_days']
@@ -411,7 +424,7 @@ def qualify(sources,opening,destination):
         assert digest(c)==initial_population
         assert promote_and_step()==(actor,first)
         commit_world_tick(c)
-        print('PASS native background identity promotion, single mortality owner and deterministic replay',part,uid,actor,first)
+        print('PASS native background identity promotion, native demotion, single mortality owner and deterministic replay',part,uid,actor,first)
 
 
 

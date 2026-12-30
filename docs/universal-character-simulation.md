@@ -113,6 +113,100 @@ specific two-unit food-processing procurement contract, not general work.
 Other calibrated specialist layers still require extraction of their
 historical setup. Test-only provisioning lives in qualification scripts.
 
+## Variable simulation detail
+
+Caerness is the sole identity/location owner, including populations that
+have not been resolved to named actors. The implementation takes the
+mechanisms from four pinned projects, not their entire mutable worlds:
+
+| Mechanism | Authoritative integration |
+| --- | --- |
+| Caerness POPLIFE/POPBACK and PERSONECO01 | Native aggregate demographic cohorts, identity reservoirs, native resolution links and native resolution-controller reviews. |
+| Autonomous World `game/systems/abstract_sim.py` | Anonymous cohort-level processing with explicit detail handoff; no second settlement stocks, wealth or geography. |
+| BAKERRRR `game/system_support/actor_attention_runtime.py` | Only actors requiring a decision or feasible urgent interruption run the expensive candidate evaluator. Attention is derived from activity and need state, never camera/user selection. |
+| Ethosutra CHRONOS (`v3/calendar.py`, `v3/lazy.py`) | One integer frontier, persistent due events, deterministic ordering and exact integer carry. No separate calendar or independently advancing character clock. |
+
+Autonomous World, BAKERRRR and Ethosutra are architectural references here,
+not imported end-to-end simulation engines. Their original player-distance,
+real-time, process-local queue or independent-calendar assumptions are not
+compatible with this world's authorities. No upstream source was copied
+into the repository.
+
+### Human background identities
+
+The native monthly identity-reservoir step now runs on its due native day
+after the native world processes, in partition-ID order. Resolved identities
+are excluded from sampled age/mortality steps; their original sample slots
+remain archival, and linked person profiles are reconciled with the native
+actor's life status. Aggregate Caerness population totals remain with
+the existing demographic owner. Sample deaths cannot expose the same
+dead identity through the person or latent resolution provider.
+
+`instruct REQUEST --background PARTITION UID --kind stay --ticks N`
+addresses a pre-existing **known** background identity, resolves it
+through the native resolver, and submits the ordinary instruction in the
+same transaction. Repeated resolution returns the same actor. This is a
+causal/admin entry point, not a global census exposed through perception.
+The pinned PERSONECO01 direct resolver emits an invalid adolescent
+life-stage value for ages 13–17; those direct resolutions fail closed.
+
+### Anonymous ecological populations
+
+For previously unrepresented populations (for example, a pack or monster
+group), the native `cohorts` row owns population estimate and the location
+of its anonymous remainder. Do not duplicate an existing POPBACK source.
+`cohort_memberships` links individual native actors; a promoted member's
+actual position is its native actor position. The group count is the
+living origin cohort, not a claim that all resolved members are still
+physically together. The anonymous remainder is the total minus living
+resolved members. A resolved death debits the cohort once; anonymous
+mortality never applies to the resolved actor. Member ordinal allocation
+and historic links persist; anonymous members do not have invented names,
+ages or biographies before resolution.
+
+`sched_population_groups` stores only configuration, the next due tick
+and deterministic integer birth/death residuals. Explicit per-review
+parts-per-million rates apply to the anonymous remainder, and
+`sched_group_reviews` records actual changes. Due groups run in (tick,
+cohort ID) order on the shared frontier, after native domain/day advancement
+and before specialist activity settlement. These are a limited homogeneous
+demographic model, not a predator/prey or carrying-capacity model. There
+is no automatic creation of ecological populations or transfer of goods
+from nonexistent sources. Configured species' resolved actors use exactly
+the existing Aevum/PopSim/native capability-gated scheduler.
+
+Setup commands (on the installed scheduler layer):
+
+* `define-biology MODEL --configuration FILE` (JSON input for the existing
+  biology definition API, including explicit initial needs).
+* `create-group NAME --location ID --model MODEL --population N
+  --cadence-ticks N --birth-ppm N --death-ppm N`.
+* `group-view COHORT` gives an administrative read-only count.
+* `resolve-group-member COHORT ORDINAL` resolves an individual in order
+  (first ordinal is 1; retry the same ordinal to retrieve that actor).
+* `instruct REQUEST --group COHORT ORDINAL --choice KEY --ticks N`
+  atomically resolves an anonymous individual and submits the same
+  instruction used by any other actor.
+* Actor-relative `choices`, `outcomes`, `instruct --actor ID` and normal
+  rollback continue to use the resulting native actor ID.
+
+### Attention and scheduling limits
+
+Native reviews and the native resolution controller retain their due-day
+cadence and demotion hysteresis. Free configured actors make decisions
+normally. A running sleep needs only the cheap physical hunger guard
+before expanding expensive feasible food candidates; at maximum hunger
+it re-evaluates on each frontier. Travel and activity duration are
+persistent. Dead actors no longer accumulate specialist need drift.
+The SQL activity scheduler enforces at most one running specialist
+activity per actor. The fixed half-hour checkpoints are still recorded
+and need changes are still integrated each tick; no unproven lazy
+integration of Aevum's needs or skip of user rollback points is introduced.
+Full demotion of an individualized specialist mind into a statistical
+population and back (while maintaining its continuous life) is not
+implemented. A resolved person remains a durable identity even when the
+native resolution controller lowers its review tier.
+
 ## Qualification evidence and scope
 
 Code commit
@@ -135,6 +229,22 @@ food lot, interruption, equivalent own inventory consumption, configurable
 human/animal/monster sleep, active native travel concurrent with sleep,
 and persistent time-window activation.
 
+Variable-detail milestone qualification at
+[eee59221](https://github.com/n-a-m-e/rpg-world/commit/eee59221c1bc528c294d2b9ae3152a52cbfd64c1):
+[Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52839521291)
+passed all 336 routine tests and the actual Caerness specialist suite.
+The new cohort test creates two configured ecological groups with 11
+members each, resolves a wolf and ogre without adding population,
+progresses both groups' due reviews concurrently with human and creature
+sleep, checks a resolved death is counted exactly once, and replays
+from the original checkpoint with the same logical state hash.
+The native exact identity resolution and monthly sample handoff replay
+also passed, hash
+`a35d7434c0a9b9dd6ec24f1d00a86ae7833896415b677ca2560eba421fd96009`.
+The [DoltLite offline bundle](https://github.com/n-a-m-e/rpg-world/actions/runs/52839521270)
+passed. Test biology, population sizes/rates and calibrated event dates
+are explicit test parameters, not default production world data.
+
 These are actual world integrations with explicit initial test calibration,
 not proof that all resident characters already have full daily lives.
 The native opening has 784 living characters and 430 descriptive subtypes;
@@ -153,8 +263,9 @@ review. No production human mind or inventory is invented for them.
 * General goal-to-plan and knowledge-bounded movement, area avoidance,
   conditional environmental predicates, and explicit high-priority safety
   rules including non-food emergencies.
-* Mature species-specific activities such as hunting/foraging; configured
-  species tests are not evidence that native animals already hunt.
+* Mature species-specific activities such as hunting/foraging, ecological
+  resource coupling, and promotion/demotion under actual environmental
+  events. Configured cohorts are not evidence that native animals hunt.
 * Native craft occupation, interruptible multi-stage exploration, and
   conversion/removal of the remaining synchronous step/run path.
 * Actual integrated full-population deterministic replay, plus wider
