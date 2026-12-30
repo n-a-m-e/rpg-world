@@ -603,7 +603,9 @@ class Scheduler(Loop,InstructionOperations):
             reason=None
             if kind!='travel:cancel' and active_native_travel(c,actor):
                 reason='native travel occupied character'
-            elif kind=='sleep' and row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)) and urgent_choice(capability_decision(c,actor,self.decide(c,actor))):
+            elif (kind=='sleep' and row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,))
+                    and actor_mind(c,actor)['needs'].get('hunger',0)>=100
+                    and urgent_choice(capability_decision(c,actor,self.decide(c,actor)))):
                 reason='urgent feasible food action'
             if reason:
                 c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
@@ -741,7 +743,7 @@ class Scheduler(Loop,InstructionOperations):
         if family and ch['needs'].get('family_responsibility',0)>=10:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
         acc=self.accounts(c);meal=self.meal_view(c,actor,acc)
         if meal and ch['needs'].get('hunger',0)>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
-        if ch['needs']['hunger']>=15:
+        if ch['needs'].get('hunger',0)>=15:
             for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
                     and item_type='food' and quantity>=1 order by id""",(actor,)):
                 actions.append(dict(name=f'eat:{item}',action_type='eat',satisfies={'hunger':self.recovery['consume'][1]}))

@@ -381,7 +381,7 @@ class CanonicalRuntimeOperations(unittest.TestCase):
 # Runtime boundary
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = {'__init__', '__main__', 'characters', 'economy', 'environment',
-           'information', 'runtime', 'state', 'story', 'supply', 'upstream', 'world'}
+           'information', 'population', 'runtime', 'state', 'story', 'supply', 'upstream', 'world'}
 
 
 class RuntimeBoundaryTest(unittest.TestCase):
@@ -984,7 +984,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler.sleep=lambda mind,hours:mind['needs'].__setitem__('fatigue',mind['needs']['fatigue']-hours)
         scheduler.check=lambda c:None
         scheduler.resolve_action=lambda world,mind,request:{'duration_hours':8}
-        scheduler.decide=lambda c,a:{'selected':'sleep' if a==1 else 'idle','scores':{'sleep':10,'idle':-100}}
+        scheduler.decide=Mock(side_effect=lambda c,a:{'selected':'sleep' if a==1 else 'idle','scores':{'sleep':10,'idle':-100}})
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+"""
@@ -1001,6 +1001,8 @@ class SchedulerMigrationTest(unittest.TestCase):
             def run():
                 for _ in range(16):scheduler.simulate_tick(c)
                 self.assertEqual(scheduler.clock(c),32)
+                self.assertEqual([call.args[1] for call in scheduler.decide.call_args_list].count(1),1)
+                scheduler.decide.reset_mock()
                 self.assertEqual(tuple(c.execute("select started_tick,finished_tick from sched_activities where actor=1").fetchone()),(16,32))
                 self.assertEqual(val(c,"select count(*) from sched_activities where actor=2 and status='completed'"),16)
                 self.assertEqual(actor_mind(c,1)['needs']['fatigue'],12)
