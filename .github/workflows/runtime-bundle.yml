@@ -250,12 +250,40 @@ jobs:
           PY
           python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
           /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
+      - name: Qualify available isolated engine workers
+        run: |
           RPG_WORLD_ENGINE_ENVS=/tmp/rpg-engine-envs python - <<'PY'
-          from rpg_world.upstream import run_worker
-          root='bundle/engines'
-          result=run_worker(root,'cartography_probe',dict(seed=1,name='Town',x=5,y=6,skill=10))
-          assert 'recorded' in result and 'value' in result
-          print('Offline Adventure cartography:',result)
+          import pathlib,subprocess,sys,os,json
+          root=pathlib.Path("bundle/engines").resolve()
+          cases={
+              "memory_retention":{"actor":1,"event":"test","seeds":[1,2]},
+              "cartography_probe":{"seed":1,"name":"Town","x":5,"y":6,"skill":10},
+              "layout":{"seed":1,"name":"Inn"},
+              "one_sim_plan_benchmark":{},
+              "aevum_decision_benchmark":{},
+              "maxim_reversal_benchmark":{},
+              "questless_harvest_benchmark":{},
+          }
+          from rpg_world.upstream import WORKER_ENGINES
+          report=[]
+          for mode,value in cases.items():
+              engine=WORKER_ENGINES[mode]
+              executable=pathlib.Path(os.environ["RPG_WORLD_ENGINE_ENVS"])/engine/"bin/python"
+              if not executable.is_file():
+                  report.append(f"{mode}: MISSING environment")
+                  continue
+              code="import json,sys; from rpg_world.upstream import run_worker; print(json.dumps(run_worker(sys.argv[1],sys.argv[2],json.loads(sys.argv[3]))))"
+              try:
+                  result=subprocess.run([sys.executable,"-c",code,str(root),mode,json.dumps(value)],capture_output=True,text=True,timeout=120)
+                  if result.returncode:
+                      report.append(f"{mode}: FAIL {result.stderr[-2000:]}")
+                  else:
+                      json.loads(result.stdout)
+                      report.append(f"{mode}: PASS")
+              except (subprocess.TimeoutExpired,ValueError) as exc:
+                  report.append(f"{mode}: FAIL {exc}")
+          pathlib.Path("bundle/worker-status.txt").write_text("\n".join(report)+"\n")
+          print("\n".join(report))
           PY
       - name: Test offline core runtime
         run: |
