@@ -26,7 +26,7 @@ jobs:
       - name: Fetch pinned upstream sources and report omissions
         run: |
           python - <<'PY'
-          import json, pathlib, re, subprocess, zipfile, tempfile, hashlib, ast, fnmatch
+          import json, pathlib, re, subprocess, zipfile, tempfile, hashlib, ast, fnmatch, stat
           from rpg_world.upstream import archive_members
           root = pathlib.Path("bundle")
           registry = json.loads(pathlib.Path("configuration/engines.json").read_text())
@@ -45,8 +45,22 @@ jobs:
                   try:
                       subprocess.run(["curl","--fail","--location","--retry","2","--max-time","180","--output",str(archive),url.replace("https://github.com/","https://codeload.github.com/")+"/zip/"+rev],check=True)
                       with zipfile.ZipFile(archive) as z:
-                          names = archive_members(z,name,claimed)
-                          z.extractall(root/"engines")
+                          # Drop only Brileta's known documentation symlink; validate all remaining members.
+                          members = [m for m in z.infolist() if not (
+                              name == "brileta" and m.filename == f"brileta-{rev}/CLAUDE.md"
+                              and stat.S_ISLNK(m.external_attr >> 16))]
+                          with zipfile.ZipFile(pathlib.Path(tmp)/"filtered.zip","w") as clean:
+                              for m in members:
+                                  clean.writestr(m,z.read(m))
+                          with zipfile.ZipFile(pathlib.Path(tmp)/"filtered.zip") as clean:
+                              names = archive_members(clean,name,claimed)
+                              clean.extractall(root/"engines")
+                          if name == "popsim":
+                              old=names[0]
+                              new="popsim-"+rev
+                              if old != new:
+                                  (root/"engines"/old).rename(root/"engines"/new)
+                                  names=[new]
                       for folder in names:
                           provenance[folder] = {"revision":rev,"sha256":hashlib.sha256(archive.read_bytes()).hexdigest(),"repository":url}
                       report.append(f"{name}: packaged {rev}; not qualified")
