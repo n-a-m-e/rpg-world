@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop
 from .upstream import source
-from .state import checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
+from .state import rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -358,7 +358,11 @@ def scheduler_cli(argv, factories, *, default_layer):
         probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
-    s.add_parser('verify');a=p.parse_args(argv)
+    s.add_parser('verify')
+    s.add_parser('checkpoint')
+    adv=s.add_parser('advance');adv.add_argument('ticks',type=int)
+    rb=s.add_parser('rollback');rb.add_argument('tick',type=int);rb.add_argument('--branch',required=True)
+    a=p.parse_args(argv)
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
@@ -369,7 +373,17 @@ def scheduler_cli(argv, factories, *, default_layer):
             message=('Use the news layer for this campaign; supply CLI is disabled.' if layer=='supply'
                      else f'Use {later} for this campaign; {layer} CLI is disabled.')
             p.error(message)
+    if a.cmd in ('checkpoint','rollback'):
+        with contextlib.closing(connect(a.db)) as c:
+            result=({'commit':commit_world_tick(c)} if a.cmd=='checkpoint' else
+                    {'tick':rollback_world_tick(c,a.tick,a.branch),'branch':a.branch})
+            print(dump(result))
+        return
     w=factories[layer](a.sources)
+    if a.cmd=='advance':
+        with contextlib.closing(connect(a.db)) as c:
+            print(dump({'commits':w.advance_checkpointed(c,a.ticks),'tick':w.clock(c)}))
+        return
     if a.cmd=='daily-meal-probe':
         daily_meal_probe(w,a.base,a.db,a.actor)
         return
