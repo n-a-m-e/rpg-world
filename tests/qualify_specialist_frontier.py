@@ -234,6 +234,60 @@ def qualify(sources,opening,destination):
         assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='completed'",(sleeper,))==1
         assert_database_integrity(c)
         print('PASS native travel occupies one character concurrently with another sleeping on the shared clock')
+        commit_world_tick(c)
+        assert branch_world_tick(c,opening_commit,'specialist_paid_work')==tick
+        from rpg_world.economy import WorkScheduler
+        work=WorkScheduler(sources)
+        c.execute('begin immediate')
+        # Configure explicit native facilities and an existing funded employer.
+        # All reclassification and test wages remain in the test setup.
+        employer=val(c,"""select e.id from civilian_enterprises e join commercial_stock s on s.enterprise_id=e.id
+            where e.location_id=? and s.location_id=? and s.good_id=2 and s.quantity>=8 and e.cash>=8
+            and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts)
+            order by e.id limit 1""",(location,location))
+        assert employer is not None,'No funded local employer with native grain'
+        def enterprise(name,owner,kind):
+            return c.execute("""insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,
+                cash,capital,metadata_json,created_day,updated_day) values(?,?,?,?,0,0,?,?,?)""",
+                (name,kind,owner,location,dump({'authority':'TEST_CALIBRATION'}),day,day)).lastrowid
+        escrow=enterprise('Qualification wage escrow',None,'other')
+        raw=c.execute("""insert into market_goods(good_key,name,category,base_price,unit)
+            values('qualification_raw_grain','Unsorted qualification grain','food',2,'portion')""").lastrowid
+        work.stock(c,employer,2,-8);work.stock(c,employer,raw,8)
+        recipe=work.craft.create_recipe(c,'qualification_grain_sort','Sort and bag grain',2,output_quantity=2,base_duration_days=.25,
+            metadata={'authority':'TEST_CALIBRATION'})
+        work.craft.add_recipe_input(c,recipe,raw,group_key='unsorted_grain',units_per_batch=2)
+        work.craft.add_recipe_facility_requirement(c,recipe,'grain_sorting_station')
+        sites=[]
+        for actor in actors:
+            account=work.accounts(c)[actor]
+            work.stock(c,account['enterprise'],2,-account['food'])
+            mind=actor_mind(c,actor);mind['needs'].update(hunger=70,fatigue=0)
+            mind['activity_preferences']['work']=100
+            persist_actor_mind(c,actor,mind)
+            ent=enterprise(f'Qualification processing {actor}',actor,'workshop')
+            site=c.execute("""insert into production_sites(enterprise_id,good_id,capacity_per_30,efficiency,
+                material_access,skilled_labor,production_mode) values(?,2,120,100,100,50,'tracked')""",(ent,)).lastrowid
+            work.craft.bind_recipe_to_site(c,site,recipe);work.craft.assign_site_worker(c,site,actor)
+            work.craft.add_facility(c,ent,location,'grain_sorting_station','Qualification grain station')
+            sites.append([actor,ent,site])
+        c.commit()
+        work.install_work(c,{'employer':employer,'escrow':escrow,'raw_good':raw,'recipe':recipe,'location':location,
+            'target':int(work.qty(c,employer,2))+8,'sites':sites})
+        for actor in actors:work.instruct(c,f'work-stay:{actor}',actor,ticks=336,kind='stay',location=location)
+        c.commit()
+        for offset in range(336):
+            c.execute('begin immediate');work.simulate_tick(c)
+            if (offset+1)%48==0:commit_world_tick(c)
+            else:c.commit()
+        fulfilled=val(c,"select count(*) from work_jobs where status='fulfilled'")
+        assert fulfilled>0,'No autonomous wage delivery'
+        assert val(c,"select count(*) from sched_learning where signature='work:paid_shift'")>0
+        for actor in actors:
+            assert within_location(c,val(c,'select current_location_id from actors where id=?',(actor,)),location)
+        assert_database_integrity(c)
+        print('PASS seven-day native work and wage qualification',fulfilled)
+
 
 
 

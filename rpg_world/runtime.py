@@ -975,7 +975,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         p.add_argument('--layer',choices=tuple(factories),default=default_layer,
                        help=f'Canonical scheduler layer (default: {default_layer})')
     s=p.add_subparsers(dest='cmd',required=True)
-    i=s.add_parser('install');i.add_argument('--base',required=True)
+    i=s.add_parser('install');i.add_argument('--base',required=True);i.add_argument('--work-bindings')
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
     st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--choice');st.add_argument('--expected-tick',type=int);st.add_argument('--expected-state')
     if default_layer=='scheduler':
@@ -1101,7 +1101,10 @@ def scheduler_cli(argv, factories, *, default_layer):
     if a.cmd=='install':
         backup(a.base,a.db)
         with contextlib.closing(open_campaign()) as c, c:
-            getattr(w,install_name)(c)
+            if a.work_bindings:
+                if layer!='work':p.error('--work-bindings is for the work layer')
+                getattr(w,install_name)(c,bindings=json.loads(Path(a.work_bindings).read_text()))
+            else:getattr(w,install_name)(c)
             result={'tick':w.clock(c),'parent':val(c,'select parent_checksum from sched_config')} if layer=='scheduler' else summary(c)
             print(dump(result))
     elif a.cmd=='verify':

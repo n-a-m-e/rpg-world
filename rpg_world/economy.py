@@ -12,7 +12,7 @@ from .state import digest,dump,row,val,sha,gameplay_digest, actor_location, acto
 from .characters import best_scored_action
 
 SCHEMA="""
-create table if not exists work_config(id integer primary key check(id=1),parent text not null,employer integer references civilian_enterprises(id),escrow integer references civilian_enterprises(id),raw_good integer references market_goods(id),recipe integer references craft_recipes(id),location integer references locations(id),target integer not null);
+create table if not exists work_config(id integer primary key check(id=1),parent text not null,employer integer references civilian_enterprises(id),escrow integer references civilian_enterprises(id),raw_good integer references market_goods(id),recipe integer references craft_recipes(id),location integer references locations(id),target integer not null,initial_raw real not null check(initial_raw>=0));
 create table if not exists work_sites(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),site integer unique references production_sites(id));
 create table if not exists work_contracts(id text primary key,payload text not null);
 create table if not exists work_jobs(contract text primary key references work_contracts(id),actor integer references work_sites(actor),order_id integer unique references craft_production_orders(id),start_action text unique references sched_actions(id),status text not null);
@@ -223,30 +223,40 @@ class WorkScheduler(Scheduler):
 
     def event(self,c,kind,cid,payload):
         c.execute('insert into work_events(tick,kind,contract,payload) values(?,?,?,?)',(self.clock(c),kind,cid,dump(payload)))
-    def install_work(self,c):
+    def install_work(self,c,bindings=None):
+        """Bind an existing funded native craft workflow without minting resources."""
         if schema_installed(c,'work_config'):
             self.check(c);return
+        required={'employer','escrow','raw_good','recipe','location','target','sites'}
+        if not isinstance(bindings,dict) or set(bindings)!=required:
+            raise ValueError('Work installation requires explicit native work bindings')
+        employer,escrow,raw,recipe,loc,target=(bindings[k] for k in ('employer','escrow','raw_good','recipe','location','target'))
+        if any(type(x) is not int or x<=0 for x in (employer,escrow,raw,recipe,loc,target)) or employer==escrow:
+            raise ValueError('Invalid native work binding')
         parent=begin_layer_install(c,SCHEMA,super().check)
-        day=self.sim.current_day(c);employer=87;loc=51
-        def enterprise(name,actor,kind):
-            return c.execute('insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,cash,capital,metadata_json,created_day,updated_day) values(?,?,?,?,0,0,?,?,?)',(name,kind,actor,loc,dump({'authority':'INTEGRATION_CALIBRATION','purpose':'reserved work or escrow account, no new money or food'}),day,day)).lastrowid
-        escrow=enterprise('Stillwater contract escrow',None,'other')
-        raw=c.execute("insert into market_goods(good_key,name,category,base_price,unit,notes) values('integration_raw_grain','Unsorted grain','food',2,'portion','Existing grain reclassified for processing; not new harvest')").lastrowid
-        before=self.qty(c,employer,2)
-        assert before>=8
-        self.stock(c,employer,2,-8);self.stock(c,employer,raw,8)
-        assert abs(before-self.qty(c,employer,2)-self.qty(c,employer,raw))<1e-8
-        recipe=self.craft.create_recipe(c,'integration_sort_grain','Sort and bag grain',2,output_quantity=2,base_duration_days=0.25,metadata={'authority':'INTEGRATION_CALIBRATION'})
-        self.craft.add_recipe_input(c,recipe,raw,group_key='unsorted_grain',units_per_batch=2)
-        self.craft.add_recipe_facility_requirement(c,recipe,'grain_sorting_station')
-        for actor in self.accounts(c):
-            ent=enterprise('Reserved grain processing: '+str(actor),actor,'workshop')
-            site=c.execute("insert into production_sites(enterprise_id,good_id,capacity_per_30,efficiency,material_access,skilled_labor,production_mode,notes) values(?,2,120,100,100,50,'tracked','Calibrated local grain sorting station')",(ent,)).lastrowid
-            self.craft.bind_recipe_to_site(c,site,recipe);self.craft.assign_site_worker(c,site,actor)
-            self.craft.add_facility(c,ent,loc,'grain_sorting_station','Grain sorting station')
+        for ent in (employer,escrow):
+            if not row(c,"select 1 from civilian_enterprises where id=? and location_id=? and status in ('active','strained')",(ent,loc)):
+                raise ValueError('Work counterparties must be valid local native enterprises')
+        if self.cash(c,escrow)!=0 or self.qty(c,escrow,2)!=0:
+            raise ValueError('Initial escrow must be empty')
+        if not row(c,"select 1 from craft_recipes where id=? and active=1 and output_good_id=2 and output_quantity=2",(recipe,)):
+            raise ValueError('This procurement provider requires a native two-unit food recipe')
+        inputs=[tuple(x) for x in c.execute('select input_good_id,units_per_batch from craft_recipe_inputs where recipe_id=? and active=1 order by id',(recipe,))]
+        if inputs!=[(raw,2)]:raise ValueError('Native procurement recipe must consume two reserved input units')
+        accounts=self.accounts(c)
+        for actor,ent,site in sorted(bindings['sites']):
+            if actor not in accounts or ent in (employer,escrow,accounts[actor]['enterprise']):
+                raise ValueError('Worksite requires an existing worker account and distinct native enterprise')
+            if not row(c,"""select 1 from production_sites s join civilian_enterprises e on e.id=s.enterprise_id
+                join craft_site_recipes r on r.production_site_id=s.id
+                join craft_site_workers w on w.production_site_id=s.id
+                where s.id=? and s.enterprise_id=? and e.location_id=? and e.owner_actor_id=?
+                and s.active=1 and s.good_id=2 and s.production_mode='tracked' and r.recipe_id=?
+                and w.actor_id=? and w.status='active'""",(site,ent,loc,actor,recipe,actor)):
+                raise ValueError('Native worksite is not configured for this worker and recipe')
             c.execute('insert into work_sites values(?,?,?)',(actor,ent,site))
-        c.execute('insert into work_config values(1,?,?,?,?,?,?,20)',(parent,employer,escrow,raw,recipe,loc))
-        self.event(c,'installation',None,{'parent':parent,'grain_before':before,'finished_after':self.qty(c,employer,2),'raw_after':self.qty(c,employer,raw),'coin_created':0})
+        c.execute('insert into work_config values(1,?,?,?,?,?,?,?,?)',(parent,employer,escrow,raw,recipe,loc,target,self.qty(c,employer,raw)))
+        self.event(c,'installation',None,{'parent':parent,'native_bindings':bindings,'coin_created':0})
         self.check(c);c.commit()
     def market_filter(self):
         return 'and e.id not in (select enterprise from work_sites) and e.id not in (select escrow from work_config)'
@@ -268,7 +278,8 @@ class WorkScheduler(Scheduler):
         cfg=self.cfg(c);A=self.Asset;L=self.Ledger();em=cfg['employer'];benef=f'enterprise:{em}'
         # Food at the worksite is reserved for delivery; wage account is the actor's personal account.
         mapping={benef:(em,em),self.ESCROW:(cfg['escrow'],cfg['escrow'])}
-        for actor,acct in self.accounts(c).items():mapping[str(actor)]=(acct['enterprise'],val(c,'select enterprise from work_sites where actor=?',(actor,)))
+        for actor,site in c.execute('select actor,enterprise from work_sites order by actor'):
+            mapping[str(actor)]=(self.accounts(c)[actor]['enterprise'],site)
         for k,(coin,food) in mapping.items():L.open_account(k,{A.COIN:math.floor(self.cash(c,coin)),A.FOOD:math.floor(self.qty(c,food,2))})
         L.seal()
         # Native contract-history analytics require daily Questless market histories: not synthesized.
@@ -294,10 +305,10 @@ class WorkScheduler(Scheduler):
     def raw_available(self,c):
         cfg=self.cfg(c)
         return self.qty(c,cfg['employer'],cfg['raw_good'])
-    def raw_budget(self,c):return 8
+    def raw_budget(self,c):return self.cfg(c)['initial_raw']
     def eligible(self,c,a):
         cfg=self.cfg(c);me=self.accounts(c).get(a)
-        if me is None:return False
+        if me is None or not row(c,'select 1 from work_sites where actor=?',(a,)):return False
         return (me['cash']<4 and me['food']==0 and me['location']==cfg['location']==actor_location(c,a) and self.raw_available(c)>=2
             and not row(c,"select 1 from work_jobs where actor=? and status in ('processing','expired_pending')",(a,))
             and val(c,'select status from actors where id=?',(a,))=='active')

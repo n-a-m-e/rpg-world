@@ -923,7 +923,7 @@ class WorkMigrationTest(unittest.TestCase):
                 create table commercial_stock(enterprise_id integer,
                     good_id integer,quantity real);
                 insert into commercial_stock values(1,12,8);
-                insert into work_config values(1,'fixture',1,2,12,1,51,20);
+                insert into work_config values(1,'fixture',1,2,12,1,51,20,8);
             """)
             scheduler = SupplyScheduler.__new__(SupplyScheduler)
             scheduler.board = Mock(return_value=SimpleNamespace(
