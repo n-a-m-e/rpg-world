@@ -381,18 +381,28 @@ jobs:
           scratch=$(mktemp -d)
           cp -a "$src" "$scratch/caerness"
           export CAERNESS_TEST_MODE=1 CAERNESS_DB_PATH="$scratch/world.db"
-          cp "$scratch/caerness/data/caerness.db" "$CAERNESS_DB_PATH"
+          /tmp/caerness-offline/bin/python - "$scratch/caerness/data/caerness.db" "$scratch/opening.sql" <<'PY'
+          import sqlite3,sys,pathlib
+          with sqlite3.connect(sys.argv[1]) as source:
+              pathlib.Path(sys.argv[2]).write_text("\n".join(source.iterdump())+"\n")
+          PY
+          export CAERNESS_IMPORT_SQL="$scratch/opening.sql"
           cd "$scratch/caerness"
           set +e
           /tmp/rpg-offline/bin/python - <<'PY' > "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt" 2>&1
           import doltlite
-          import sqlite3
+          import sqlite3,os,pathlib
+          db=sqlite3.connect(os.environ["CAERNESS_DB_PATH"])
+          db.executescript(pathlib.Path(os.environ["CAERNESS_IMPORT_SQL"]).read_text())
+          db.close()
           from engine.db import connect
           from engine.simulation import advance_connection,current_day
           c=connect()
           try:
               start=current_day(c)
               print("Opening day",start,flush=True)
+              assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+              assert not c.execute("PRAGMA foreign_key_check").fetchall()
               c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()
               c.commit()
               advance_connection(c,1)
