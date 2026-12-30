@@ -103,6 +103,20 @@ jobs:
               assert cli("--timeline","main","checkpoint")["commit"]==second
               print("Independent CLI checkpoint and rollback PASS")
               print("Independent timeline isolation PASS")
+              c=sqlite3.connect(pathlib.Path(tmp)/"world.db",isolation_level=None)
+              c.execute("SELECT dolt_checkout('cli_replay')").fetchone()
+              for tick in range(1,11):
+                  def progress(db):
+                      db.execute("UPDATE actor SET health=health-1")
+                      db.execute("UPDATE explore_clock SET tick=?",(tick,))
+                  checkpointed_tick(c,progress)
+              final=digest(c)
+              assert rollback_world_tick(c,5,"midpoint")==5
+              for tick in range(6,11):
+                  checkpointed_tick(c,progress)
+              assert digest(c)==final
+              c.close()
+              print("Ten tick midpoint replay PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]
