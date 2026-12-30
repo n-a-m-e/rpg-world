@@ -277,6 +277,20 @@ class InstructionOperations:
         synchronize_native_goals(c,val(c,'select tick from explore_clock'))
         return dict(id=id,actor=actor,cancelled_tick=tick)
 
+    def resume_autonomy(self,c,actor):
+        """Cancel every pending or active external instruction for this actor."""
+        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased')",(actor,)):
+            raise ValueError('Unknown or inactive character')
+        tick=val(c,'select tick from explore_clock')
+        ids=[r[0] for r in c.execute("""select id from sched_instructions where actor=? and
+            cancelled_tick is null and interrupted_tick is null
+            and consumed_action is null and consumed_decision is null
+            and (expires_tick is null or expires_tick>?) order by id""",(actor,tick))]
+        for id in ids:
+            c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
+        synchronize_native_goals(c,tick)
+        return {'actor':actor,'cancelled_tick':tick,'cancelled':ids}
+
     def native_view(self,c,actor):
         """Actor-relative native observations, without cache writes surviving."""
         return self._native_projection(c,actor,view=True)
@@ -838,6 +852,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     ins=s.add_parser('instruct');ins.add_argument('id');ins.add_argument('--actor',type=int,required=True);ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0)
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');cancel.add_argument('--actor',type=int,required=True)
+    resume=s.add_parser('resume-autonomy');resume.add_argument('--actor',type=int,required=True)
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
     nv=s.add_parser('native-view');nv.add_argument('--actor',type=int,required=True)
     account=s.add_parser('bind-account');account.add_argument('--actor',type=int,required=True);account.add_argument('--enterprise',type=int,required=True);account.add_argument('--food-good',type=int,required=True)
@@ -866,7 +881,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
-    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','native-choices','native-view') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
         with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
@@ -881,12 +896,12 @@ def scheduler_cli(argv, factories, *, default_layer):
                     {'tick':rollback_world_tick(c,a.tick,a.branch),'branch':a.branch})
             print(dump(result))
         return
-    if a.cmd in ('instruct','cancel-instruction'):
+    if a.cmd in ('instruct','cancel-instruction','resume-autonomy'):
         w=InstructionOperations()
         with contextlib.closing(open_campaign()) as c, c:
             c.execute('begin immediate')
             result=(w.instruct(c,a.id,a.actor,a.choice,a.ticks,kind=a.kind,priority=a.priority,delay=a.delay,location=a.location)
-                    if a.cmd=='instruct' else w.cancel_instruction(c,a.id,a.actor))
+                    if a.cmd=='instruct' else w.resume_autonomy(c,a.actor) if a.cmd=='resume-autonomy' else w.cancel_instruction(c,a.id,a.actor))
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='bind-account':
@@ -906,22 +921,39 @@ def scheduler_cli(argv, factories, *, default_layer):
             if digest(c)!=state:raise ValueError('Native choice discovery modified world state')
             print(dump(result))
         return
-    w=factories[layer](a.sources)
     if a.cmd=='choices':
         with contextlib.closing(open_campaign()) as c:
-            if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):
-                p.error('Actor is not in the scheduler roster')
-            c.execute('PRAGMA query_only=ON')
-            c.execute('begin')
+            c.execute('begin immediate')
             state=digest(c)
-            decision=w.decide(c,a.actor)
-            result={'actor':a.actor,'tick':decision['tick'],'state':state,'actions':sorted(decision['scores'])}
-            if a.scene:
-                if layer not in ('story','supply','news'):p.error('--scene requires a scene-capable layer')
-                result['scene']=w.scene(c,a.actor)
+            projected=row(c,'select 1 from sched_roster where actor=?',(a.actor,))
+            native=None
+            if schema_installed(c,'simulation_profiles'):
+                sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
+                native=InstructionOperations().native_view(c,a.actor) if a.scene else InstructionOperations().native_choices(c,a.actor)
+            if not projected:
+                if native is None:p.error('No native review profile for character')
+                result={'actor':a.actor,'tick':native['tick'],'state':state,'actions':native['actions']}
+                if a.scene:result['scene']=native
+            else:
+                later=_later_layer_command(c)
+                if later and commands.index(later)>commands.index(current_command):
+                    p.error(f'Use {later} for this campaign; {layer} CLI is disabled.')
+                w=factories[layer](a.sources)
+                c.execute('PRAGMA query_only=ON')
+                decision=w.decide(c,a.actor)
+                result={'actor':a.actor,'tick':decision['tick'],'state':state,
+                    'actions':sorted(set(decision['scores'])|set(native['actions'] if native else ()))}
+                if a.scene:
+                    if layer in ('story','supply','news'):
+                        result['scene']=w.scene(c,a.actor)
+                        if native:result['scene']['native']=native
+                    else:
+                        result['scene']={'native':native,'needs':decision.get('needs',{}),
+                            'location':decision.get('location')}
             if digest(c)!=state:raise ValueError('Action discovery modified world state')
             print(dump(result))
         return
+    w=factories[layer](a.sources)
     if a.cmd=='advance':
         with contextlib.closing(open_campaign()) as c:
             print(dump({'commits':w.advance_checkpointed(c,a.ticks),'tick':w.clock(c)}))

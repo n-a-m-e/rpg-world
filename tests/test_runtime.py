@@ -116,6 +116,27 @@ class SharedCLITests(unittest.TestCase):
         with connect(self.db) as c:
             self.assertEqual(val(c,'select expires_tick from sched_instructions where id=?',('native-request',)),136)
 
+    def test_resume_autonomy_cancels_pending_instructions_without_loading_engines(self):
+        with connect(self.db) as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active');
+                create table decisions(id integer primary key);
+                create table goals(id integer primary key,actor_id integer,description text,priority integer,created_day integer,
+                    target_day integer,progress real default 0,status text default 'active');
+                create table locations(id integer primary key);
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+            """)
+        def unavailable(_):raise AssertionError('Resume must not import unrelated engines')
+        factory={'scheduler':unavailable}
+        for id,actor,delay in [('later',1,5),('active',1,0),('other',2,0)]:
+            self.invoke('scheduler',['instruct',id,'--actor',str(actor),'--choice','sleep','--delay',str(delay)],factories=factory)
+        result=self.invoke('scheduler',['resume-autonomy','--actor','1'],factories=factory)[0]
+        self.assertEqual(result,{'actor':1,'cancelled_tick':40,'cancelled':['active','later']})
+        with connect(self.db) as c:
+            self.assertIsNone(val(c,"select cancelled_tick from sched_instructions where id='other'"))
+        self.assertEqual(self.invoke('scheduler',['resume-autonomy','--actor','1'],factories=factory)[0]['cancelled'],[])
+
     def test_choices_are_read_only_and_return_state(self):
         with connect(self.db) as c:
             c.execute('create table sched_roster(actor integer)')

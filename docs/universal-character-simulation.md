@@ -134,3 +134,10 @@ Navigation and cartography are loaded when an explicit exploration operation
 requires them. The actual specialist qualification now uses the production
 constructor and installation path; only its test-specific mind and stock
 projections are calibrated after installation.
+
+`choices --actor ID --scene` now uses the same discovery command for native
+characters and those with specialist projections. It combines feasible native
+candidate keys with specialist candidate keys where a projection exists, and
+keeps the actor-relative native view distinct from specialist observations.
+Use `resume-autonomy --actor ID` to cancel that actor's outstanding external
+instructions, including delayed requests; personal goals remain untouched.
