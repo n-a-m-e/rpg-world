@@ -98,6 +98,18 @@ class SharedCLITests(unittest.TestCase):
                          [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
 
+    def test_stale_player_choice_rejected(self):
+        with connect(self.db) as c:
+            c.execute('create table sched_actions(id text primary key)')
+        base=self.factory('news')
+        class Clocked(base):
+            def clock(self,c):return 41
+        with self.assertRaisesRegex(ValueError,'World tick changed'):
+            self.invoke('news',['step','stale','--actor','142','--choice','sleep','--expected-tick','40'],factories={'news':Clocked})
+        with connect(self.db) as c:
+            self.assertEqual(val(c,'select count(*) from receipts'),0)
+        self.assertEqual(self.invoke('news',['step','fresh','--actor','142','--choice','sleep','--expected-tick','41'],factories={'news':Clocked})[0]['choice'],'sleep')
+
     def test_explicit_choice_dispatch(self):
         self.assertEqual(self.invoke('news',['step','chosen','--actor','142','--choice','sleep']),
                          [{'id':'chosen','actor':142,'dc':12,'layer':'news','choice':'sleep'}])
