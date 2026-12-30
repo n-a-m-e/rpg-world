@@ -251,7 +251,7 @@ class WorkScheduler(Scheduler):
                 join craft_site_recipes r on r.production_site_id=s.id
                 join craft_site_workers w on w.production_site_id=s.id
                 where s.id=? and s.enterprise_id=? and e.location_id=? and e.owner_actor_id=?
-                and s.active=1 and s.good_id=2 and s.production_mode='tracked' and r.recipe_id=?
+                and s.active=1 and s.good_id=2 and s.production_mode='tracked' and r.recipe_id=? and r.active=1
                 and w.actor_id=? and w.status='active'""",(site,ent,loc,actor,recipe,actor)):
                 raise ValueError('Native worksite is not configured for this worker and recipe')
             c.execute('insert into work_sites values(?,?,?)',(actor,ent,site))

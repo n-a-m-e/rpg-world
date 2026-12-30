@@ -248,15 +248,22 @@ def qualify(sources,opening,destination):
         c.execute('begin immediate')
         # Configure explicit native facilities and an existing funded employer.
         # All reclassification and test wages remain in the test setup.
-        employer=val(c,"""select e.id from civilian_enterprises e join commercial_stock s on s.enterprise_id=e.id
+        employer=c.execute("""select e.id from civilian_enterprises e join commercial_stock s on s.enterprise_id=e.id
             where e.location_id=? and s.location_id=? and s.good_id=2 and s.quantity>=8 and e.cash>=8
             and e.status in ('active','strained') and e.id not in (select enterprise from sched_accounts)
-            order by e.id limit 1""",(location,location))
-        assert employer is not None,'No funded local employer with native grain'
+            order by e.id limit 1""",(location,location)).fetchone()
         def enterprise(name,owner,kind):
             return c.execute("""insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,
                 cash,capital,metadata_json,created_day,updated_day) values(?,?,?,?,0,0,?,?,?)""",
                 (name,kind,owner,location,dump({'authority':'TEST_CALIBRATION'}),day,day)).lastrowid
+        if employer is None:
+            # Opening settlement has no employer with a sufficient local lot.
+            # Provision the fixture explicitly; production installation itself
+            # can only bind existing native resources.
+            employer=enterprise('Qualification funded employer',None,'other')
+            c.execute('update civilian_enterprises set cash=16 where id=?',(employer,))
+            work.stock(c,employer,2,12)
+        else:employer=employer[0]
         escrow=enterprise('Qualification wage escrow',None,'other')
         raw=c.execute("""insert into market_goods(good_key,name,category,base_price,unit)
             values('qualification_raw_grain','Unsorted qualification grain','food',2,'portion')""").lastrowid
