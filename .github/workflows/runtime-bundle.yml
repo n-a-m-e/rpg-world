@@ -259,62 +259,6 @@ jobs:
           python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
           /tmp/rpg-engine-envs/brileta/bin/python -m pip check
           /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
-      - name: Qualify available isolated engine workers
-        run: |
-          RPG_WORLD_ENGINE_ENVS=/tmp/rpg-engine-envs python - <<'PY'
-          import pathlib,os,json
-          root=pathlib.Path("bundle/engines").resolve()
-          cases={
-              "memory_retention":{"actor":1,"event":"test","seeds":[1,2]},
-              "cartography_probe":{"seed":1,"name":"Town","x":5,"y":6,"skill":10},
-              "layout":{"seed":1,"name":"Inn"},
-              "one_sim_plan_benchmark":{},
-              "aevum_decision_benchmark":{},
-              "maxim_reversal_benchmark":{},
-              "questless_harvest_benchmark":{},
-              "goblets_population_benchmark":{},
-              "meditrader_harvest_benchmark":{},
-              "worldseed_harvest_benchmark":{},
-              "life_season_benchmark":{},
-              "evoforge_scarcity_benchmark":{},
-              "world_history_harvest_benchmark":{},
-              "council_vote":{"members":[1,2,3],"votes":{"1":True,"2":True,"3":False}},
-              "item_entitlement":{"owner":1,"context":"test","actor":1},
-              "discovery":{"materials":[],"known":[]},
-              "espionage_progress":{"seed":1,"tick":0},
-              "dream":{"seed":1,"traits":{},"stress":20,"day":1,"theme":"travel","action":"rest","strength":0.5},
-              "mediation":{"partner":2,"partner_name":"B","name":"A","seed":1,"default_skill":5},
-              "espionage":{"seed":1,"actor":1,"name":"A","skills":{},"target":2,"difficulty":1,"duration":2},
-              "metallurgy":{"intelligence":0.5,"conscientiousness":0.5,"tick":1,"ore_kind":"iron","ore":1,"furnace":"bloomery"},
-              "material_aging":{"time":1,"instances":[]},
-              "material_aging_sequence":{"times":[1,2,3],"instances":[]},
-              "access":{"layout":{"rooms":[{"x":0,"y":0,"w":5,"h":5,"room_type":"common"}]},"prop":{"id":1,"metadata":{"archetype":"tavern"}},"actors":[1,2],"hour":12},
-              "witness":{"operation":"transmit","original":{"identification":"recognized","suspect_eid":2,"presented_name":"Merchant","identity_confidence":0.9,"observation":{"quality":0.9},"description":{}},"parameters":{"channel":"rumor","source_eid":1,"confidence":0.8,"propagation_depth":2}},
-              "disease_progression":{"seed":1,"parameters":["fictional",1,0.3,0.1,0.0],"elapsed_days":10},
-          }
-          from rpg_world.upstream import WORKER_ENGINES,run_worker
-          assert set(cases)==set(WORKER_ENGINES),"Worker qualification coverage mismatch"
-          report=[]
-          for mode,value in cases.items():
-              engine=WORKER_ENGINES[mode]
-              executable=pathlib.Path(os.environ["RPG_WORLD_ENGINE_ENVS"])/engine/"bin/python"
-              if not executable.is_file():
-                  report.append(f"{mode}: MISSING environment")
-                  continue
-              try:
-                  first=run_worker(root,mode,value,timeout=120)
-                  second=run_worker(root,mode,value,timeout=120)
-                  canonical=lambda x:json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)
-                  if canonical(first)==canonical(second):
-                      report.append(f"{mode}: PASS repeated output")
-                  else:
-                      report.append(f"{mode}: FAIL nondeterministic output")
-              except Exception as exc:
-                  detail=getattr(exc,"stderr",None) or str(exc)
-                  report.append(f"{mode}: FAIL {type(exc).__name__}: {detail[-2000:]}")
-          pathlib.Path("bundle/worker-status.txt").write_text("\n".join(report)+"\n")
-          print("\n".join(report))
-          PY
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
@@ -453,6 +397,62 @@ jobs:
           echo "Exit status: $status" >> "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt"
           cat "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt"
           rm -rf "$scratch"
+      - name: Qualify available isolated engine workers
+        run: |
+          RPG_WORLD_ENGINE_ENVS=/tmp/rpg-engine-envs python - <<'PY'
+          import pathlib,os,json
+          root=pathlib.Path("bundle/engines").resolve()
+          cases={
+              "memory_retention":{"actor":1,"event":"test","seeds":[1,2]},
+              "cartography_probe":{"seed":1,"name":"Town","x":5,"y":6,"skill":10},
+              "layout":{"seed":1,"name":"Inn"},
+              "one_sim_plan_benchmark":{},
+              "aevum_decision_benchmark":{},
+              "maxim_reversal_benchmark":{},
+              "questless_harvest_benchmark":{},
+              "goblets_population_benchmark":{},
+              "meditrader_harvest_benchmark":{},
+              "worldseed_harvest_benchmark":{},
+              "life_season_benchmark":{},
+              "evoforge_scarcity_benchmark":{},
+              "world_history_harvest_benchmark":{},
+              "council_vote":{"members":[1,2,3],"votes":{"1":True,"2":True,"3":False}},
+              "item_entitlement":{"owner":1,"context":"test","actor":1},
+              "discovery":{"materials":[],"known":[]},
+              "espionage_progress":{"seed":1,"tick":0},
+              "dream":{"seed":1,"traits":{},"stress":20,"day":1,"theme":"travel","action":"rest","strength":0.5},
+              "mediation":{"partner":2,"partner_name":"B","name":"A","seed":1,"default_skill":5},
+              "espionage":{"seed":1,"actor":1,"name":"A","skills":{},"target":2,"difficulty":1,"duration":2},
+              "metallurgy":{"intelligence":0.5,"conscientiousness":0.5,"tick":1,"ore_kind":"iron","ore":1,"furnace":"bloomery"},
+              "material_aging":{"time":1,"instances":[]},
+              "material_aging_sequence":{"times":[1,2,3],"instances":[]},
+              "access":{"layout":{"rooms":[{"x":0,"y":0,"w":5,"h":5,"room_type":"common"}]},"prop":{"id":1,"metadata":{"archetype":"tavern"}},"actors":[1,2],"hour":12},
+              "witness":{"operation":"transmit","original":{"identification":"recognized","suspect_eid":2,"presented_name":"Merchant","identity_confidence":0.9,"observation":{"quality":0.9},"description":{}},"parameters":{"channel":"rumor","source_eid":1,"confidence":0.8,"propagation_depth":2}},
+              "disease_progression":{"seed":1,"parameters":["fictional",1,0.3,0.1,0.0],"elapsed_days":10},
+          }
+          from rpg_world.upstream import WORKER_ENGINES,run_worker
+          assert set(cases)==set(WORKER_ENGINES),"Worker qualification coverage mismatch"
+          report=[]
+          for mode,value in cases.items():
+              engine=WORKER_ENGINES[mode]
+              executable=pathlib.Path(os.environ["RPG_WORLD_ENGINE_ENVS"])/engine/"bin/python"
+              if not executable.is_file():
+                  report.append(f"{mode}: MISSING environment")
+                  continue
+              try:
+                  first=run_worker(root,mode,value,timeout=120)
+                  second=run_worker(root,mode,value,timeout=120)
+                  canonical=lambda x:json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)
+                  if canonical(first)==canonical(second):
+                      report.append(f"{mode}: PASS repeated output")
+                  else:
+                      report.append(f"{mode}: FAIL nondeterministic output")
+              except Exception as exc:
+                  detail=getattr(exc,"stderr",None) or str(exc)
+                  report.append(f"{mode}: FAIL {type(exc).__name__}: {detail[-2000:]}")
+          pathlib.Path("bundle/worker-status.txt").write_text("\n".join(report)+"\n")
+          print("\n".join(report))
+          PY
       - name: Record bundle identity and checksums
         run: |
           python - <<'PY'
