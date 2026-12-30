@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
-from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups
+from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
 from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs
 
 SCHEMA="""
@@ -1061,6 +1061,7 @@ class Scheduler(Loop,InstructionOperations):
         advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
+            advance_group_needs(c,old,new,self.api.apply_awake_need_drift)
             advance_groups(c,new)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at

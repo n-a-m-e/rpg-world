@@ -141,6 +141,9 @@ create table if not exists sched_population_groups(
     birth_carry integer not null default 0 check(birth_carry between 0 and 999999),
     death_carry integer not null default 0 check(death_carry between 0 and 999999));
 create index if not exists sched_group_due on sched_population_groups(next_tick,cohort);
+create table if not exists sched_group_needs(
+    cohort integer primary key references sched_population_groups(cohort),
+    payload text not null, observed_tick integer not null);
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
@@ -169,6 +172,8 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
         values(?,'ecological_population',?,?,?,'active')""",(name,location,day,population)).lastrowid
     c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
+    initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+    c.execute('insert into sched_group_needs values(?,?,?)',(cohort,dump(initial),tick))
     return cohort
 
 
@@ -228,6 +233,24 @@ def advance_groups(c,tick):
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
 
 
+def advance_group_needs(c,before,after,awake):
+    """Advance anonymous physiology with the same awake kernel as identified minds."""
+    if not schema_installed(c,'sched_group_needs'):return
+    for cohort,model,scale in c.execute("""select g.cohort,g.model,b.awake_scale
+        from sched_population_groups g join sched_biology b on b.id=g.model
+        join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
+        if not group_view(c,cohort)['anonymous']:continue
+        saved=row(c,'select payload,observed_tick from sched_group_needs where cohort=?',(cohort,))
+        if saved is None:
+            raise ValueError('Anonymous group lacks initial physiology')
+        if saved[1]!=before:raise ValueError('Anonymous physiology frontier mismatch')
+        needs=json.loads(saved[0]);enabled=set(needs)
+        mind={'needs':needs}
+        awake(mind,(after-before)/2*scale)
+        updated={k:v for k,v in mind['needs'].items() if k in enabled}
+        c.execute('update sched_group_needs set payload=?,observed_tick=? where cohort=?',(dump(updated),after,cohort))
+
+
 def resolve_group_member(scheduler,c,cohort,ordinal):
     """Reveal one anonymous member, then retain its native actor identity.
 
@@ -255,6 +278,8 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     c.execute("""insert into cohort_memberships(cohort_id,actor_id,role,joined_day,membership_status)
         values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+    saved=row(c,'select payload from sched_group_needs where cohort=?',(cohort,)) if schema_installed(c,'sched_group_needs') else None
+    if saved is not None:initial=json.loads(saved[0])
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     scheduler.refresh_roster(c)
     return actor
