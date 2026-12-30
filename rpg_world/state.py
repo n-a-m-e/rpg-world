@@ -163,8 +163,9 @@ def advance_to_native_day(simulation,c,target):
     """Advance the native calendar to a bounded explicit date; never reverse it."""
     delta=target-simulation.current_day(c)
     assert delta>=0
-    for day in range(target-delta+1,target+1):
-        advance_native_day(simulation,c,day)
+    if delta:
+        install_world_clock(c,target*48)
+        simulation.advance_connection(c,delta)
     assert simulation.current_day(c)==target
     return target
 

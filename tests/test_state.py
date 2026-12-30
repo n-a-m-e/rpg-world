@@ -349,9 +349,6 @@ class CanonicalProjectionTests(unittest.TestCase):
         self.assertEqual(digest(self.c),before)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WorldClockTests(unittest.TestCase):
     def test_sql_defaults_and_replay(self):
@@ -365,3 +362,15 @@ class WorldClockTests(unittest.TestCase):
             self.assertEqual(c.execute('select stamp from event order by rowid').fetchall(), [('2000-01-01 00:00:00',),('2000-01-01 00:30:00',),('2000-01-02 00:00:00',),('2000-01-01 00:30:00',)])
             for invalid in (-1, True, 1.5):
                 with self.assertRaises(ValueError): install_world_clock(c,invalid)
+
+    def test_reopen_uses_persisted_tick(self):
+        from rpg_world.state import connect
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"world.db"
+            with closing(sqlite3.connect(path)) as c:
+                c.executescript("create table explore_clock(tick integer); insert into explore_clock values(49);")
+            with closing(connect(path)) as c:
+                self.assertEqual(c.execute("select CURRENT_TIMESTAMP").fetchone()[0],"2000-01-02 00:30:00")
+
+if __name__ == "__main__":
+    unittest.main()
