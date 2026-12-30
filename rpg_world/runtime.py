@@ -1036,8 +1036,9 @@ class Scheduler(Loop,InstructionOperations):
                     status='invalidated'
                 else:
                     needs=json.loads(val(c,'select payload from sched_group_needs where cohort=?',(cohort,)))
-                    if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
-                    c.execute('update sched_group_needs set payload=? where cohort=?',(dump(needs),cohort))
+                    if food['portions']==group_view(c,cohort)['anonymous']:
+                        if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
+                        c.execute('update sched_group_needs set payload=? where cohort=?',(dump(needs),cohort))
                     if row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
                         states,frontier=load_physiological_subsets(c,cohort)
                         if frontier!=tick:raise ValueError('Meal subset frontier mismatch')
@@ -1056,6 +1057,10 @@ class Scheduler(Loop,InstructionOperations):
             if not group_view(c,cohort)['anonymous']:continue
             if row(c,"select 1 from sched_activities where cohort=? and status='running' and due_tick>?",(cohort,tick)):continue
             needs=json.loads(payload)
+            if row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
+                states,frontier=load_physiological_subsets(c,cohort)
+                if frontier!=tick:raise ValueError('Activity subset frontier mismatch')
+                needs=max((state for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
             actions=self.basic_activity_candidates(needs)
             if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
@@ -1311,13 +1316,13 @@ class Scheduler(Loop,InstructionOperations):
         view=group_view(c,cohort)
         portions=view['anonymous']
         if not portions or not schema_installed(c,'sched_collective_food_access'):return []
-        return [dict(item=item,owner=owner,portions=portions) for item,owner in c.execute("""
-            select p.id,p.holder_actor_id from sched_collective_food_access g
+        return [dict(item=item,owner=owner,portions=min(portions,int(quantity))) for item,owner,quantity in c.execute("""
+            select p.id,p.holder_actor_id,p.quantity from sched_collective_food_access g
             join possessions p on p.id=g.item and p.holder_actor_id=g.owner
             join actors a on a.id=g.owner
             where g.cohort=? and a.current_location_id=? and a.status not in ('dead','deceased','historical')
-            and p.status='held' and p.item_type='food' and p.quantity>=?
-            order by p.id""",(cohort,view['location_id'],portions))]
+            and p.status='held' and p.item_type='food' and p.quantity>=1
+            order by p.id""",(cohort,view['location_id']))]
 
     def authorize_collective_food(self,c,cohort,item,owner):
         """Register an explicit owner grant; caller must authorize the owner."""
