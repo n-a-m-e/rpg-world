@@ -973,6 +973,19 @@ class Scheduler(Loop,InstructionOperations):
         if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
         return int(duration)
 
+    def basic_activity_candidates(self,needs):
+        actions=[dict(name='idle',action_type='rest',satisfies={})]
+        if needs.get('fatigue',0)>=10:
+            actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
+        return actions
+
+    def score_activity_candidates(self,c,mind,actions,threshold):
+        tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
+        scores={a['name']:self.score_action(mind,world,a) for a in actions}
+        scores['idle']=-100
+        if 'sleep' in scores and mind['needs'].get('fatigue',0)<threshold:scores['sleep']=-101
+        return scores
+
     def start_collective_activities(self,c,tick):
         """Schedule supported anonymous actions on the common frontier."""
         if not schema_installed(c,'sched_group_activities'):return
@@ -982,15 +995,17 @@ class Scheduler(Loop,InstructionOperations):
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
             if row(c,'select 1 from sched_group_activities where cohort=? and due_tick>?',(cohort,tick)):continue
-            needs=json.loads(payload);candidates={'idle'}
-            if needs.get('fatigue',0)>=max(10,threshold) and row(c,"select 1 from sched_biology_capabilities where model=? and activity='sleep'",(model,)):
-                candidates.add('sleep')
-            allowed,request=collective_instruction_selection(c,cohort,tick,candidates)
-            # Only explicit requests are executed until aggregate autonomous scoring is shared.
-            if request is None or request[1]!='sleep':continue
-            id,kind,mode=request
-            if mode=='once' and row(c,'select 1 from sched_group_activities where instruction=?',(id,)):continue
+            needs=json.loads(payload)
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
+            actions=self.basic_activity_candidates(needs)
+            if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
+                actions=[a for a in actions if a['name']!='sleep']
+            scores=self.score_activity_candidates(c,mind,actions,threshold)
+            allowed,request=collective_instruction_selection(c,cohort,tick,scores)
+            id=None
+            if request is not None:id,kind,mode=request
+            else:kind=best_scored_action({key:scores[key] for key in allowed})
+            if kind!='sleep':continue
             duration=self.activity_duration(c,mind,kind,scale)
             c.execute('insert into sched_group_activities values(?,?,?,?,?)',(cohort,tick,tick+duration,kind,id))
 
@@ -1163,11 +1178,10 @@ class Scheduler(Loop,InstructionOperations):
     def market_filter(self):return ''
     def decide(self,c,actor):
         ch=actor_mind(c,actor);loc=actor_location(c,actor)
-        actions=[dict(name='idle',action_type='rest',satisfies={})]
+        actions=self.basic_activity_candidates(ch['needs'])
         threshold=row(c,'select b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
         threshold=threshold[0] if threshold else 10
         fatigue=ch['needs'].get('fatigue',0)
-        if fatigue>=10:actions.append(dict(name='sleep',action_type='sleep',satisfies={'fatigue':40}))
         from .information import pending_map_objectives
         for oid,p,claim in pending_map_objectives(c,actor):
             o=json.loads(p)
@@ -1206,13 +1220,8 @@ class Scheduler(Loop,InstructionOperations):
                 links=n.get_links_for_event(sig)
                 if links:prefs[key]=100*links[0].predicted_value
         ch['activity_preferences']=prefs
-        tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
-        scores={a['name']:self.score_action(ch,world,a) for a in actions}
-        # Idle is a fallback, not a scored rest action with phantom rewards.
-        scores['idle']=-100
-        # Rest remains a feasible instruction below the autonomous threshold.
-        # The scheduler influences choice, not the character's capabilities.
-        if 'sleep' in scores and fatigue<threshold:scores['sleep']=-101
+        tick=self.clock(c)
+        scores=self.score_activity_candidates(c,ch,actions,threshold)
         # Travel cancellation is externally requested; it does not alter autonomous preferences.
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
