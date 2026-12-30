@@ -93,6 +93,9 @@ jobs:
               assert cli("checkpoint")["commit"]==replayed
               assert cli("rollback","0","--branch","cli_replay")=={"tick":0,"branch":"cli_replay"}
               c=sqlite3.connect(pathlib.Path(tmp)/"world.db",isolation_level=None)
+              print("Reopened CLI branch state",c.execute("SELECT * FROM actor").fetchall(),c.execute("SELECT * FROM explore_clock").fetchall(),flush=True)
+              print("Reopened CLI history",c.execute("SELECT commit_hash,message FROM dolt_log LIMIT 3").fetchall(),flush=True)
+              c.execute("SELECT dolt_checkout('cli_replay')").fetchone()
               assert digest(c)==initial
               c.close()
               print("Independent CLI checkpoint and rollback PASS")
