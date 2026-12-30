@@ -155,6 +155,30 @@
       "revision": "e8751ffa05def902dbc956852dad10e866b578d8",
       "license_status": "unverified",
       "repository": "https://github.com/james-owen-ryan/talktown"
+    },
+    {
+      "id": "meditrader",
+      "role": "harvest economy benchmark",
+      "repository": "https://github.com/furkangeckil/meditrader",
+      "revision": "7a6e788fa5d2c25ae8368e69f37e5868d113b5c3",
+      "execution_enabled": false,
+      "license_status": "unverified"
+    },
+    {
+      "id": "worldseed",
+      "role": "world harvest benchmark",
+      "repository": "https://github.com/ScopeDopeUSAF/Worldseed",
+      "revision": "13562f27a146b6119b2157ec33e2c76c4bd3bb74",
+      "execution_enabled": false,
+      "license_status": "unverified"
+    },
+    {
+      "id": "primordial",
+      "role": "disease progression",
+      "repository": "https://github.com/Primordial-sim/primordial",
+      "revision": "7b4c4f486e2fa5714e2e8505c27fa25b84848f23",
+      "execution_enabled": false,
+      "license_status": "unverified"
     }
   ]
 }
