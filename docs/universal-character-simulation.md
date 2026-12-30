@@ -303,58 +303,49 @@ records, not 784 living characters. Every one of the 782 had real reversible
 physiology. With three newly created characters, all 785 completed sleep
 during the 32-tick shared frontier and replay matched logical hash
 `b3958432e4583c9c5e8d8df4b08bc3c495b86df7492e20f04cd7adf9cc12d2a0`.
-The extended production scenario runs seven full days using a native birth,
-population identity resolution, a resolved ecological cohort member, a
-configured monster and a late unclassified entrant. It tests autonomous
-consumption from existing owned stock, location constraint, native reviews
-and the complete replay. The historical count in earlier reports is retained
+The extended production scenario passed at commit
+[c336f220](https://github.com/n-a-m-e/rpg-world/commit/c336f220acb87d5e381a3ed1211f9fcde5ebe852),
+[Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52848234908).
+Seven shared world days (336 ticks) included 787 initial and late participants,
+all 787 completed sleep, and the targeted settlement constraint, repeat
+consumption of actual owned stock, native reviews, native birth, population
+identity handoff and species-specific sleep durations passed. The complete
+logical hash was identical on both DoltLite branches:
+`c881d89456370bd9676daf890d38b09704b2d56c47b85701cd184340eb769390`.
+First simulated week took about 142 seconds in CI, not including setup or
+replay. The full-world test checkpoints each day; the production
+checkpointed advance API publishes each tick. The historical count in earlier reports is retained
 as evidence of the former policy test, not a living census.
+
+The final shared instruction enrolment code
+[5eda596f](https://github.com/n-a-m-e/rpg-world/commit/5eda596f28d802f36c5370090a6331b407e18e50)
+repeated qualification successfully with exactly the same full-world logical
+hash above on an independent run:
+[Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52848874945),
+[DoltLite offline bundle](https://github.com/n-a-m-e/rpg-world/actions/runs/52848874897),
+[portable runtime](https://github.com/n-a-m-e/rpg-world/actions/runs/52848874893).
+All three workflows passed. The second runner's first full week took about
+162 seconds, excluding setup and replay.
 
 ## Qualification evidence and scope
 
-Code commit
-[f8250690](https://github.com/n-a-m-e/rpg-world/commit/f8250690bc4050f9be60e5eaa40c17c9632d3def)
-passed [Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52718129245)
-with 336 routine tests, native instruction replay, alternative timeline and
-original restoration, and actual Caerness specialist scenarios. The
-[DoltLite offline bundle](https://github.com/n-a-m-e/rpg-world/actions/runs/52718129193)
-also passed.
+The production-population qualification above is not an isolated fixture.
+It installs directly into the pinned opening SQL on DoltLite; every living
+identity is checked for actual biological state, and all initial and
+late participants are processed on one clock. Explicit resources and species
+parameters used to exercise transactions and variation are created only by
+the qualification script, never normal installation.
 
-Seven-day actual world test: two co-located native actors, each completed
-12 meals and 11 sleeps; one also completed two family activities. A third
-native actor's review was explicitly made due in test setup and executed
-autonomously. Repeated runs from the same DoltLite checkpoint produced
-identical logical state hash
-`3e6ddac390cdcda89f971929ed1066a921fb984e685e1544dad2277e14edd900`.
-A separate seven-day stay/work scenario completed three funded wage
-deliveries. Other tests verify deterministic contention for the same native
-food lot, interruption, equivalent own inventory consumption, configurable
-human/animal/monster sleep, active native travel concurrent with sleep,
-and persistent time-window activation.
-
-Variable-detail milestone qualification at
-[eee59221](https://github.com/n-a-m-e/rpg-world/commit/eee59221c1bc528c294d2b9ae3152a52cbfd64c1):
-[Python integration](https://github.com/n-a-m-e/rpg-world/actions/runs/52839521291)
-passed all 336 routine tests and the actual Caerness specialist suite.
-The new cohort test creates two configured ecological groups with 11
-members each, resolves a wolf and ogre without adding population,
-progresses both groups' due reviews concurrently with human and creature
-sleep, checks a resolved death is counted exactly once, and replays
-from the original checkpoint with the same logical state hash.
-The native exact identity resolution and monthly sample handoff replay
-also passed, hash
-`a35d7434c0a9b9dd6ec24f1d00a86ae7833896415b677ca2560eba421fd96009`.
-The [DoltLite offline bundle](https://github.com/n-a-m-e/rpg-world/actions/runs/52839521270)
-passed. Test biology, population sizes/rates and calibrated event dates
-are explicit test parameters, not default production world data.
-
-These are actual world integrations with explicit initial test calibration,
-not proof that all resident characters already have full daily lives.
-The native opening has 782 active characters and two historical records.
-No authoritative biological species taxonomy was found across the descriptive
-subtypes. Every living identity now carries baseline physiological state,
-while native significance and review cadence remain independently authoritative.
-No production inventory, cash or location is invented for them.
+The same Python integration run passed 339 routine tests plus independent
+native instruction replay and timeline branching and the existing focused
+Caerness specialist tests: seven-day meals and sleep, actual limited stock
+contention, urgent hunger interruption, equivalent consumption of held food,
+native ongoing travel alongside sleep, conditional activation, three funded
+work deliveries, population identity promotion and native demotion, mortality
+accounting, youth resolution, and exact aggregate/detailed cross-day gameplay
+equivalence. Earlier qualification commits and evidence remain in Git history.
+These tests do not prove every species has all possible activities or that
+every character has access to food, work, or other resources.
 
 ## Remaining architecture blockers
 
