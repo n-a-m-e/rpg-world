@@ -33,8 +33,9 @@
     {
       "id": "maxim",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "a9749d42736bd231477ba909da144a1dfe6f00cd",
+      "license_status": "unverified",
+      "repository": "https://github.com/dennys246/Maxim"
     },
     {
       "id": "age-of-scribes",
@@ -122,8 +123,9 @@
     {
       "id": "loom",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "99b668751689ae5a4b146baa26ee30dc61006f59",
+      "license_status": "unverified",
+      "repository": "https://github.com/sadhaka/loom-engine"
     },
     {
       "id": "aeon",
