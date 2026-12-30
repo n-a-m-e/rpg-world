@@ -239,7 +239,7 @@ jobs:
               count+=1
           print("Consolidated wheels:",count,"duplicate bytes removed:",saved)
           PY
-          python -m rpg_world.install_engines bundle /tmp/rpg-engine-envs
+          python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
           /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
       - name: Test offline core runtime
         run: |

@@ -679,5 +679,21 @@ def property_access_matrix(layout,prop,actors,hours,evaluate,ECS,*,include_actor
                 out.append({**identity,'room':i,**dataclasses.asdict(a)})
     return out
 
+def install_engine_environments(bundle, destination):
+    import pathlib, subprocess, venv
+    bundle=pathlib.Path(bundle).resolve()
+    destination=pathlib.Path(destination).resolve()
+    destination.mkdir(parents=True,exist_ok=False)
+    for lock in sorted((bundle/'engine-dependencies').glob('*/resolved.txt')):
+        target=destination/lock.parent.name
+        venv.EnvBuilder(with_pip=True).create(target)
+        python=str(target/'bin/python')
+        subprocess.run([python,'-m','pip','install','--no-index','--find-links',str(bundle/'wheelhouse'),'-r',str(lock)],check=True)
+        subprocess.run([python,'-m','pip','check'],check=True)
+    print(f'RPG_WORLD_ENGINE_ENVS={destination}')
+
 if __name__ == '__main__':
-    main()
+    if len(sys.argv)==4 and sys.argv[1]=='install-environments':
+        install_engine_environments(*sys.argv[2:])
+    else:
+        main()
