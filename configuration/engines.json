@@ -81,14 +81,16 @@
     {
       "id": "ethosutra",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "a131b71b261102cd62d9a0248aad90c669dff230",
+      "license_status": "unverified",
+      "repository": "https://github.com/HimanshuMohanty-Git24/Ethosutra"
     },
     {
       "id": "aevum",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "cfabaa5c69d835b0069e07e8d7db9ce9fd800e0a",
+      "license_status": "unverified",
+      "repository": "https://github.com/steloforge/Aevum"
     },
     {
       "id": "popsim",
@@ -133,8 +135,9 @@
     {
       "id": "playing-god",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "9ae0c623beb3184731122acd571b10a57b68e45e",
+      "license_status": "unverified",
+      "repository": "https://github.com/IckeNount/The-Playing-God"
     },
     {
       "id": "voidnodes",
