@@ -959,6 +959,34 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_quantity_aware_food_debit_conserves_native_inventory(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript("""
+                create table possessions(id integer primary key,name text,quantity integer,
+                    holder_actor_id integer,status text,item_type text);
+                insert into possessions values(1,'grain',150,7,'held','food');
+                insert into possessions values(2,'wood',150,7,'held','material');
+            """)
+            c.execute('savepoint food')
+            def execute():
+                self.assertIsNone(scheduler.debit_food_possession(c,1,8,100))
+                self.assertIsNone(scheduler.debit_food_possession(c,2,7,100))
+                self.assertEqual(scheduler.debit_food_possession(c,1,7,1),'grain')
+                self.assertEqual(scheduler.debit_food_possession(c,1,7,100),'grain')
+                self.assertIsNone(scheduler.debit_food_possession(c,1,7,60))
+                self.assertEqual(val(c,'select quantity from possessions where id=1'),49)
+                self.assertEqual(scheduler.debit_food_possession(c,1,7,49),'grain')
+                self.assertEqual(tuple(c.execute('select quantity,status from possessions where id=1').fetchone()),(0,'consumed'))
+                self.assertIsNone(scheduler.debit_food_possession(c,1,7,1))
+                with self.assertRaises(ValueError):scheduler.debit_food_possession(c,1,7,-1)
+                return digest(c)
+            expected=execute()
+            c.execute('rollback to food')
+            self.assertEqual(val(c,'select quantity from possessions where id=1'),150)
+            self.assertEqual(execute(),expected)
+
     def test_equivalent_scoring_reuses_and_splits_on_changed_inputs(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.clock=lambda c:12
