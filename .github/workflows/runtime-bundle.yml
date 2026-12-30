@@ -256,9 +256,6 @@ jobs:
           (root/"wheelhouse-status.txt").write_text(report+"\n")
           print(report)
           PY
-          python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
-          /tmp/rpg-engine-envs/brileta/bin/python -m pip check
-          /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
@@ -397,6 +394,11 @@ jobs:
           echo "Exit status: $status" >> "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt"
           cat "$GITHUB_WORKSPACE/bundle/caerness-doltlite-status.txt"
           rm -rf "$scratch"
+      - name: Reconstruct isolated specialist environments
+        run: |
+          python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
+          /tmp/rpg-engine-envs/brileta/bin/python -m pip check
+          /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
       - name: Qualify available isolated engine workers
         run: |
           RPG_WORLD_ENGINE_ENVS=/tmp/rpg-engine-envs python - <<'PY'
