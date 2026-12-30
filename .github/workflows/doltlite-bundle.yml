@@ -50,6 +50,20 @@ jobs:
               assert digest(c)==advanced
               assert c.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]=="2000-01-01 00:30:00"
               assert world_tick_commit(c,1)==second
+              from unittest.mock import patch
+              def next_tick(c):
+                  c.execute("UPDATE actor SET health=60")
+                  c.execute("UPDATE explore_clock SET tick=2")
+              with patch("rpg_world.state.commit_world_tick",side_effect=sqlite3.OperationalError("injected checkpoint failure")):
+                  try:
+                      checkpointed_tick(c,next_tick)
+                  except sqlite3.OperationalError:
+                      pass
+                  else:
+                      raise AssertionError("Checkpoint failure not propagated")
+              assert digest(c)==advanced
+              assert world_tick_commit(c,1)==second
+              assert not c.in_transaction
               assert first != second
               assert world_tick_commit(c,0)==first
               assert world_tick_commit(c,1)==second
