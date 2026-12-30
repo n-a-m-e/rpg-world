@@ -229,12 +229,19 @@ def advance_groups(c,tick):
         births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
         deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
         if deaths>n:raise ValueError('Population mortality exceeds anonymous members')
+        subsets=None
+        if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
+            states,frontier=load_physiological_subsets(c,cohort)
+            if frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
+            newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
+            subsets=reconcile_physiological_subsets(states,births,deaths,newborn)
         after=view['population_estimate']+births-deaths
         if n+births-deaths==0:bc=dc=0
         c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
         c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
             (tick+g['cadence_ticks'],bc,dc,cohort))
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
+        if subsets is not None:store_physiological_subsets(c,cohort,subsets,tick)
 
 
 def load_physiological_subsets(c,cohort):
@@ -376,7 +383,10 @@ def advance_group_needs(c,before,after,awake,sleep):
         needs=json.loads(saved[0])
         sleeping=row(c,"select 1 from sched_activities where cohort=? and kind='sleep' and started_tick<=? and due_tick>=?",(cohort,before,after))
         hours=(after-before)/2*(sleep_scale if sleeping else scale)
-        updated=advance_physiological_subsets([(1,needs)],hours,sleep if sleeping else awake)[0][1]
+        kernel=sleep if sleeping else awake
+        if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
+            advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel)
+        updated=advance_physiological_subsets([(1,needs)],hours,kernel)[0][1]
         c.execute('update sched_group_needs set payload=?,observed_tick=? where cohort=?',(dump(updated),after,cohort))
 
 
