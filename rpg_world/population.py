@@ -471,8 +471,11 @@ def advance_group_needs(c,before,after,awake,sleep):
         if frontier!=before:raise ValueError('Subset physiology frontier mismatch')
         updated=[]
         for count,state in states:
-            state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,sleep if sleeping else awake)[0][1]
-            updated.append((count,state))
+            if state.get('activity') is not None:
+                updated.extend(advance_execution_subsets([(count,state)],before,after,awake,sleep,scale,sleep_scale))
+            else:
+                state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,sleep if sleeping else awake)[0][1]
+                updated.append((count,state))
         store_execution_subsets(c,cohort,updated,after)
 
 
