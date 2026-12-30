@@ -184,7 +184,12 @@ def commit_world_tick(c):
     if val(c,"SELECT current_day FROM world_state WHERE id=1") != day:
         raise ValueError("Native and campaign clocks disagree")
     assert_database_integrity(c)
-    commit=val(c,"SELECT dolt_commit('-A','-m',?)",(f"world tick {tick}",))
+    if row(c,"SELECT table_name FROM dolt_status LIMIT 1") is None:
+        head=row(c,"SELECT commit_hash,message FROM dolt_log LIMIT 1")
+        if head is not None and head[1]==f"world tick {tick}":
+            c.commit()
+            return head[0]
+    commit=val(c,"SELECT dolt_commit('-A','--allow-empty','-m',?)",(f"world tick {tick}",))
     c.commit()
     return commit
 

@@ -32,6 +32,7 @@ jobs:
               from rpg_world.state import commit_world_tick,world_tick_commit,rollback_world_tick,digest,checkpointed_tick
               c.executescript("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER); INSERT INTO actor VALUES(1,100); CREATE TABLE world_state(id INTEGER PRIMARY KEY,current_day INTEGER); INSERT INTO world_state VALUES(1,0); CREATE TABLE explore_clock(tick INTEGER); INSERT INTO explore_clock VALUES(0);")
               first=commit_world_tick(c)
+              assert commit_world_tick(c)==first
               initial=digest(c)
               def advance(c):
                   c.execute("UPDATE actor SET health=80")
