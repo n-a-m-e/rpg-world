@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop
 from .upstream import source
-from .state import install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
+from .state import checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -63,6 +63,16 @@ class Scheduler(Loop):
         assert not c.execute('select 1 from sched_accounts a join civilian_enterprises e on e.id=a.enterprise where e.owner_actor_id<>a.actor or e.cash<0').fetchall()
         for actor,p,h in c.execute('select actor,memory,sha256 from explore_memory'):
             assert sha(p)==h
+    def advance_checkpointed(self,c,n):
+        """Advance a versioned campaign one committed tick at a time."""
+        if type(n) is not int or n<0:
+            raise ValueError("Invalid time advance")
+        commits=[]
+        for _ in range(n):
+            _,commit=checkpointed_tick(c,lambda db:self.advance(db,1))
+            commits.append(commit)
+        return commits
+
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         if type(n) is not int or n<0:raise ValueError('Invalid time advance')
         old=self.clock(c);new=old+n
