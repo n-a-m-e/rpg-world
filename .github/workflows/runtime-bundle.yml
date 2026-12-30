@@ -64,6 +64,30 @@ jobs:
           (root/"engine-status.txt").write_text("\n".join(report)+"\n")
           print("\n".join(report))
           PY
+      - name: Resolve and compile Brileta offline runtime
+        run: |
+          shopt -s nullglob
+          sources=(bundle/engines/brileta-*)
+          test "${#sources[@]}" -eq 1
+          src="${sources[0]}"
+          mkdir -p bundle/brileta-wheelhouse
+          python - <<'PY'
+          import pathlib,tomllib
+          root=pathlib.Path("bundle")
+          src=next((root/"engines").glob("brileta-*"))
+          meta=tomllib.loads((src/"pyproject.toml").read_text())
+          deps=meta["project"]["dependencies"]+meta["build-system"]["requires"]
+          (root/"brileta-requirements.in").write_text("\n".join(deps)+"\n")
+          PY
+          python -m pip download --only-binary=:all: -r bundle/brileta-requirements.in -c bundle/requirements.txt -d bundle/brileta-wheelhouse
+          python -m venv /tmp/brileta-offline
+          /tmp/brileta-offline/bin/python -m pip install --no-index --find-links=bundle/brileta-wheelhouse -r bundle/brileta-requirements.in -c bundle/requirements.txt
+          /tmp/brileta-offline/bin/python -m pip check
+          /tmp/brileta-offline/bin/python -m pip freeze > bundle/brileta-resolved.txt
+          (cd "$src" && /tmp/brileta-offline/bin/python setup.py build_ext --inplace)
+          find "$src" -name '*.so' -print | tee /tmp/brileta-native.txt
+          test -s /tmp/brileta-native.txt
+          rm -rf "$src/build"
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
