@@ -144,6 +144,10 @@ create index if not exists sched_group_due on sched_population_groups(next_tick,
 create table if not exists sched_group_needs(
     cohort integer primary key references sched_population_groups(cohort),
     payload text not null, observed_tick integer not null);
+create table if not exists sched_group_subsets(
+    cohort integer not null references sched_population_groups(cohort),
+    payload text not null, count integer not null check(count>0),
+    observed_tick integer not null, primary key(cohort,payload));
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
@@ -231,6 +235,35 @@ def advance_groups(c,tick):
         c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
             (tick+g['cadence_ticks'],bc,dc,cohort))
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
+
+
+def load_physiological_subsets(c,cohort):
+    """Read counted states, validating against the native anonymous denominator."""
+    records=c.execute('select count,payload,observed_tick from sched_group_subsets where cohort=? order by payload',(cohort,)).fetchall()
+    if not records:raise ValueError('No counted physiological states')
+    if len({r[2] for r in records})!=1:raise ValueError('Subset frontier mismatch')
+    states=[(r[0],json.loads(r[1])) for r in records]
+    if sum(n for n,_ in states)!=group_view(c,cohort)['anonymous']:
+        raise ValueError('Subset headcount differs from native population')
+    return states,records[0][2]
+
+
+def store_physiological_subsets(c,cohort,states,tick):
+    """Atomically replace a partition, never altering native population."""
+    if not c.in_transaction:raise ValueError('Subset replacement requires a transaction')
+    states=partition_physiology(states,0,lambda needs:None)
+    if sum(n for n,_ in states)!=group_view(c,cohort)['anonymous']:
+        raise ValueError('Subset headcount differs from native population')
+    c.execute('savepoint physiological_subsets')
+    try:
+        c.execute('delete from sched_group_subsets where cohort=?',(cohort,))
+        c.executemany('insert into sched_group_subsets(cohort,payload,count,observed_tick) values(?,?,?,?)',
+            [(cohort,dump(needs),count,tick) for count,needs in states])
+    except BaseException:
+        c.execute('rollback to physiological_subsets')
+        c.execute('release physiological_subsets')
+        raise
+    c.execute('release physiological_subsets')
 
 
 def partition_physiology(states, portions, recover):
