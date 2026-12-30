@@ -299,6 +299,27 @@ def partition_physiology(states, portions, recover):
     return [(count,json.loads(key)) for key,count in sorted(result.items())]
 
 
+def advance_physiological_subsets(states,hours,kernel):
+    """Apply the same biological kernel once per equivalent counted state."""
+    if hours<0:raise ValueError('Cannot advance physiology backwards')
+    states=partition_physiology(states,0,lambda needs:None)
+    updated=[]
+    for count,needs in states:
+        enabled=set(needs)
+        mind={'needs':needs}
+        kernel(mind,hours)
+        updated.append((count,{k:v for k,v in mind['needs'].items() if k in enabled}))
+    return partition_physiology(updated,0,lambda needs:None)
+
+
+def advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel):
+    """Advance an existing counted partition on the shared frontier."""
+    if after<=before:raise ValueError('Physiology requires a forward frontier')
+    states,tick=load_physiological_subsets(c,cohort)
+    if tick!=before:raise ValueError('Subset physiology frontier mismatch')
+    store_physiological_subsets(c,cohort,advance_physiological_subsets(states,hours,kernel),after)
+
+
 def advance_group_needs(c,before,after,awake,sleep):
     """Advance anonymous physiology with the same awake kernel as identified minds."""
     if not schema_installed(c,'sched_group_needs'):return
@@ -310,11 +331,10 @@ def advance_group_needs(c,before,after,awake,sleep):
         if saved is None:
             raise ValueError('Anonymous group lacks initial physiology')
         if saved[1]!=before:raise ValueError('Anonymous physiology frontier mismatch')
-        needs=json.loads(saved[0]);enabled=set(needs)
-        mind={'needs':needs}
+        needs=json.loads(saved[0])
         sleeping=row(c,"select 1 from sched_activities where cohort=? and kind='sleep' and started_tick<=? and due_tick>=?",(cohort,before,after))
-        (sleep if sleeping else awake)(mind,(after-before)/2*(sleep_scale if sleeping else scale))
-        updated={k:v for k,v in mind['needs'].items() if k in enabled}
+        hours=(after-before)/2*(sleep_scale if sleeping else scale)
+        updated=advance_physiological_subsets([(1,needs)],hours,sleep if sleeping else awake)[0][1]
         c.execute('update sched_group_needs set payload=?,observed_tick=? where cohort=?',(dump(updated),after,cohort))
 
 
