@@ -364,7 +364,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
-    choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True)
+    choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -414,8 +414,12 @@ def scheduler_cli(argv, factories, *, default_layer):
             c.execute('begin')
             state=digest(c)
             decision=w.decide(c,a.actor)
+            result={'actor':a.actor,'tick':decision['tick'],'state':state,'actions':sorted(decision['scores'])}
+            if a.scene:
+                if layer not in ('story','supply','news'):p.error('--scene requires a scene-capable layer')
+                result['scene']=w.scene(c,a.actor)
             if digest(c)!=state:raise ValueError('Action discovery modified world state')
-            print(dump({'actor':a.actor,'tick':decision['tick'],'state':state,'actions':sorted(decision['scores'])}))
+            print(dump(result))
         return
     if a.cmd=='advance':
         with contextlib.closing(open_campaign()) as c:

@@ -109,6 +109,8 @@ class SharedCLITests(unittest.TestCase):
                 return {'tick':40,'scores':{'sleep':10,'idle':0}}
         self.assertEqual(self.invoke('news',['choices','--actor','142'],factories={'news':Reader}),
                          [{'actor':142,'tick':40,'state':before,'actions':['idle','sleep']}])
+        combined=self.invoke('news',['choices','--actor','142','--scene'],factories={'news':Reader})[0]
+        self.assertEqual(combined,{'actor':142,'tick':40,'state':before,'actions':['idle','sleep'],'scene':{'actor':142,'layer':'news'}})
         class Writer(base):
             def decide(self,c,actor):
                 c.execute('delete from sched_roster')
