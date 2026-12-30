@@ -20,7 +20,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import patch
 from rpg_world import information
-from rpg_world.economy import RegionalSupplyOperations
+from rpg_world.supply import RegionalSupplyOperations
 from rpg_world.state import connect, val
 
 # Economic feedback
@@ -601,7 +601,7 @@ class SupplyMigrationTest(unittest.TestCase):
             with sqlite3.connect(path):
                 pass
             prefix = ['--sources', directory, '--db', str(path)]
-            with patch.object(information, 'SupplyScheduler') as supply, \
+            with patch.object(information, '_SupplyScheduler') as supply, \
                  patch.object(information, 'NewsScheduler') as news:
                 supply.return_value.summary_supply.return_value = {'layer': 'supply'}
                 news.return_value.summary_news.return_value = {'layer': 'news'}
@@ -617,7 +617,7 @@ class SupplyMigrationTest(unittest.TestCase):
             for command in (['run', '--prefix', 'probe'], ['step', 'probe'],
                             ['view', '--actor', '1'], ['verify']):
                 with self.subTest(command=command[0]), \
-                     patch.object(information, 'SupplyScheduler') as supply:
+                     patch.object(information, '_SupplyScheduler') as supply:
                     with contextlib.redirect_stderr(io.StringIO()) as err:
                         with self.assertRaises(SystemExit) as stopped:
                             information.main(prefix + ['--layer', 'supply'] + command)

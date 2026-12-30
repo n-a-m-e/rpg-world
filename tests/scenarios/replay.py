@@ -5,8 +5,10 @@ from pathlib import Path
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import dispatch, scenario_command
+from tests.scenarios import scheduler_replay_digest
 from rpg_world.state import assert_database_integrity
-from rpg_world.state import backup, sha, checkpoint_snapshot, record_integration_receipt, persist_checkpoint_payload, verify_checkpoint, database_digest
+from rpg_world.state import backup, sha
+from tests.scenarios import checkpoint_snapshot, record_integration_receipt, persist_checkpoint_payload, verify_checkpoint, database_digest
 from rpg_world.characters import restore_memory,observe_result
 from rpg_world.economy import dispatch_trade
 from contextlib import closing
@@ -279,11 +281,11 @@ def scheduler_checks(c,S,original,original_runs):
         for i in range(n):
             ident=f'{prefix}:{i}';h=digest(c)
             if prefix=='autonomous' and i in (0,2,6,11):
-                c.execute('begin immediate');trial=S.step(c,ident);trial_digest=gameplay_digest(c,historical_scheduler=True);c.rollback()
+                c.execute('begin immediate');trial=S.step(c,ident);trial_digest=scheduler_replay_digest(c);c.rollback()
                 check(f'{ident}: complete action rollback restores exact logical database',digest(c)==h)
                 c.execute('begin immediate');out=S.step(c,ident)
                 check(f'{ident}: deterministic receipt replay',trial==out)
-                check(f'{ident}: deterministic gameplay state replay (native audit times excluded)',gameplay_digest(c,historical_scheduler=True)==trial_digest)
+                check(f'{ident}: deterministic gameplay state replay (native audit times excluded)',scheduler_replay_digest(c)==trial_digest)
                 c.commit()
             else:
                 c.execute('begin immediate');out=S.step(c,ident);c.commit()
@@ -418,7 +420,8 @@ def goal_replay_main():
     from pathlib import Path as _Path
     from rpg_world.characters import learn_checkpoint_memory
     from rpg_world.runtime import selected_plan_step
-    from rpg_world.state import record_integration_receipt, persist_checkpoint_payload, backup, sha, verify_checkpoint
+    from rpg_world.state import backup, sha
+    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_checkpoint
     import sys,os,json,sqlite3,hashlib,tempfile,subprocess
     from pathlib import Path
     import argparse

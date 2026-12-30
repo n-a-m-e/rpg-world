@@ -28,26 +28,10 @@ def restore_memory(factory, prior, path):
         n.load(str(path), apply_decay=False)
     return n
 
-def persist_memory(c, actor, blob, *, historical=False, mode='upsert'):
-    """Persist exact memory bytes and checksum; caller owns the transaction.
-
-    Historical schemas retain their original insert/replace/update semantics.
-    """
+def persist_memory(c, actor, blob):
+    """Persist exact native actor memory; caller owns the transaction."""
     h = sha(blob)
-    if not historical and mode == 'upsert':
-        sql = 'insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256'
-    elif historical and mode == 'upsert':
-        sql = 'insert into integration_actor_memory values(?,?,?) on conflict(actor_id) do update set memory=excluded.memory,sha256=excluded.sha256'
-    elif historical and mode == 'insert':
-        sql = 'insert into integration_actor_memory values(?,?,?)'
-    elif historical and mode == 'replace':
-        sql = 'insert or replace into integration_actor_memory values(?,?,?)'
-    elif historical and mode == 'update':
-        c.execute('update integration_actor_memory set memory=?,sha256=? where actor_id=?', (blob,h,actor))
-        return h
-    else:
-        raise ValueError('Unsupported memory persistence mode')
-    c.execute(sql, (actor,blob,h))
+    c.execute('insert into explore_memory values(?,?,?) on conflict(actor) do update set memory=excluded.memory,sha256=excluded.sha256', (actor,blob,h))
     return h
 
 def observe_memory_snapshot(memory,path,clock,*,event_type,signature,outcome,valence,delay,
@@ -92,34 +76,8 @@ def historical_procurement_scores(score, day):
     assert max(scores, key=scores.get) == "contract"
     return scores
 
-def legacy_relationship_projection(c,*,all_actors=False,ordered=False):
-    """Project the original stance thresholds, retaining optional actor/order policies."""
-    class LegacyPerson:
-        def __init__(self,id):
-            self.id=id;self.relationships={};self.friends=[]
-        def dislikes(self,other):
-            return self.relationships.get(other,0)<-10
-        def __str__(self):
-            return str(self.id)
-    people={i:LegacyPerson(i) for i, in c.execute('select id from actors')} if all_actors else {}
-    rows=[tuple(r) for r in c.execute('select actor_a_id,actor_b_id,stance from relationships'+(' order by 1,2' if ordered else ''))]
-    for a,b,v in rows:
-        for i in (a,b):
-            if i not in people:
-                if all_actors:raise KeyError(i)
-                people[i]=LegacyPerson(i)
-        people[a].relationships[people[b]]=v
-    for x in people.values():
-        x.friends=[y for y,v in x.relationships.items() if v>20]
-    return people,rows
 
 
-def historical_drama_recognition(c, recognizer, methods=('_excavate_rivalries','_excavate_asymmetric_friendships')):
-    """Historical stance-only projection; preserve recognizer ordering and duplicates."""
-    from types import SimpleNamespace as N
-    people,_=legacy_relationship_projection(c)
-    r=recognizer(N(town=N(residents=list(people.values()))))
-    return {k:[sorted(x.id for x in e.subjects) for e in getattr(r,k)()] for k in methods}
 
 
 def attitude(r):
@@ -342,10 +300,6 @@ def disclosure_scores(score,character,world,known_lead,alternative_lead):
     scores={a['name']:score(character,world,a) for a in actions}
     choice=max(scores,key=scores.get)
     return dict(choice=choice,lead=known_lead if choice=='disclose' else alternative_lead,scores=scores)
-
-
-def disclosure_decision(runtime,character,world,known_lead,alternative_lead):
-    return disclosure_scores(runtime.score_action,character,world,known_lead,alternative_lead)
 
 
 def read_actor_memory(runtime,c,actor):

@@ -13,8 +13,8 @@ from types import SimpleNamespace as N
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tests.scenarios import preserve_database_path
-from rpg_world.state import (backup,verify_checkpoint,persist_checkpoint_payload,
-                             record_integration_receipt,digest,sha,dump)
+from rpg_world.state import backup, digest, sha, dump
+from tests.scenarios import verify_checkpoint, persist_checkpoint_payload, record_integration_receipt
 from rpg_world.characters import (restore_memory,record_expedition_injury,health_consequences,
                                   health_capacity,historical_health_scores)
 from rpg_world.environment import navigation_mask

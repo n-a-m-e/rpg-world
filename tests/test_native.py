@@ -11,6 +11,7 @@ from tests import native
 import subprocess
 import sys
 from tests.scenarios import replay as replay
+from tests.scenarios import scheduler_replay_digest
 from rpg_world.state import connect,digest,dump,gameplay_digest,integrity,row,val
 
 # Native replay
@@ -300,10 +301,10 @@ class RecoveredReplayTests(unittest.TestCase):
             factory.assert_not_called()
         with contextlib.closing(connect(base)) as c:
             c.executescript("create table interactions(id integer,t text); insert into interactions values(1,'2026-01-01 01:02:03');")
-            h=gameplay_digest(c);strict=gameplay_digest(c,historical_scheduler=True)
+            h=gameplay_digest(c);strict=scheduler_replay_digest(c)
             c.execute("update interactions set t='2026-01-02 01:02:03'")
             self.assertEqual(gameplay_digest(c),h)
-            self.assertNotEqual(gameplay_digest(c,historical_scheduler=True),strict)
+            self.assertNotEqual(scheduler_replay_digest(c),strict)
 
     def test_canonical_worker_layout_and_access_contract(self):
         def write(name,code):

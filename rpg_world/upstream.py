@@ -12,35 +12,13 @@ def run_worker(root, mode, value):
     from .state import dump
     return json.loads(subprocess.check_output([sys.executable, str(Path(__file__)), str(root), mode], input=dump(value), text=True))
 
-def memory_retention_benchmark(root):
-    """Replay the historical Caerness retention probe without modifying world state."""
-    return run_worker(root, 'memory_retention', {
-        'actor': 99, 'event': 'trade-betrayal', 'seeds': [1, 2, 3, 4, 5],
-    })
 
-def disease_progression_benchmark(root):
-    """Replay the historical fictional fever scenario in an isolated worker."""
-    return run_worker(root, 'disease_progression', {
-        'seed': 7, 'parameters': ['fictional_fever', 1, .5, .5, .01],
-        'options': {'asymptomatic_chance': 0}, 'elapsed_days': 7,
-    })
 
 def item_entitlement(root, owner, context, actor):
     """Assess native item provenance and entitlement, not proof of theft."""
     return run_worker(root, 'item_entitlement', dict(owner=owner, context=context, actor=actor))
 
-def interior_layout_benchmark(root):
-    """Reproduce the historical Mornlight inn layout without modifying campaign state."""
-    return run_worker(root, 'layout', {'name': 'Mornlight inn', 'seed': 42})
 
-def metallurgy_benchmark(root):
-    """Compare native smelting yield and fuel for three furnace configurations."""
-    out=[]
-    for name,furnace,bellows in [('pit','pit_kiln',False),('bloomery','bloomery',False),('bellows','bloomery',True)]:
-        result=run_worker(root,'metallurgy',dict(intelligence=.8,conscientiousness=.8,tick=0,ore_kind='hematite',ore=5,furnace=furnace,practices=['bellows'] if bellows else []))
-        assert result['ok'],result['reason']
-        out.append(dict(name=name,iron=result['iron'],fuel=result['fuel'],ore=result['ore']))
-    return out
 
 def material_aging_worker(v,Registry,save_state,load_state,*,sequence=False):
     """Run Genesis against an isolated temporary directory; return its actual saved bytes."""
@@ -101,33 +79,6 @@ def mediation_challenge(social,key,encounter,partner,partner_name,name,get_skill
     return dict(encounter=key,steps=state['step_results'],resolution=social.get_challenge_resolution(state))
 
 
-def historical_exploration_worker(root,mode,value,extra=(),*,spy_profile='historical'):
-    """Isolated legacy specialist adapters; call only in a fresh worker process."""
-    import random,ast
-    def G(pattern):
-        return str(source(root,pattern))
-    if mode=='map':
-     ns=load_cartography_api(G('Adventure*'))
-     obj=SimpleNamespace(world_size=100,item_type_objs={'parchment':SimpleNamespace(base_value=1),'ink':SimpleNamespace(base_value=1)},economy=SimpleNamespace(set_base_value=lambda *a:None));obj.get_map_value=lambda lvl:ns['get_map_value'](obj,lvl)
-     random.seed(7); m=ns['create_map'](obj,SimpleNamespace(name='Manor',gx=20,gy=30),cartography_lvl=int(value));print(json.dumps({'recorded':[m.gx,m.gy],'correct':(m.gx,m.gy)==(20,30),'value':m.value}))
-    elif mode=='spy':
-     sys.path.insert(0,G('aeon-*' if spy_profile=='council' else 'aeon*'));from engine.espionage.system import EspionageSystem,MissionType;from engine.utils.rng import RNG
-     s=EspionageSystem(RNG(7));a=s.recruit_spy(*((142,'Aven') if spy_profile=='council' else (99,'Investigator')),stealth=8,deception=8,perception=8);m=s.assign_mission(a.spy_id,MissionType.GATHER_INTEL,target_entity_id=140,difficulty=float(value),duration_days=7);s.update(7,604800);print(json.dumps(m.to_dict(),**({'default':str} if spy_profile=='council' else {})))
-    elif mode=='social':
-     sys.path.insert(0,G('voidnodes*'));from engine import social
-     encs=social._load_encounters();key,enc=next((k,v) for k,v in encs.items() if v['type']=='challenge')
-     print(json.dumps(mediation_challenge(social,key,enc,'140','Reeve','Investigator',lambda skill:int(value),7)))
-
-    elif mode=='vote':
-     if len(extra)!=5:raise ValueError('vote requires three member IDs and three votes')
-     sys.path.insert(0,G('Eth*')+'/src')
-     from ethosutra.institutions.grammar import tally
-     ids=[value,*extra[:2]];votes=dict(zip(ids,extra[2:]))
-     if len(set(ids))!=3:raise ValueError('Three distinct members required')
-     print(json.dumps(majority_tally(tally,ids,votes)))
-    else:raise ValueError(mode)
-
-
 def compare_identity_accounts(original,other,similarity,conflict):
     """Compare two native subjective identity reports, not objective identity."""
     return dict(conflict=conflict(original,other),similarity=similarity(original['description'],other['description']))
@@ -148,8 +99,12 @@ def load_discovery_graph(DiscoveryGraph,PropertyBook,config):
 def main():
     root=Path(sys.argv[1]);mode=sys.argv[2];v=json.load(sys.stdin)
     def repo(pattern): return str(source(root, pattern))
-    if mode=='historical_exploration':
-        historical_exploration_worker(root,v['mode'],v['value'],v.get('extra',()),spy_profile=v.get('spy_profile','historical'))
+    if mode=='cartography_probe':
+        import random
+        ns=load_cartography_api(repo('Adventure*'))
+        random.seed(v['seed'])
+        m=ns['create_map'](cartography_owner(ns),SimpleNamespace(name=v['name'],gx=v['x'],gy=v['y']),cartography_lvl=v['skill'])
+        print(json.dumps(dict(recorded=[m.gx,m.gy],correct=(m.gx,m.gy)==(v['x'],v['y']),value=m.value)))
     elif mode=='layout':
         sys.path.insert(0,repo('autonomous_world-*'))
         from game.systems.interior_gen import generate_realistic_interior
@@ -352,20 +307,23 @@ def main():
         ids=v['members']
         print(json.dumps(majority_tally(tally,ids,v['votes'])))
     elif mode=='espionage':
-        sys.path.insert(0,repo('aeon-*'))
+        pattern=v.get('checkout_pattern','aeon-*')
+        if pattern not in ('aeon-*','aeon*'):raise ValueError('Invalid Aeon checkout pattern')
+        sys.path.insert(0,repo(pattern))
         from engine.espionage.system import EspionageSystem,MissionType
         from engine.utils.rng import RNG
         system=EspionageSystem(RNG(v['seed']))
         agent=system.recruit_spy(v['actor'],v['name'],**v['skills'])
         mission=system.assign_mission(agent.spy_id,MissionType.GATHER_INTEL,target_entity_id=v['target'],difficulty=v['difficulty'],duration_days=v['duration'])
         system.update(v['duration'],v['duration']*86400)
-        print(json.dumps(mission.to_dict(),default=str))
+        print(json.dumps(mission.to_dict(),**({} if v.get('strict_json') else {'default':str})))
     elif mode=='mediation':
         sys.path.insert(0,repo('voidnodes*'))
         from engine import social
-        key=v['encounter']
-        print(json.dumps(mediation_challenge(social,key,social._load_encounters()[key],
-            v['partner'],v['partner_name'],v['name'],lambda skill:v['skills'].get(skill,0),v['seed'])))
+        encounters=social._load_encounters()
+        key=v['encounter'] if 'encounter' in v else next(k for k,e in encounters.items() if e['type']=='challenge')
+        print(json.dumps(mediation_challenge(social,key,encounters[key],
+            v['partner'],v['partner_name'],v['name'],lambda skill:v.get('skills',{}).get(skill,v.get('default_skill',0)),v['seed'])))
     elif mode=='disease_progression':
         import random
         sys.path.insert(0,repo('primordial*'))
@@ -429,11 +387,6 @@ def main():
 
 
 
-def historical_aeon_worker(path,snapshot,rng,tick):
-    """Call an explicitly supplied trusted legacy worker in an isolated process."""
-    import subprocess
-    return json.loads(subprocess.check_output([sys.executable,str(Path(path).resolve(strict=True))],
-        input=json.dumps(dict(snapshot=snapshot,rng=rng,tick=tick)),text=True))
 
 
 
@@ -450,6 +403,13 @@ def load_cartography_api(src,*,filename='upstream',insert_path=True):
     return ns
 
 
+def cartography_owner(ns):
+    owner=SimpleNamespace(world_size=100,item_type_objs={'parchment':SimpleNamespace(base_value=1),
+        'ink':SimpleNamespace(base_value=1)},economy=SimpleNamespace(set_base_value=lambda *a:None))
+    owner.get_map_value=lambda lvl:ns['get_map_value'](owner,lvl)
+    return owner
+
+
 def seeded_cartography(ns,actor,room,x,y,skill,key,*,restore_rng=True):
     """Use native Adventure map generation with an explicit deterministic identity."""
     import random
@@ -457,9 +417,7 @@ def seeded_cartography(ns,actor,room,x,y,skill,key,*,restore_rng=True):
     old=random.getstate()
     random.seed(int(key,16))
     try:
-        obj=SimpleNamespace(world_size=100,item_type_objs={'parchment':SimpleNamespace(base_value=1),
-            'ink':SimpleNamespace(base_value=1)},economy=SimpleNamespace(set_base_value=lambda *a:None))
-        obj.get_map_value=lambda lvl:ns['get_map_value'](obj,lvl)
+        obj=cartography_owner(ns)
         with patch('uuid.uuid4',return_value=SimpleNamespace(hex=key)):
             return ns['create_map'](obj,SimpleNamespace(name=room,gx=x,gy=y),creator=actor,cartography_lvl=skill)
     finally:
@@ -468,15 +426,12 @@ def seeded_cartography(ns,actor,room,x,y,skill,key,*,restore_rng=True):
 
 
 
-def load_story_recognizer(path,*,legacy=False):
+def load_story_recognizer(path):
     """Load trusted Talktown recognition predicates with only print conversion."""
     import re
     path=Path(path)
     code=path.read_text()
-    if legacy:
-        code='\n'.join(line.replace('print ','print(',1)+')' if line.lstrip().startswith('print ') else line for line in code.splitlines())
-    else:
-        code=re.sub(r'(?m)^(\s*)print (.+)$',r'\1print(\2)',code)
+    code=re.sub(r'(?m)^([ \t]*)print ([^\n]*)$',r'\1print(\2)',code)
     ns={}
     exec(compile(code,str(path),'exec'),ns)
     return ns['StoryRecognizer']

@@ -367,3 +367,18 @@ class VerificationEntrypointsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CanonicalAdapters(unittest.TestCase):
+    def test_story_recognizer_single_print_conversion(self):
+        import contextlib,io
+        from rpg_world.upstream import load_story_recognizer
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'drama.py'
+            original="class StoryRecognizer:\n def speak(self):\n  print 'hello'\n  print \n"
+            p.write_text(original)
+            output=io.StringIO()
+            with contextlib.redirect_stdout(output):
+                load_story_recognizer(p)().speak()
+            self.assertEqual(output.getvalue(),'hello\n\n')
+            self.assertEqual(p.read_text(),original)

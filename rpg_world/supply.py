@@ -47,9 +47,6 @@ class RegionalSupplyOperations:
     def market_filter(self):
         # Reserved supply receiving account is never available to a local meal.
         return super().market_filter()+" and e.id not in (select receiving from supply_config)"
-    def world_projection(self,c):
-        # No owner on the calibrated receiving account, so it cannot create a fictional rivalry.
-        return super().world_projection(c)
     route = RegionalNavigation.route
 
     def subscribe(self,c):

@@ -25,13 +25,14 @@ from rpg_world.economy import historical_procurement_world, historical_procureme
 from types import SimpleNamespace
 from unittest.mock import Mock
 from rpg_world.economy import fulfil_historical_procurement
-from rpg_world.economy import settle_native_trade
+from rpg_world.economy import dispatch_trade
 from rpg_world.economy import verify_procurement_ledger
 import contextlib
 import hashlib
 import os
 import types
-from rpg_world.economy import historical_reservation_probe,load_historical_board
+from rpg_world.economy import historical_reservation_probe
+from tests.scenarios import load_historical_board
 from tests.scenarios.procurement import dispatch as trade_dispatch, finish
 from tempfile import TemporaryDirectory
 from tests.scenarios.meal_execution import planned_purchase,reload_planned_purchase,unified_meal,reload_unified_meal,initialize_motivation,project_motivation
@@ -39,7 +40,7 @@ from tests.scenarios.procurement import council_settlement,need_projection
 from tests.scenarios.movement import exit_site
 import io
 from rpg_world import economy
-from rpg_world.information import SupplyScheduler
+from rpg_world.supply import SupplyScheduler
 from rpg_world.state import gameplay_digest
 
 # Economy audit pass85
@@ -399,12 +400,12 @@ class ProcurementTests(unittest.TestCase):
             def create_trade_contract(self,c,buyer,offer,quantity,metadata):
                 self.args=(buyer,offer,quantity,metadata);c.execute("insert into merchant_trade_contracts values(1,'pending')");return 1
             def dispatch_trade_contract(self,c,cid):c.execute("update merchant_trade_contracts set status='fulfilled' where id=?",(cid,))
-        m=Merchant();self.assertEqual(settle_native_trade(self.c,m,2,3,4,{'x':1}),1);self.assertEqual(m.args,(2,3,4,{'x':1}));self.c.rollback();self.assertEqual(self.c.execute('select count(*) from merchant_trade_contracts').fetchone()[0],0)
+        m=Merchant();self.assertEqual(dispatch_trade(self.c,m,2,3,4,metadata={'x':1}),1);self.assertEqual(m.args,(2,3,4,{'x':1}));self.c.rollback();self.assertEqual(self.c.execute('select count(*) from merchant_trade_contracts').fetchone()[0],0)
     def test_unfulfilled(self):
         class Merchant:
             def create_trade_contract(self,c,*args,**kwargs):c.execute("insert into merchant_trade_contracts values(1,'pending')");return 1
             def dispatch_trade_contract(self,c,cid):pass
-        with self.assertRaises(AssertionError):settle_native_trade(self.c,Merchant(),2,3,4,{})
+        with self.assertRaises(AssertionError):dispatch_trade(self.c,Merchant(),2,3,4,metadata={})
 
 # Procurement ledger
 class LedgerTests(unittest.TestCase):

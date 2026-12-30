@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 from rpg_world.state import backup, connect, data, digest, dump, gameplay_digest, row, sha, val
-from rpg_world.economy import WorkScheduler, SUPPLY_PARENT
+from rpg_world.economy import WorkScheduler
+from rpg_world.supply import SupplyScheduler, SUPPLY_PARENT
 from rpg_world.story import StoryScheduler, PARENT as STORY_PARENT
-from rpg_world.information import NewsScheduler, SupplyScheduler, PARENT as NEWS_PARENT
+from rpg_world.information import NewsScheduler, PARENT as NEWS_PARENT
 
 def verify_on_copies(argv, description, base_help, db_help, run_checks, *,
                      sort_keys=True, success_message=None):

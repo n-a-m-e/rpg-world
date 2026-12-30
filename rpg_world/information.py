@@ -1,18 +1,7 @@
 """Information diffusion on the shared regional economy and story scheduler."""
 from __future__ import annotations
 from .upstream import source
-from .supply import SupplyScheduler
-
-def transmit_witness_rumor(runtime, original, source_actor):
-    """Transmit once through native identity evidence; preserve carried quality."""
-    return runtime.witness_account(original, channel='rumor', source_eid=source_actor,
-                                   confidence=1., propagation_depth=1)
-
-
-def witness_inference(api,content,tick,identity_verified=False):
-    """Recovered witness inference rules; anonymous testimony is not identification."""
-    return anonymous_report_inference(api,content,tick,identity_verified=identity_verified)
-
+from .supply import SupplyScheduler as _SupplyScheduler
 
 class EvidenceOperations:
     """Native Caerness claims and evidence; no separate objective truth store."""
@@ -37,7 +26,7 @@ from dataclasses import asdict
 from types import SimpleNamespace as N
 from unittest.mock import patch
 from .state import dump,row,val,sha, actor_location, actor_mind, schema_installed, begin_layer_install
-from .story import attitude
+from .characters import attitude
 from .characters import local_contact_responses, best_scored_action
 PARENT='66707913c57835153790b8bdc34e0f6e07d68d0e52a5a7c27dcc64b054c1bd7c'
 KIND='completed_paid_work'
@@ -48,7 +37,7 @@ create table news_contacts(interaction integer primary key references interactio
 create table news_access(claim integer references news_origins(claim),holder integer references actors(id),evidence integer unique references claim_evidence(id),source integer references actors(id),parent_evidence integer references news_access(evidence),hop integer not null check(hop>=0),tick integer not null,interaction integer references news_contacts(interaction),primary key(claim,holder));
 create table news_deliveries(actor integer references actors(id),claim integer references news_origins(claim),action text references sched_actions(id),primary key(actor,claim));
 '''
-class NewsScheduler(SupplyScheduler):
+class NewsScheduler(_SupplyScheduler):
     def __init__(self,sources):
         super().__init__(sources)
         sys.path.insert(0,str(source(self.sources,'The-Playing-God-*')/'src'))
@@ -232,7 +221,7 @@ class NewsScheduler(SupplyScheduler):
 
 def main(argv=None):
     from .runtime import scheduler_cli
-    return scheduler_cli(argv,{'supply':SupplyScheduler,'news':NewsScheduler},default_layer='news')
+    return scheduler_cli(argv,{'supply':_SupplyScheduler,'news':NewsScheduler},default_layer='news')
 
 
 def transmit_policy_report(runtime,c,rumor,claim,sender,recipient,elapsed_days,mutation_chance=0):
@@ -603,11 +592,9 @@ def unverified_policy_vote(c,vote_worker,members,votes,identity_verified):
     return tally
 
 
-def completed_anonymous_mission(c,tick,mission_id,claim,identity_verified):
+def completed_anonymous_mission(saved,mission_id,claim,identity_verified):
     """Read a completed investigation without granting an absent identity."""
     import re
-    from .state import historical_mission_snapshot
-    _,saved=historical_mission_snapshot(c,expected_tick=tick)
     m=saved['missions'][str(mission_id)]
     assert not m['is_active'] and m['rewards']['intel_gathered'] and m['target_entity_id'] is None
     assert not identity_verified and re.search(r'(?<!\w)'+re.escape(str(claim))+r'(?!\w)',m['description'])
