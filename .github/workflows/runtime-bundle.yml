@@ -407,24 +407,39 @@ jobs:
               c.commit()
               def logical_digest():
                   return hashlib.sha256("\n".join(c.iterdump()).encode()).hexdigest()
+              def table_digests():
+                  result={}
+                  for (name,) in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
+                      quoted='"'+name.replace('"','""')+'"'
+                      rows=c.execute("SELECT * FROM "+quoted)
+                      # Sort encoded rows rather than relying on physical scan order.
+                      encoded=sorted(repr(tuple(row)) for row in rows)
+                      result[name]=(len(encoded),hashlib.sha256("\n".join(encoded).encode()).hexdigest())
+                  return result
               initial=logical_digest()
+              initial_tables=table_digests()
               advance_connection(c,1)
               c.commit()
               assert current_day(c)==start+1
               assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
               assert not c.execute("PRAGMA foreign_key_check").fetchall()
               first=logical_digest()
+              first_tables=table_digests()
               print("Tick commit",c.execute("SELECT dolt_commit('-A','-m','day')").fetchone())
               c.commit()
               c.execute("SELECT dolt_branch(?,?)",("replay",opening)).fetchone()
               c.execute("SELECT dolt_checkout(?)",("replay",)).fetchone()
               assert current_day(c)==start
+              restored=table_digests()
+              print("Rollback changed tables",sorted(k for k in initial_tables.keys()|restored.keys() if initial_tables.get(k)!=restored.get(k)),flush=True)
               assert logical_digest()==initial,"Opening state differs after checkout"
               advance_connection(c,1)
               c.commit()
               assert current_day(c)==start+1
               second=logical_digest()
               print("Replay digests",first,second)
+              second_tables=table_digests()
+              print("Replay changed tables",[(k,first_tables.get(k),second_tables.get(k)) for k in sorted(first_tables.keys()|second_tables.keys()) if first_tables.get(k)!=second_tables.get(k)],flush=True)
               assert first==second,"Raw logical replay differs"
               c.execute("SELECT dolt_commit('-A','-m','replayed day')").fetchone()
               c.commit()
