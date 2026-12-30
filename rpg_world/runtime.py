@@ -172,7 +172,7 @@ def instruction_selection(c, actor, tick, candidates):
             order by priority desc,issued_tick,id""",(actor,cohort,tick,tick,tick,tick,tick,tick)).fetchall()
     if cohort is not None:
         requests=[(id,choice,kind) for id,choice,kind in requests
-            if kind!='once' or not row(c,'select 1 from sched_activities where instruction=?',(id,))]
+            if kind!='once' or not row(c,"select 1 from sched_activities where instruction=? and status in ('running','completed')",(id,))]
     return select_instruction(candidates,requests)
 
 
@@ -1048,7 +1048,7 @@ class Scheduler(Loop,InstructionOperations):
             join sched_group_needs n on n.cohort=g.cohort join cohorts x on x.id=g.cohort
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
-            if row(c,'select 1 from sched_activities where cohort=? and due_tick>?',(cohort,tick)):continue
+            if row(c,'select 1 from sched_activities where cohort=? and status='running' and due_tick>?',(cohort,tick)):continue
             needs=json.loads(payload)
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
             actions=self.basic_activity_candidates(needs)
