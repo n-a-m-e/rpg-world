@@ -181,7 +181,14 @@ jobs:
                   continue
               src=root/"engines"/folder
               meta=src/"pyproject.toml"
-              if meta.exists():
+              if name=="one-sim":
+                  meta=src/"sim/pyproject.toml"
+              if name=="autonomous-world":
+                  deps=(root/"configuration/locks/autonomous-world-probe.txt").read_text().splitlines()
+              elif name=="adventure":
+                  # Cartography adapter imports items and extracts two functions only.
+                  deps=[]
+              elif meta.exists():
                   project=tomllib.loads(meta.read_text()).get("project",{})
                   if "dependencies" in project.get("dynamic",[]):
                       report.append(f"{name}: dynamic dependencies require review")
@@ -196,6 +203,8 @@ jobs:
                   deps=["pygame-ce"]
               elif name=="voidnodes":
                   deps=[]
+              elif name=="goblets" and (src/"requirements.txt").exists():
+                  deps=[line.strip() for line in (src/"requirements.txt").read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")]
               else:
                   report.append(f"{name}: no reviewed dependency metadata")
                   continue
@@ -241,6 +250,13 @@ jobs:
           PY
           python -m rpg_world.upstream install-environments bundle /tmp/rpg-engine-envs
           /tmp/rpg-engine-envs/caerness/bin/python -c 'import doltlite; import sqlite3, numpy; print(sqlite3.sqlite_version, numpy.__version__)'
+          RPG_WORLD_ENGINE_ENVS=/tmp/rpg-engine-envs python - <<'PY'
+          from rpg_world.upstream import run_worker
+          root='bundle/engines'
+          result=run_worker(root,'cartography_probe',dict(seed=1,name='Town',x=5,y=6,skill=10))
+          assert 'recorded' in result and 'value' in result
+          print('Offline Adventure cartography:',result)
+          PY
       - name: Test offline core runtime
         run: |
           python -m venv /tmp/rpg-offline
