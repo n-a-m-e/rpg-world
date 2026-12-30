@@ -103,6 +103,9 @@ class SharedCLITests(unittest.TestCase):
             c.executescript(runtime.SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active');
+                create table decisions(id integer primary key);
+                create table goals(id integer primary key);
+                create table locations(id integer primary key);
                 create table explore_clock(tick integer);insert into explore_clock values(40);
             """)
         def unavailable(_):

@@ -96,9 +96,9 @@
     {
       "id": "popsim",
       "execution_enabled": false,
-      "revision": "14cacbac1edb803b43cb4c22223ab365d73dca7e",
+      "revision": "28dd28ac25c15c43cfba5ba3a4d67976167c8d13",
       "license_status": "unverified",
-      "repository": "https://github.com/aadavis25/PopSim"
+      "repository": "https://github.com/natbannister/popsim"
     },
     {
       "id": "genesis",

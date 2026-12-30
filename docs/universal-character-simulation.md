@@ -109,15 +109,16 @@ goals, directed relationships and actor-accessible beliefs/evidence separately.
 Like native action discovery, the entire projection is rolled back to eliminate
 the upstream actor context cache mutation. The specialist view is query-only.
 
-### Upstream source qualification blocker
+### Upstream source provenance
 
-The real specialist integration runner proves that the configured PopSim
-revision 14cacbac1edb803b43cb4c22223ab365d73dca7e from aadavis25/PopSim
-does not contain the expected `src/popsim/people.py` and
-`src/popsim/planning` package. Routine fixture tests did not expose this.
-The new actual-world specialist test is a failing qualification until the
-original PopSim source and immutable provenance are resolved. Do not replace
-its planner with a fabricated implementation or call this milestone qualified.
+The real specialist qualification exposed an unrelated PopSim repository in the
+initial registry. The previously tested archive contains Git commit
+28dd28ac25c15c43cfba5ba3a4d67976167c8d13 in its ZIP comment; GitHub commit
+search located natbannister/popsim at that exact commit, including the expected
+people and bounded planning APIs. The pin now points to that immutable source.
+No upstream code was vendored or fabricated. Full specialist results require
+the actual-world qualification runner to pass.
+
 Native instruction submission/observation now load only native state and
 Caerness when required, not all specialist dependencies. Native reviews while
 an actor is engaged in a persisted non-idle specialist activity select the
