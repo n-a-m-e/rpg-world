@@ -360,6 +360,7 @@ def scheduler_cli(argv, factories, *, default_layer):
         probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
+    choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True)
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -398,6 +399,13 @@ def scheduler_cli(argv, factories, *, default_layer):
             print(dump(result))
         return
     w=factories[layer](a.sources)
+    if a.cmd=='choices':
+        with contextlib.closing(open_campaign()) as c:
+            if not row(c,'select 1 from sched_roster where actor=?',(a.actor,)):
+                p.error('Actor is not in the scheduler roster')
+            decision=w.decide(c,a.actor)
+            print(dump({'actor':a.actor,'tick':decision['tick'],'actions':sorted(decision['scores'])}))
+        return
     if a.cmd=='advance':
         with contextlib.closing(open_campaign()) as c:
             print(dump({'commits':w.advance_checkpointed(c,a.ticks),'tick':w.clock(c)}))
