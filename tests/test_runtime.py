@@ -67,11 +67,11 @@ class SharedCLITests(unittest.TestCase):
         class Stub:
             def __init__(self,sources):
                 outer.assertEqual(sources,'not-native')
-            def step(self,c,action,actor=None,dc=12):
+            def step(self,c,action,actor=None,dc=12,*,choice=None):
                 outer.assertTrue(c.in_transaction)
                 c.execute('insert into receipts values(?,?,?)',(action,actor,dc))
                 if action==fail:raise RuntimeError('injected failure')
-                return dict(id=action,actor=actor,dc=dc,layer=layer)
+                return dict(id=action,actor=actor,dc=dc,layer=layer,**({'choice':choice} if choice is not None else {}))
             def verify_full(self,c):outer.assertFalse(c.in_transaction)
             check=verify_full
             def summary_(self,c):return {'layer':layer,'receipts':val(c,'select count(*) from receipts')}
@@ -97,6 +97,12 @@ class SharedCLITests(unittest.TestCase):
         self.assertEqual(self.invoke('work',['step','day:1','--actor','645']),
                          [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
+
+    def test_explicit_choice_dispatch(self):
+        self.assertEqual(self.invoke('news',['step','chosen','--actor','142','--choice','sleep']),
+                         [{'id':'chosen','actor':142,'dc':12,'layer':'news','choice':'sleep'}])
+        with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
+            self.invoke('news',['step','invalid','--choice','sleep'])
 
     def test_layer_dispatch_view_and_guard_before_construction(self):
         factories={x:self.factory(x) for x in ('supply','news')}
