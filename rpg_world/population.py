@@ -174,7 +174,7 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
     c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-    store_physiological_subsets(c,cohort,[(population,initial)],tick)
+    store_execution_subsets(c,cohort,[(population,{'needs':initial})],tick)
     return cohort
 
 
@@ -228,17 +228,17 @@ def advance_groups(c,tick):
         if deaths>n:raise ValueError('Population mortality exceeds anonymous members')
         subsets=None
         if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
-            states,frontier=load_physiological_subsets(c,cohort)
+            states,frontier=load_execution_subsets(c,cohort)
             if frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
-            subsets=reconcile_physiological_subsets(states,births,deaths,newborn)
+            subsets=reconcile_execution_subsets(states,births,deaths,{'needs':newborn})
         after=view['population_estimate']+births-deaths
         if n+births-deaths==0:bc=dc=0
         c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
         c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
             (tick+g['cadence_ticks'],bc,dc,cohort))
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
-        if subsets is not None:store_physiological_subsets(c,cohort,subsets,tick)
+        if subsets is not None:store_execution_subsets(c,cohort,subsets,tick)
 
 
 def load_physiological_subsets(c,cohort):
@@ -467,7 +467,13 @@ def advance_group_needs(c,before,after,awake,sleep):
         if not group_view(c,cohort)['anonymous']:continue
         sleeping=row(c,"select 1 from sched_activities where cohort=? and kind='sleep' and status='running' and started_tick<=? and due_tick>=?",(cohort,before,after))
         hours=(after-before)/2*(sleep_scale if sleeping else scale)
-        advance_stored_physiological_subsets(c,cohort,before,after,hours,sleep if sleeping else awake)
+        states,frontier=load_execution_subsets(c,cohort)
+        if frontier!=before:raise ValueError('Subset physiology frontier mismatch')
+        updated=[]
+        for count,state in states:
+            state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,sleep if sleeping else awake)[0][1]
+            updated.append((count,state))
+        store_execution_subsets(c,cohort,updated,after)
 
 
 def resolve_group_member(scheduler,c,cohort,ordinal):
@@ -492,9 +498,9 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         raise ValueError('Group member ordinals are allocated sequentially')
     partition=None
     if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
-        states,frontier=load_physiological_subsets(c,cohort)
+        states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Resolution requires current subset physiology')
-        partition=extract_physiological_member(states)
+        partition=extract_execution_member(states)
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
@@ -503,8 +509,9 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     if partition is not None:
-        initial,survivors=partition
-        store_physiological_subsets(c,cohort,survivors,tick)
+        selected,survivors=partition
+        initial=selected['needs']
+        store_execution_subsets(c,cohort,survivors,tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     scheduler.refresh_roster(c)
     return actor

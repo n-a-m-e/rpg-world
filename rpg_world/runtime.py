@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
-from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs,load_physiological_subsets,store_physiological_subsets,partition_physiology
+from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs,load_execution_subsets,store_execution_subsets,feed_execution_subsets
 from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs
 
 SCHEMA="""
@@ -1035,11 +1035,11 @@ class Scheduler(Loop,InstructionOperations):
                 if food is None or self.debit_food_possession(c,item,food['owner'],food['portions']) is None:
                     status='invalidated'
                 else:
-                    states,frontier=load_physiological_subsets(c,cohort)
+                    states,frontier=load_execution_subsets(c,cohort)
                     if frontier!=tick:raise ValueError('Meal subset frontier mismatch')
                     def recover(needs):
                         if 'hunger' in needs:needs['hunger']=max(0,needs['hunger']-self.recovery['consume'][1])
-                    store_physiological_subsets(c,cohort,partition_physiology(states,food['portions'],recover),tick)
+                    store_execution_subsets(c,cohort,feed_execution_subsets(states,food['portions'],recover),tick)
             c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,due,action))
 
     def start_collective_activities(self,c,tick):
@@ -1051,9 +1051,9 @@ class Scheduler(Loop,InstructionOperations):
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
             if row(c,"select 1 from sched_activities where cohort=? and status='running' and due_tick>?",(cohort,tick)):continue
-            states,frontier=load_physiological_subsets(c,cohort)
+            states,frontier=load_execution_subsets(c,cohort)
             if frontier!=tick:raise ValueError('Activity subset frontier mismatch')
-            needs=max((state for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
+            needs=max((state['needs'] for _,state in states),key=lambda state:(state.get('hunger',0),dump(state)))
             mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
             actions=self.basic_activity_candidates(needs)
             if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
