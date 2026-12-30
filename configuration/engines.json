@@ -103,8 +103,9 @@
     {
       "id": "genesis",
       "execution_enabled": false,
-      "revision": null,
-      "license_status": "unverified"
+      "revision": "bad88627757f952111fa1e8bc4e564d33f3cd75a",
+      "license_status": "unverified",
+      "repository": "https://github.com/SaixAbhinav/genesis"
     },
     {
       "id": "brileta",
