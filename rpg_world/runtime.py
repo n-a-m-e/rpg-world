@@ -48,6 +48,24 @@ create table if not exists sched_economy_journal(action text references sched_ac
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
 create table if not exists sched_perceptions(actor integer references actors(id),subject integer references actors(id),tick integer,payload text,primary key(actor,subject,tick));
 """
+def same_meal_intention(start, current):
+    """Compare executable recipe steps, not forecasts of changing conditions.
+
+    Replanning at completion must preserve the intended steps and, if buying,
+    the supplier identity. The fresh projection validates current balances;
+    changing quantities or scores alone do not invalidate a feasible meal.
+    """
+    old,new=start.get('meal'),current.get('meal')
+    if old is None or new is None or old['steps']!=new['steps']:
+        return False
+    if not any(step['recipe']=='purchase' for step in old['steps']):
+        return True
+    old_seller,new_seller=start.get('meal_seller'),current.get('meal_seller')
+    if old_seller is None or new_seller is None:
+        return False
+    return all(old_seller.get(k)==new_seller.get(k) for k in ('actor','enterprise','stock_id','good','location'))
+
+
 def urgent_choice(decision):
     """At the physical hunger floor, prefer an actually feasible food action.
 
@@ -444,7 +462,7 @@ class Scheduler(Loop,InstructionOperations):
                 if kind not in fresh['scores']:
                     outcome={'status':'invalidated','reason':'activity no longer feasible'}
                 elif kind=='meal':
-                    if fresh.get('meal')!=d.get('meal') or fresh.get('meal_seller')!=d.get('meal_seller'):
+                    if not same_meal_intention(d,fresh):
                         outcome={'status':'invalidated','reason':'meal plan changed before completion'}
                     else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
                 elif kind=='family':

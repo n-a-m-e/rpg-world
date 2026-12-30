@@ -926,6 +926,20 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('update explore_clock set tick=41');scheduler.register_action(c,'c',142,12)
             self.assertEqual(digest(c),after)
 
+    def test_meal_intention_revalidation_preserves_steps_and_supplier(self):
+        start={'meal':{'steps':[{'recipe':'prepare'}],'score':[10]},
+               'meal_seller':None}
+        fresh={'meal':{'steps':[{'recipe':'prepare'}],'score':[9]},
+               'meal_seller':{'actor':2,'enterprise':3,'food':8}}
+        self.assertTrue(runtime.same_meal_intention(start,fresh))
+        start['meal']['steps'].insert(0,{'recipe':'purchase'})
+        self.assertFalse(runtime.same_meal_intention(start,fresh))
+        fresh['meal']['steps'].insert(0,{'recipe':'purchase'})
+        start['meal_seller']={'actor':2,'enterprise':3,'food':10}
+        self.assertTrue(runtime.same_meal_intention(start,fresh))
+        fresh['meal_seller']['enterprise']=4
+        self.assertFalse(runtime.same_meal_intention(start,fresh))
+
     def test_concurrent_frontier_sleep_and_idle_replay(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.sim=N(current_day=lambda c:scheduler.clock(c)//48)
