@@ -981,11 +981,16 @@ class Scheduler(Loop,InstructionOperations):
         tick=self.clock(c)
         request={'action':kind,'action_type':'family_duty' if kind=='family' else kind,
             'action_data':{'satisfies':{'family_responsibility':40}} if kind=='family' else {}}
+        world={'day':tick//48,'hour':tick%48//2}
+        key=dump([world,mind,request,scale])
+        cache=getattr(self,'_activity_duration_cache',None)
+        if cache is not None and key in cache:return cache[key]
         with contextlib.redirect_stdout(io.StringIO()):
-             # Aevum accepts whole hours; only its duration is projected.
-            result=self.resolve_action({'day':tick//48,'hour':tick%48//2},mind,request)
+            # Resolve on a disposable copy; only the duration is projected.
+            result=self.resolve_action(world,json.loads(dump(mind)),request)
         duration=result['duration_hours']*2*scale
         if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
+        if cache is not None and len(cache)<4096:cache[key]=int(duration)
         return int(duration)
 
     def basic_activity_candidates(self,needs):
@@ -1035,8 +1040,11 @@ class Scheduler(Loop,InstructionOperations):
     def simulate_tick(self,c):
         """Scope disposable scoring memoization to one simulation frontier."""
         self._activity_score_cache={}
+        self._activity_duration_cache={}
         try:return self._simulate_tick(c)
-        finally:self._activity_score_cache=None
+        finally:
+            self._activity_score_cache=None
+            self._activity_duration_cache=None
 
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
