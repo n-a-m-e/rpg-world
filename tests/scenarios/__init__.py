@@ -5,7 +5,7 @@ import os
 import sys
 import json
 import sqlite3
-from rpg_world.state import sha, row, val, actor_location
+from rpg_world.state import row
 
 SCENARIO_MODULES = {
     'benchmark_profiles': 'verification',
@@ -92,36 +92,17 @@ def preserve_database_path(path=None):
 
 # Exact readers/writers for trusted verification fixtures only. These formats
 # are not scheduler persistence formats and must never be imported by gameplay.
-def verify_checkpoint(c,current_day):
-    """Validate the recovered legacy checkpoint without modifying the database."""
-    day,payload,memory,checksum=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
-    assert day==current_day
-    assert sha(memory)==checksum
-    return day,json.loads(payload),memory
+def checkpoint_payload(c):
+    """Read the sole disposable scenario report, never authoritative state."""
+    records=c.execute('select payload from integration_checkpoint').fetchmany(2)
+    if len(records)!=1:raise ValueError('Expected exactly one scenario report')
+    return json.loads(records[0][0])
 
-def checkpoint_snapshot(c,actor):
-    """Read the historical atomic recovery invariants without writing state."""
-    day,raw,blob,checksum=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
-    payload=json.loads(raw)
-    assert sha(blob)==checksum and day==payload['day']
-    assert actor_location(c,actor)==payload['location']
-    return dict(day=day,receipt=val(c,'select count(*) from integration_receipts'),payload_hash=sha(raw),memory_hash=checksum,integrity=val(c,'pragma integrity_check'),fk=len(c.execute('pragma foreign_key_check').fetchall()))
 
-def persist_checkpoint_payload(c, payload, *, day=None, memory=None, checkpoint_id=None, **json_options):
-    """Write legacy checkpoint projections without committing or changing encoding defaults."""
-    fields = ['payload=?']
-    values = [json.dumps(payload, **json_options)]
-    if day is not None:
-        fields.append('day=?')
-        values.append(day)
-    if memory is not None:
-        fields.extend(('memory=?', 'sha256=?'))
-        values.extend((memory, sha(memory)))
-    sql = 'update integration_checkpoint set ' + ','.join(fields)
-    if checkpoint_id is not None:
-        sql += ' where id=?'
-        values.append(checkpoint_id)
-    return c.execute(sql, values)
+def persist_checkpoint_payload(c, payload, **json_options):
+    """Update the scenario report without committing or changing native state."""
+    checkpoint_payload(c)
+    return c.execute('update integration_checkpoint set payload=?',(json.dumps(payload,**json_options),))
 
 def has_integration_receipt(c, event_key):
     """Check a legacy receipt within the caller's transaction."""

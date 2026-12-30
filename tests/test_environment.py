@@ -1,4 +1,5 @@
 """Routine environment verification."""
+from rpg_world.characters import persist_memory
 from tests.scenarios import scenario_command
 import json, sqlite3, unittest
 from tests.scenarios.movement import access, execute, rooms
@@ -199,8 +200,8 @@ class ExplorationTests(unittest.TestCase):
     def test_map_gate_and_rollback(self):
         for correct in (False, True):
             with self.subTest(correct=correct), closing(sqlite3.connect(':memory:')) as c:
-                c.executescript('create table actors(id,current_location_id); insert into actors values(142,5); create table locations(id integer primary key,name,kind,parent_location_id,notes); create table integration_checkpoint(id,day,payload,memory,sha256); create table integration_receipts(event_key primary key,day,result);')
-                c.execute('insert into integration_checkpoint values(1,2,?,?,?)',(json.dumps({'location':5}),b'm',sha(b'm'))); c.commit()
+                c.executescript('create table actors(id,current_location_id); insert into actors values(142,5); create table locations(id integer primary key,name,kind,parent_location_id,notes); create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null); create table integration_receipts(event_key primary key,day,result);')
+                c.execute('insert into integration_checkpoint values(?)',(json.dumps({'location':5}),));persist_memory(c,142,b'm'); c.commit()
                 before=digest(c); calls=[]
                 sim=SimpleNamespace(current_day=lambda c:2,SimEvent=lambda *a,**k:(a,k),log_event=lambda c,e:7)
                 def path(mask,start,end):
@@ -449,11 +450,11 @@ class ExpeditionTests(unittest.TestCase):
 class SiteTransition(unittest.TestCase):
     def test_round_trip_and_rollback(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_checkpoint(day,payload); create table actors(id,current_location_id); create table locations(id,notes,name); create table integration_position(actor_id,site_id,x,y,day); create table integration_receipts(event_key primary key,day,result); insert into actors values(142,5),(645,5);')
+            c.executescript('create table integration_checkpoint(payload text not null); create table actors(id,current_location_id); create table locations(id,notes,name); create table integration_position(actor_id,site_id,x,y,day); create table integration_receipts(event_key primary key,day,result); insert into actors values(142,5),(645,5);')
             raw=json.dumps(dict(tiles=[[8]*30 for _ in range(30)],rooms=[]))
             c.execute('insert into locations values(134,?,"site"),(5,null,"parent")',(raw,))
             s=dict(exploration=dict(actor=142,site=134,parent=5,layout_hash=sha(raw)),current_projection=dict(actors={},investigation={}))
-            c.execute('insert into integration_checkpoint values(1,?)',(json.dumps(s),)); c.commit()
+            c.execute('insert into integration_checkpoint values(?)',(json.dumps(s),)); c.commit()
             def move(c,kind,a,loc): c.execute('update actors set current_location_id=? where id=?',(loc,a))
             def astar(mask,start,end): return [(19,y) for y in range(start[1]+(1 if end[1]>start[1] else -1),end[1]+(1 if end[1]>start[1] else -1),1 if end[1]>start[1] else -1)]
             def crash(code): raise RuntimeError(code)

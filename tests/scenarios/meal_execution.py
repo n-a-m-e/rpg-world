@@ -2,6 +2,7 @@
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
+from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.characters import (score_named_actions,
     colocated_kin,resolve_family_activity,observe_memory_snapshot,observe_result)
 from rpg_world.runtime import perceived_state
@@ -11,9 +12,8 @@ from rpg_world.state import assert_database_integrity, advance_subday_clock, act
 from rpg_world.information import read_espionage_state, advance_espionage
 from rpg_world.upstream import run_worker
 from rpg_world.characters import restore_memory
-from rpg_world.characters import persist_memory
 from rpg_world.state import backup, sha
-from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, verify_checkpoint
+from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, checkpoint_payload
 import argparse, os, sys, sqlite3, json, tempfile
 from pathlib import Path
 
@@ -48,7 +48,7 @@ def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
     advance_espionage(c,progress,nt,7)
     result=dict(actor=actor,kin=[list(k) for k in kin],location=loc,scores=scores,before=before,
                 after=ch['needs'],tick_before=tick,tick_after=nt,outcome=out)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     s['family_action']=result
     s['current_projection'].update(action_tick=nt,plan_status='invalidated')
     persist_checkpoint_payload(c,s)
@@ -59,7 +59,7 @@ def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
 def family_feedback(c,note_perception,NAc,Valence):
     """Learn from completed family activity, not from assumed reciprocal consent."""
     day,tick=exploration_time(c)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    s=checkpoint_payload(c)
     a,b=645,140
     loc=c.execute('select current_location_id from actors where id=?',(a,)).fetchone()[0]
     assert loc==c.execute('select current_location_id from actors where id=?',(b,)).fetchone()[0]
@@ -130,11 +130,11 @@ def actor142_food_context(c,day,s,health,new_person,goal,PerceivedState,*,raw=0)
 
 def planned_purchase(c,branch,simulation,merchant,health,NAc,Valence,score,
                      BoundedPlanner,PerceivedState,new_person,goal,p):
-    d,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     seller,buyer,offer=s['trade_fixture']
     loc=lambda x:c.execute('select current_location_id from actors where id=?',(x,)).fetchone()[0]
     assert loc(142)==loc(645)==s['location']
-    n=restore_memory(NAc,(blob,sha(blob)),p/'input.json')
+    n=restore_memory(NAc,(blob,h),p/'input.json')
     raw=c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(buyer,)).fetchone()[0]
     _,view,cash,stock=actor142_food_context(c,d,s,health,new_person,goal,PerceivedState,raw=raw)
     if branch=='unavailable':
@@ -156,22 +156,22 @@ def planned_purchase(c,branch,simulation,merchant,health,NAc,Valence,score,
     assert sum(initial[:2])==sum(final[:2]) and sum(initial[2:])==sum(final[2:])
     m=p/(branch+'.json');n.save(str(m),overwrite=True)
     s['planner']=dict(day=d,actor=142,before=before,after=after,balances=final,contract=cid)
-    persist_checkpoint_payload(c,s,memory=m.read_bytes(),checkpoint_id=1)
+    persist_memory(c,142,m.read_bytes());persist_checkpoint_payload(c,s)
     assert_database_integrity(c)
     return dict(branch=branch,day=d,scores=scores,before=before,after=after,initial=initial,final=final,contract=cid,expectation=v)
 
 
 def reload_planned_purchase(c,result,simulation,NAc,p):
-    d,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     assert d==result['day'] and s['planner']['balances']==result['final']
-    n=restore_memory(NAc,(blob,sha(blob)),p/'reload.json')
+    n=restore_memory(NAc,(blob,h),p/'reload.json')
     assert abs(n.get_links_for_event('purchase:294')[0].predicted_value-(result['expectation'] or .57))<1e-9
     assert_database_integrity(c)
     result['reload']=True
 
 
 def unified_meal(c,simulation,health,agriculture,NAc,Valence,BoundedPlanner,PerceivedState,expand,initial,new_person,goal,p):
-    d,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     seller,buyer,_=s['trade_fixture']
     person,view,cash,stock=actor142_food_context(c,d,s,health,new_person,goal,PerceivedState)
     v=view();plan=BoundedPlanner().choose(v)['selected']['steps'];assert plan[0]['recipe']=='prepare',plan
@@ -180,27 +180,27 @@ def unified_meal(c,simulation,health,agriculture,NAc,Valence,BoundedPlanner,Perc
     agriculture._stock_upsert(c,buyer,5,2,-1,d);assert stock(buyer)==state['food']==before-1
     person['condition'].update({k:state[k] for k in person['condition'] if k in state})
     after=BoundedPlanner().choose(view())['selected']['steps']
-    f=p/'memory.json';n=restore_memory(NAc,(blob,sha(blob)),f)
+    f=p/'memory.json';n=restore_memory(NAc,(blob,h),f)
     learn=observe_result(n,'meal:142','prepared',Valence.POSITIVE).predicted_value
     n.save(str(f),overwrite=True)
     result=dict(day=d,stock_before=before,stock_after=stock(buyer),supplier_stock=stock(seller),
                 cash=[cash(seller),cash(buyer)],plan=plan,after=after,condition=person['condition'],learning=learn)
     s['meal']=result;s.pop('current_projection',None)
-    persist_checkpoint_payload(c,s,memory=f.read_bytes(),checkpoint_id=1)
+    persist_memory(c,142,f.read_bytes());persist_checkpoint_payload(c,s)
     assert_database_integrity(c)
     return result
 
 
 def reload_unified_meal(c,result,simulation,NAc,p):
-    _,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     assert s['meal']==result
-    n=restore_memory(NAc,(blob,sha(blob)),p/'memory.json')
+    n=restore_memory(NAc,(blob,h),p/'memory.json')
     assert n.get_links_for_event('meal:142')[0].predicted_value==result['learning']
     assert_database_integrity(c)
 
 
-def initialize_motivation(c):
-    day=c.execute('select day from integration_checkpoint').fetchone()[0]
+def initialize_motivation(c,current_day):
+    day=current_day(c)
     actor=c.execute('select owner_actor_id from civilian_enterprises where id=113').fetchone()[0]
     assert actor==645
     ch={'needs':{'hunger':80,'family_responsibility':50,'fatigue':60},'traits':{'rule_obedience':0},
@@ -213,9 +213,8 @@ def initialize_motivation(c):
 
 
 def project_motivation(c,score,awake_drift,sleep_recovery):
-    day=c.execute('select day from integration_checkpoint').fetchone()[0]
+    day,tick=exploration_time(c)
     actor=645
-    tick=c.execute('select tick from explore_clock').fetchone()[0]
     assert tick==day*48
     ch=actor_mind(c,actor)
     acts=[{'name':'contract','action_type':'train','satisfies':{'hunger':40}},
@@ -236,6 +235,7 @@ def run_unified_food(a):
     p=a.output.resolve()
     sys.path[:0]=[str(x.resolve(strict=True)) for x in a.source]
     if a.profile=='motivation':
+        from engine import simulation
         from aevum.character.decision import score_self_directed_action
         from aevum.axiom.resolution import apply_awake_need_drift,apply_sleep_need_recovery
         f=p/'world.db'
@@ -247,7 +247,7 @@ def run_unified_food(a):
             (p/'results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2));return
         p.mkdir(parents=True,exist_ok=False);backup(a.database,f)
         with closing(sqlite3.connect(f)) as c,c:
-            c.execute('begin immediate');initialize_motivation(c)
+            c.execute('begin immediate');initialize_motivation(c,simulation.current_day)
             assert not c.execute('pragma foreign_key_check').fetchall()
         cmd=[sys.executable,__file__,'--profile','motivation','--database',str(a.database.resolve()),'--output',str(p),'--motivation-restore']
         for src in a.source:cmd.extend(['--source',str(src.resolve())])

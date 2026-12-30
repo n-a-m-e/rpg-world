@@ -1,4 +1,5 @@
 """Routine information verification."""
+from rpg_world.characters import actor_memory_record, persist_memory
 from tests.scenarios import scenario_command
 import json
 import tempfile
@@ -383,7 +384,7 @@ class InvestigationAttemptTest(unittest.TestCase):
         create table explore_minds(actor integer primary key,payload text not null); insert into explore_minds values(142,'{}');
         create table actors(id,current_location_id); insert into actors values(142,12);
         create table commercial_stock(enterprise_id,good_id,quantity); insert into commercial_stock values(1,2,8);
-        create table integration_checkpoint(payload);
+        create table integration_checkpoint(payload text not null);
         create table integration_receipts(event_key primary key,day,result);
         ''')
         self.payload={'current_projection':{'witness_inference':{'inferred':['followup'],'identity_verified':False,'anonymous_key':'unknown:142:14690','claim':93}}}
@@ -564,7 +565,7 @@ class InvestigationProfiles(unittest.TestCase):
             self.assertEqual([x['kind'] for x in s['trace']],['source_selection','lead_received','search_result','medical_inference'])
             self.assertEqual(p.joinpath('memory.json').read_bytes(),p.joinpath('restored.json').read_bytes())
             self.assertEqual(c.execute("select text from claims where key='injury:645:documented'").fetchone()[0],'Injury documented; responsibility unresolved')
-            c.execute("update integration_checkpoint set sha256='bad'")
+            c.execute("update explore_memory set sha256='bad' where actor=142")
             with self.assertRaises(AssertionError):reload_unified_search(c,start,self.sim,Memory,p/'restored.json')
 
     def test_checkpoint_rejects_false_lead_and_rolls_back(self):
@@ -581,25 +582,37 @@ def checkpoint_fixture(c):
     c.executescript("""
     create table actors(id primary key,current_location_id);insert into actors values(142,5),(645,5);
     create table calendar(day);insert into calendar values(294);
-    create table integration_checkpoint(id integer primary key,day,payload,memory,sha256);
+    create table integration_checkpoint(payload text not null); create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
     """)
-    blob=b'{}';c.execute('insert into integration_checkpoint values(1,294,?,?,?)',(json.dumps(dict(day=294,location=5)),blob,sha(blob)))
+    blob=b'{}';c.execute('insert into integration_checkpoint values(?)',(json.dumps(dict(day=294,location=5)),));persist_memory(c,142,blob)
     c.commit()
 
 class AtomicProfiles(unittest.TestCase):
-    def test_real_checkpoint_process_crashes_and_duplicate(self):
+    def test_actor_state_process_crashes_and_duplicate(self):
         with TemporaryDirectory() as tmp:
             p=Path(tmp);source=p/'source.db'
-            with sqlite3.connect(source) as c:checkpoint_fixture(c)
+            with sqlite3.connect(source) as c:
+                c.executescript('''
+                create table actors(id integer primary key,current_location_id);insert into actors values(142,5);
+                create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,14112);
+                create table explore_minds(actor integer primary key,payload text not null);insert into explore_minds values(142,'{"needs":{"hunger":50}}');
+                create table explore_memory(actor integer primary key,memory blob not null,sha256 text not null);
+                ''')
+                from rpg_world.runtime import SCHEMA
+                c.executescript(SCHEMA)
+                persist_memory(c,142,b'{}')
             original=source.read_bytes()
             dest=p/'out'
-            r=subprocess.run([*scenario_command('verify_recovery'),'checkpoint-atomic','--base',str(source),'--output',str(dest)],capture_output=True,text=True)
+            r=subprocess.run([*scenario_command('verify_recovery'),'actor-atomic','--base',str(source),'--output',str(dest)],capture_output=True,text=True)
             self.assertEqual(r.returncode,0,r.stderr)
             d=json.loads((dest/'results.json').read_text())
             self.assertEqual([x['exit'] for x in d['cases'][:3]],[71,72,0])
             self.assertEqual(d['cases'][0]['state'],d['baseline'])
             self.assertEqual(d['cases'][1]['state'],d['baseline'])
             self.assertEqual(d['cases'][2]['state'],d['cases'][3]['state'])
+            with sqlite3.connect(dest/'world.db') as c:
+                self.assertEqual(json.loads(actor_memory_record(c,142)[0]),{'meal:142':'prepared'})
+                self.assertEqual(json.loads(c.execute('select payload from explore_minds').fetchone()[0])['needs']['hunger'],49)
             self.assertEqual(source.read_bytes(),original)
 
     def test_native_trade_real_process_crashes_with_synthetic_upstream(self):
@@ -809,14 +822,14 @@ class MapChain(unittest.TestCase):
 
 def witness_fixture(c):
     c.executescript("""
-    create table integration_checkpoint(day,payload);
+    create table integration_checkpoint(payload text not null);
     create table actors(id primary key,name,current_location_id);insert into actors values(142,'Aven',5),(645,'Sable',5);
     create table civilian_enterprises(id primary key,cash,owner_actor_id,location_id);insert into civilian_enterprises values(113,16,645,5),(114,8,142,5);
     create table commercial_stock(enterprise_id,good_id,quantity);insert into commercial_stock values(113,2,9),(114,2,2);
     create table locations(id primary key,name);insert into locations values(5,'Isles'),(12,'Village');
     """)
     payload={'current_projection':{'investigation':{'645':{'where':'5','seen_day':139}}}}
-    c.execute('insert into integration_checkpoint values(306,?)',(json.dumps(payload),));c.commit()
+    c.execute('insert into integration_checkpoint values(?)',(json.dumps(payload),));c.commit()
 
 class NativeWitness(unittest.TestCase):
     def setUp(self):
@@ -917,7 +930,7 @@ class ObjectiveKnowledgeTests(unittest.TestCase):
             self.assertEqual(derive_decision(c,score,actor=1)['selected'],'map');c.execute("update actor_beliefs set stance='rejects'");self.assertNotIn('map',derive_decision(c,score,actor=1)['scores'])
     def test_knowledge(self):
         with sqlite3.connect(':memory:') as c:
-            c.executescript('create table integration_checkpoint(payload);create table integration_receipts(event_key,day,result);create table locations(id,notes);create table integration_rooms(site_id,room_id,geometry,layout_hash);create table integration_objects(site_id,object_id,room_id,kind,layout_hash);')
+            c.executescript('create table integration_checkpoint(payload text not null);create table integration_receipts(event_key,day,result);create table locations(id,notes);create table integration_rooms(site_id,room_id,geometry,layout_hash);create table integration_objects(site_id,object_id,room_id,kind,layout_hash);')
             c.execute('insert into integration_checkpoint values(?)',(json.dumps(dict(access_roundtrip=dict(actor=142,tick_before=1,tick_after=2,site=1,path=[[0,0]],return_path=[]))),));c.execute("insert into integration_receipts values('access-roundtrip:1',0,'exploration')");c.execute("insert into locations values(1,'layout')")
             for room,x in [('a',0),('b',2)]:
                 c.execute('insert into integration_rooms values(1,?,?,?)',(room,json.dumps(dict(x=x,y=0,w=1,h=1)),sha('layout')));c.execute('insert into integration_objects values(1,?,?,?,?)',(room,room,'item',sha('layout')))

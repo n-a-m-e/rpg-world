@@ -8,8 +8,8 @@ from tests.scenarios import dispatch, scenario_command
 from tests.scenarios import scheduler_replay_digest
 from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup, sha
-from tests.scenarios import checkpoint_snapshot, record_integration_receipt, persist_checkpoint_payload, verify_checkpoint, database_digest
-from rpg_world.characters import restore_memory,observe_result
+from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, checkpoint_payload, database_digest
+from rpg_world.characters import restore_memory,observe_result, actor_memory_record, persist_memory
 from rpg_world.economy import dispatch_trade
 from contextlib import closing
 import os
@@ -26,55 +26,72 @@ from rpg_world.runtime import Scheduler
 from rpg_world.state import connect, digest, gameplay_digest, integrity, val, row
 
 # Atomic recovery
-def checkpoint_write(c,mode):
+def actor_write(c,mode):
+    from rpg_world.state import actor_mind, persist_actor_mind, exploration_time
     c.execute('begin immediate')
-    record_integration_receipt(c,'test:294',294,'validated checkpoint')
+    _,tick=exploration_time(c)
+    action=f'prepare-memory:{tick}:142'
+    c.execute('insert into sched_actions values(?,?,?,?,null)',(action,142,tick,'{"kind":"prepare"}'))
     if mode=='crash1':os._exit(71)
-    s=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
-    s['receipt']='test:294'
-    persist_checkpoint_payload(c,s,checkpoint_id=1)
+    mind=actor_mind(c,142)
+    mind['needs']['hunger']-=1
+    persist_actor_mind(c,142,mind)
+    blob,_=actor_memory_record(c,142)
+    memory=json.loads(blob);memory['meal:142']='prepared'
+    persist_memory(c,142,json.dumps(memory,sort_keys=True).encode())
+    c.execute('update sched_actions set result=? where id=?',('{"status":"completed"}',action))
     if mode=='crash2':os._exit(72)
     c.commit()
 
 
-def setup_trade(c,civilian,agriculture,merchant):
-    d,raw=c.execute('select day,payload from integration_checkpoint').fetchone()
-    s=json.loads(raw);loc=s['location']
+def actor_snapshot(c):
+    from rpg_world.state import actor_location, actor_mind, exploration_time
+    day,tick=exploration_time(c)
+    _,checksum=actor_memory_record(c,142)
+    return dict(day=day,tick=tick,location=actor_location(c,142),mind=actor_mind(c,142),
+                actions=c.execute('select id,result from sched_actions order by id').fetchall(),
+                memory_hash=checksum,state_hash=digest(c),integrity=val(c,'pragma integrity_check'),
+                fk=len(c.execute('pragma foreign_key_check').fetchall()))
+
+
+def setup_trade(c,civilian,agriculture,merchant,simulation):
+    d=simulation.current_day(c)
+    s=checkpoint_payload(c);loc=val(c,'select current_location_id from actors where id=142')
     seller=civilian.create_enterprise(c,'Integration grain supplier','merchant_house',location_id=loc,cash=0,owner_actor_id=645)
     buyer=civilian.create_enterprise(c,'Integration grain buyer','merchant_house',location_id=loc,cash=16,owner_actor_id=142)
     stock=agriculture._stock_upsert(c,seller,loc,2,20,d)
     offer=merchant.create_trade_offer(c,seller,stock,20,2)
     s['trade_fixture']=[seller,buyer,offer]
-    persist_checkpoint_payload(c,s,checkpoint_id=1)
+    persist_checkpoint_payload(c,s)
 
 
 def trade_write(c,mode,simulation,merchant,NAc,Valence,out):
     c.execute('begin immediate')
-    d,s,blob=verify_checkpoint(c,simulation.current_day(c))
+    d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
     _,buyer,offer=s['trade_fixture']
     record_integration_receipt(c,'purchase:294',d,'purchase')
     cid=dispatch_trade(c,merchant,buyer,offer,2,require_fulfilled=False)
     if mode=='trade':os._exit(71)
-    n=restore_memory(NAc,(blob,sha(blob)),out/'input.json')
+    n=restore_memory(NAc,(blob,h),out/'input.json')
     v=observe_result(n,'purchase:294','fulfilled',Valence.POSITIVE).predicted_value
     n.save(str(out/'output.json'),overwrite=True)
     blob=(out/'output.json').read_bytes()
     s['purchase']={'contract':cid,'expectation':v}
-    persist_checkpoint_payload(c,s,memory=blob,checkpoint_id=1)
+    persist_memory(c,142,blob);persist_checkpoint_payload(c,s)
     if mode=='memory':os._exit(72)
     c.commit()
 
 
 def trade_snapshot(c,simulation):
-    d,raw,blob,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone()
-    assert d==simulation.current_day(c) and sha(blob)==h
-    a,b,o=json.loads(raw)['trade_fixture']
+    d=simulation.current_day(c);s=checkpoint_payload(c)
+    blob,h=actor_memory_record(c,142)
+    a,b,o=s['trade_fixture']
     # Historical snapshot used coalesce on empty stock rows.
     stock=[c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(x,)).fetchone()[0] for x in (a,b)]
     return dict(day=d,cash=[c.execute('select cash from civilian_enterprises where id=?',(x,)).fetchone()[0] for x in (a,b)],stock=stock,
         contracts=c.execute('select count(*) from merchant_trade_contracts where offer_id=?',(o,)).fetchone()[0],
         receipts=c.execute("select count(*) from integration_receipts where event_key='purchase:294'").fetchone()[0],
-        payload_hash=sha(raw),memory_hash=h,integrity=c.execute('pragma integrity_check').fetchone()[0],
+        payload_hash=sha(json.dumps(s)),memory_hash=h,integrity=c.execute('pragma integrity_check').fetchone()[0],
         fk=len(c.execute('pragma foreign_key_check').fetchall()))
 
 
@@ -93,21 +110,19 @@ def verify_atomic(args):
             if native:
                 with closing(db.connect()) as c:trade_write(c,args.child_mode,simulation,merchant,NAc,Valence,out)
             else:
-                with closing(sqlite3.connect(dest)) as c:checkpoint_write(c,args.child_mode)
+                with closing(sqlite3.connect(dest)) as c:actor_write(c,args.child_mode)
             return 0
         started=time.monotonic()
         out.mkdir(parents=True,exist_ok=False);backup(args.base,dest)
         if native:
             with closing(db.connect()) as c,c:
-                c.execute('begin immediate');setup_trade(c,civilian,agriculture,merchant)
+                c.execute('begin immediate');setup_trade(c,civilian,agriculture,merchant,simulation)
             def snapshot():
                 with closing(db.connect()) as c:return trade_snapshot(c,simulation)
             modes=('trade','memory','commit','commit')
         else:
-            with closing(sqlite3.connect(dest)) as c,c:
-                c.execute('create table integration_receipts(event_key text primary key, day integer not null, result text not null)')
             def snapshot():
-                with closing(sqlite3.connect(dest.resolve().as_uri()+'?mode=ro',uri=True)) as c:return checkpoint_snapshot(c,142)
+                with closing(sqlite3.connect(dest.resolve().as_uri()+'?mode=ro',uri=True)) as c:return actor_snapshot(c)
             modes=('crash1','crash2','commit','commit')
         base=snapshot();cases=[]
         common=[*scenario_command('verify_recovery'),args.profile,'--base',str(args.base.resolve()),'--output',str(out)]
@@ -124,14 +139,17 @@ def verify_atomic(args):
         if native:
             assert committed['cash']==[4,12] and committed['stock']==[18,2]
             assert committed['contracts']==1 and committed['receipts']==1
-        else:assert committed['receipt']==1
+        else:
+            assert len(committed['actions'])==1 and json.loads(committed['actions'][0][1])['status']=='completed'
+            assert committed['mind']['needs']['hunger']==base['mind']['needs']['hunger']-1
+            assert committed['memory_hash']!=base['memory_hash']
         assert cases[3]['exit']!=0 and cases[3]['state']==committed
         assert all(x['state']['integrity']=='ok' and x['state']['fk']==0 for x in cases)
         result=dict(baseline=base,cases=cases)
         if native:
             with closing(db.connect()) as c:
-                _,_,blob=verify_checkpoint(c,simulation.current_day(c))
-                n=restore_memory(NAc,(blob,sha(blob)),out/'restored.json')
+                blob,h=actor_memory_record(c,142)
+                n=restore_memory(NAc,(blob,h),out/'restored.json')
                 assert abs(n.get_links_for_event('purchase:294')[0].predicted_value-.57)<1e-9
             result['reload']=True
         else:
@@ -147,7 +165,7 @@ def verify_atomic(args):
 
 def verify_recovery_main():
     p = argparse.ArgumentParser(description='Atomic recovery verification using disposable database copies.')
-    p.add_argument('profile', choices=['checkpoint-atomic', 'native-atomic'])
+    p.add_argument('profile', choices=['actor-atomic', 'native-atomic'])
     for name in ('base', 'output'):
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--source',type=Path,action='append',default=[],help='Trusted upstream import directory')
@@ -370,7 +388,7 @@ def goal_replay_main():
     from rpg_world.characters import learn_memory_snapshot
     from rpg_world.runtime import selected_plan_step
     from rpg_world.state import backup, sha
-    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_checkpoint
+    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, checkpoint_payload
     import sys,os,json,sqlite3,hashlib,tempfile,subprocess
     from pathlib import Path
     import argparse
@@ -396,7 +414,7 @@ def goal_replay_main():
     def cycle(dest,crash=False):
      os.environ['CAERNESS_DB_PATH']=str(dest)
      with db.connect() as c:
-      c.execute('begin immediate');d,s,blob=verify_checkpoint(c,simulation.current_day(c))
+      c.execute('begin immediate');d=simulation.current_day(c);s=checkpoint_payload(c);blob,h=actor_memory_record(c,142)
       seller,buyer,_=s['trade_fixture'];stock=lambda x:c.execute('select coalesce(sum(quantity),0) from commercial_stock where enterprise_id=? and good_id=2',(x,)).fetchone()[0]
       cash=lambda x:c.execute('select cash from civilian_enterprises where id=?',(x,)).fetchone()[0]
       person=new_person('142');person['condition'].update(s.get('goal_execution',s['meal'])['condition']);person['condition']['health']=round(health.build_health_packet(c,142)['functional_capacity'])
@@ -408,13 +426,13 @@ def goal_replay_main():
       if crash:os._exit(73)
       person['condition'].update({k:state[k] for k in person['condition'] if k in state})
       t=json.loads(blob)["saved_at"]+1
-      learn,blob=learn_memory_snapshot(NAc,(blob,sha(blob)),clock=t,signature='meal:142',outcome='prepared',valence=Valence.POSITIVE)
+      learn,blob=learn_memory_snapshot(NAc,(blob,h),clock=t,signature='meal:142',outcome='prepared',valence=Valence.POSITIVE)
       result=dict(day=d,condition=person['condition'],stock=stock(buyer),supplier_stock=stock(seller),cash=[cash(seller),cash(buyer)],learning=learn,goal_satisfied=person['condition']['nourishment']>=70,elapsed_local_ticks=2)
-      s['goal_execution']=result;persist_checkpoint_payload(c,s,memory=blob,checkpoint_id=1);c.commit();return True
+      s['goal_execution']=result;persist_memory(c,142,blob);persist_checkpoint_payload(c,s);c.commit();return True
 
     def inspect(dest):
      with sqlite3.connect(dest) as c:
-      d,raw,b,h=c.execute('select day,payload,memory,sha256 from integration_checkpoint').fetchone();assert sha(b)==h;assert_database_integrity(c);s=json.loads(raw);seller,buyer,_=s['trade_fixture'];return dict(day=d,result=s.get('goal_execution'),stock=c.execute('select enterprise_id,quantity from commercial_stock where enterprise_id in (?,?) and good_id=2 order by enterprise_id',(seller,buyer)).fetchall(),receipts=c.execute('select * from integration_receipts order by 1').fetchall(),memory_hash=h)
+      d=simulation.current_day(c);s=checkpoint_payload(c);b,h=actor_memory_record(c,142);assert_database_integrity(c);seller,buyer,_=s['trade_fixture'];return dict(day=d,result=s.get('goal_execution'),stock=c.execute('select enterprise_id,quantity from commercial_stock where enterprise_id in (?,?) and good_id=2 order by enterprise_id',(seller,buyer)).fetchall(),receipts=c.execute('select * from integration_receipts order by 1').fetchall(),memory_hash=h)
     if a.child is not None:cycle(a.child,a.crash);sys.exit(0)
     out={}
     for mode in ['continuous','recovered']:

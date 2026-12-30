@@ -4,13 +4,14 @@ from pathlib import Path
 
 # Permit isolated execution from outside the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.scenarios import dispatch, scenario_path, exploration_command
+from tests.scenarios import checkpoint_payload, dispatch, scenario_path, exploration_command
 import argparse
 from contextlib import closing
 import json
 import os
 import random
 import subprocess
+from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.state import assert_database_integrity
 from rpg_world.state import backup
 from rpg_world.characters import social_character, social_tradeoff, observe_result
@@ -31,7 +32,6 @@ from rpg_world.supply import eligible_caravan_contracts as eligible_contracts
 import tempfile
 from rpg_world.state import digest, sha
 from rpg_world.characters import restore_memory, observe_memory_snapshot
-from rpg_world.characters import persist_memory
 
 # Drama profiles
 def worker_call(worker,source_root,mode,value):
@@ -313,9 +313,8 @@ def social_interaction_main():
     from rpg_world.environment import actors_colocated
     from rpg_world.story import apply_mediation_relationship_effects
     from rpg_world.upstream import load_story_recognizer,run_worker
-    from rpg_world.characters import persist_memory
     from rpg_world.state import backup, sha
-    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, verify_checkpoint
+    from tests.scenarios import record_integration_receipt, persist_checkpoint_payload, checkpoint_payload
     import sys, os, json, sqlite3, subprocess, hashlib
     from pathlib import Path
     from types import SimpleNamespace as N
@@ -353,8 +352,7 @@ def social_interaction_main():
         os.environ['CAERNESS_DB_PATH'] = str(dest)
         with db.connect() as c:
             c.execute('begin immediate')
-            d, s, blob = verify_checkpoint(c, simulation.current_day(c))
-            h = sha(blob)
+            d = simulation.current_day(c); s = checkpoint_payload(c); blob,h = actor_memory_record(c,142)
             loc = lambda a: c.execute('select current_location_id from actors where id=?', (a,)).fetchone()[0]
             before = recognize(c)
             pairs = [x for x in sorted(before) if actors_colocated(c,x[0],x[1])]
@@ -374,14 +372,12 @@ def social_interaction_main():
             after = recognize(c)
             n = NAc()
             if profile == 'cross':
-                old = c.execute('select memory from explore_memory where actor=?', (a,)).fetchone()
-                mp = p / f'{skill}.json'
-                mp.write_bytes(old[0]) if old else None
-                n.load(str(mp), apply_decay=False) if old else None
+                from rpg_world.characters import restore_memory
+                old = actor_memory_record(c,a,required=False)
+                n=restore_memory(NAc,old,p / f'{skill}.json')
                 v = observe_result(n,f'rivalry:{b}','resolution',Valence.POSITIVE if success else Valence.NEGATIVE).predicted_value
                 n.save(str(p / f'{skill}.json'), overwrite=True)
                 mem = (p / f'{skill}.json').read_bytes()
-                c.execute('create table if not exists explore_memory(actor integer primary key references actors(id), memory blob, sha256 text)')
                 assert a != 142
                 persist_memory(c,a,mem)
                 result = dict(skill=skill, day=d, pair=pair, location=loc(a), scores=scores, social=social, before=len(before), after=len(after), resolved=sorted(before - after), expectation=v)
@@ -390,19 +386,18 @@ def social_interaction_main():
                 v = observe_result(n,f'rivalry:{b}','resolution',Valence.POSITIVE if success else Valence.NEGATIVE).predicted_value
                 n.save(str(p / f'{skill}.json'), overwrite=True)
                 mem = (p / f'{skill}.json').read_bytes()
-                c.execute('create table if not exists explore_memory(actor integer primary key references actors(id), memory blob, sha256 text)')
                 assert a != 142
                 persist_memory(c,a,mem)
                 result = dict(skill=skill, day=d, pair=pair, location=loc(a), scores=scores, social=social, before=len(before), after=len(after), resolved=sorted(before - after), expectation=v)
                 s['social'] = result
-            persist_checkpoint_payload(c,s,checkpoint_id=1)
+            persist_checkpoint_payload(c,s)
             c.commit()
         with db.connect() as c:
             assert c.execute('pragma integrity_check').fetchone()[0] == 'ok'
             assert not c.execute('pragma foreign_key_check').fetchall()
             m, h2 = c.execute('select memory,sha256 from explore_memory where actor=?', (a,)).fetchone()
             assert sha(m) == h2
-            assert c.execute('select sha256 from integration_checkpoint').fetchone()[0] == h
+            assert actor_memory_record(c,142)[1] == h
             assert recognize(c) == after
             result['reload'] = True
             if profile == 'cross':
@@ -609,7 +604,7 @@ def learn(c,receipt,profile,NAc,Valence):
     expected={'exploration':'exploration','purchase':'purchase'}[profile]
     if not row or row[1]!=expected:
         raise ValueError('unsupported or uncommitted outcome')
-    payload=json.loads(c.execute('select payload from integration_checkpoint').fetchone()[0])
+    payload=checkpoint_payload(c)
     if profile=='exploration':
         x=payload['access_roundtrip']; tick=x['tick_after']
         assert receipt==f"access-roundtrip:{x['tick_before']}" and tick//48==row[0] and x['path'] and x['return_path']
