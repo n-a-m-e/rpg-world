@@ -313,7 +313,7 @@ class RegistryTest(unittest.TestCase):
         registry = json.loads((Path(__file__).resolve().parents[1] / 'configuration/engines.json').read_text())
         self.assertEqual(registry['schema_version'], 1)
         engines = registry['engines']
-        self.assertEqual(len(engines), 19)
+        self.assertEqual(len(engines), 23)
         self.assertEqual(len({e['id'] for e in engines}), len(engines))
         for e in engines:
             with self.subTest(engine=e['id']):

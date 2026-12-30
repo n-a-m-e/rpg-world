@@ -193,6 +193,23 @@ jobs:
           rows=[json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if not line.startswith("TOTAL ")]
           assert len(rows)==1 and rows[0]["status"]=="PASS", rows
           PY
+          CAERNESS_TEST_MODE=1 CAERNESS_DB_PATH="$scratch/day.db" /tmp/caerness-offline/bin/python - <<'PY'
+          import os,shutil
+          from engine.db import connect
+          from engine.simulation import advance_connection,current_day
+          shutil.copy2("data/caerness.db",os.environ["CAERNESS_DB_PATH"])
+          c=connect()
+          try:
+              start=current_day(c)
+              advance_connection(c,1)
+              c.commit()
+              assert current_day(c)==start+1
+              assert c.execute("pragma integrity_check").fetchone()[0]=="ok"
+              assert not c.execute("pragma foreign_key_check").fetchall()
+              print("Caerness daily advancement PASS",start,start+1)
+          finally:
+              c.close()
+          PY
           rm -rf "$scratch"
       - name: Record bundle identity and checksums
         run: |
