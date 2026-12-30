@@ -12,7 +12,7 @@ from types import SimpleNamespace as N
 
 from rpg_world.runtime import Scheduler,within_location
 from rpg_world.environment import SCHEMA
-from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,dump
+from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,dump,actor_mind,persist_actor_mind
 from rpg_world.upstream import source
 
 
@@ -91,6 +91,60 @@ def qualify(sources,opening,destination):
         second=run()
         assert first==second,(first,second)
         print('PASS seven-day actual native/specialist frontier meals, sleep and exact replay',first)
+        # The two buyers have equivalent local resources, need and instructions.
+        # Both begin the same recipe at the same tick; the native market lot has
+        # only enough stock for one purchase. No alternative supplier exists.
+        assert branch_world_tick(c,opening_commit,'specialist_contention')==tick
+        c.execute('begin immediate')
+        good=c.execute("""insert into market_goods(good_key,name,category,base_price,unit,notes)
+            values('qualification_meal','Qualification meal','food',2,'portion','TEST_CALIBRATION')""").lastrowid
+        seller=c.execute("""insert into civilian_enterprises(name,enterprise_kind,owner_actor_id,location_id,cash,capital,
+            metadata_json,created_day,updated_day) values(?,?,?,?,?,?,?,?,?)""",
+            ('qualification limited stock','other',None,location,0,0,dump({'authority':'TEST_CALIBRATION'}),day,day)).lastrowid
+        scheduler.agriculture._stock_upsert(c,seller,location,good,2,day)
+        for actor in actors:
+            account=scheduler.accounts(c)[actor]
+            c.execute('update civilian_enterprises set cash=4 where id=?',(account['enterprise'],))
+            c.execute('update sched_accounts set food_good=? where actor=?',(good,actor))
+            mind=actor_mind(c,actor);mind['needs'].update(hunger=80,fatigue=0)
+            persist_actor_mind(c,actor,mind)
+            scheduler.instruct(c,f'limited-meal:{actor}',actor,'meal',8,priority=99)
+        c.commit()
+        contention_commit=commit_world_tick(c)
+        def contest():
+            for _ in range(2):
+                c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+            results=[tuple(x) for x in c.execute("""select actor,kind,status,started_tick,due_tick
+                from sched_activities order by actor""")]
+            assert results==[(actors[0],'meal','completed',tick,tick+2),
+                             (actors[1],'meal','invalidated',tick,tick+2)],results
+            assert scheduler.accounts(c)[actors[0]]['food']==1 and scheduler.accounts(c)[actors[1]]['food']==0
+            assert scheduler.accounts(c)[actors[0]]['cash']==0 and scheduler.accounts(c)[actors[1]]['cash']==4
+            assert val(c,'select quantity from commercial_stock where enterprise_id=? and good_id=?',(seller,good))==0
+            assert val(c,'select cash from civilian_enterprises where id=?',(seller,))==4
+            assert_database_integrity(c)
+            return digest(c)
+        result=contest()
+        assert branch_world_tick(c,contention_commit,'specialist_contention_replay')==tick
+        assert contest()==result
+        print('PASS actual simultaneous limited resource contention and deterministic actor ordering',result)
+        # An urgent need arises during an eight-hour activity, not before it.
+        assert branch_world_tick(c,opening_commit,'specialist_interruption')==tick
+        c.execute('begin immediate')
+        mind=actor_mind(c,actors[0]);mind['needs'].update(hunger=99.5,fatigue=80)
+        persist_actor_mind(c,actors[0],mind)
+        scheduler.instruct(c,'unsafe-sleep',actors[0],'sleep',16,priority=100)
+        scheduler.instruct(c,'peer-sleep',actors[1],'sleep',16,priority=100)
+        c.commit()
+        for _ in range(2):
+            c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        interrupted=c.execute("""select status,started_tick,finished_tick,due_tick from sched_activities
+            where actor=? and kind='sleep'""",(actors[0],)).fetchone()
+        assert tuple(interrupted)==('interrupted',tick,tick+1,tick+16),tuple(interrupted)
+        assert val(c,"select count(*) from sched_activities where actor=? and kind='meal' and status='completed'",(actors[0],))==1
+        assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='running'",(actors[1],))==1
+        assert_database_integrity(c)
+        print('PASS urgent hunger interrupts only affected activity while peer continues sleeping')
 
 
 if __name__=='__main__':
