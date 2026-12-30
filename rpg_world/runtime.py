@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop
 from .upstream import source
-from .state import rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
+from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -364,6 +364,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     s.add_parser('checkpoint')
     adv=s.add_parser('advance');adv.add_argument('ticks',type=int)
     rb=s.add_parser('rollback');rb.add_argument('tick',type=int);rb.add_argument('--branch',required=True)
+    fork=s.add_parser('fork');fork.add_argument('commit');fork.add_argument('--branch',required=True)
     a=p.parse_args(argv)
     def open_campaign():
         c=connect(a.db)
@@ -387,9 +388,10 @@ def scheduler_cli(argv, factories, *, default_layer):
             message=('Use the news layer for this campaign; supply CLI is disabled.' if layer=='supply'
                      else f'Use {later} for this campaign; {layer} CLI is disabled.')
             p.error(message)
-    if a.cmd in ('checkpoint','rollback'):
+    if a.cmd in ('checkpoint','rollback','fork'):
         with contextlib.closing(open_campaign()) as c:
             result=({'commit':commit_world_tick(c)} if a.cmd=='checkpoint' else
+                    {'tick':branch_world_tick(c,a.commit,a.branch),'branch':a.branch} if a.cmd=='fork' else
                     {'tick':rollback_world_tick(c,a.tick,a.branch),'branch':a.branch})
             print(dump(result))
         return
