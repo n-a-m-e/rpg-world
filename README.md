@@ -4,7 +4,7 @@ Python-only integration of Caerness and specialist RPG engines using a shared he
 
 ## Primary goals
 
-- APSW-first SQLite persistence and reversible changesets.
+- DoltLite-backed SQLite persistence and native version history.
 - Relational state with as little JSON as practical.
 - Deterministic simulation and independently verifiable replay.
 - Complete per-tick rollback, forward restoration and branching.

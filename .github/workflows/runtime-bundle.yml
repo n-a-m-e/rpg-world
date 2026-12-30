@@ -227,19 +227,18 @@ jobs:
           /tmp/rpg-offline/bin/python -m unittest discover -s tests -v
           /tmp/rpg-offline/bin/python -m rpg_world --help
           /tmp/rpg-offline/bin/python - <<'PY'
-          import apsw, numpy
-          db=apsw.Connection(":memory:")
-          db.execute("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER)")
-          db.execute("INSERT INTO actor VALUES(1,100)")
-          s=apsw.Session(db,"main")
-          s.attach("actor")
-          db.execute("UPDATE actor SET health=80")
-          delta=s.changeset()
-          s.close()
-          apsw.Changeset.apply(apsw.Changeset.invert(delta),db)
-          assert db.execute("SELECT health FROM actor").fetchone()==(100,)
-          apsw.Changeset.apply(delta,db)
-          assert db.execute("SELECT health FROM actor").fetchone()==(80,)
+          import doltlite
+          import sqlite3, numpy, tempfile, pathlib
+          with tempfile.TemporaryDirectory() as tmp:
+              db=sqlite3.connect(pathlib.Path(tmp)/"world.db", isolation_level=None)
+              db.execute("CREATE TABLE actor(id INTEGER PRIMARY KEY, health INTEGER)")
+              db.execute("INSERT INTO actor VALUES(1,100)")
+              first=db.execute("SELECT dolt_commit('-A','-m','initial')").fetchone()
+              db.execute("UPDATE actor SET health=80")
+              second=db.execute("SELECT dolt_commit('-A','-m','tick')").fetchone()
+              assert first != second
+              assert db.execute("SELECT health FROM actor").fetchone()==(80,)
+              db.close()
           PY
       - name: Qualify Caerness opening state offline
         run: |

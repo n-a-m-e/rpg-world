@@ -4,10 +4,10 @@ Adapted from [CommonGround](https://github.com/n-a-m-e/commonground/blob/main/AG
 
 ## Primary architectural goals
 
-- Use APSW as the canonical Python SQLite interface for authoritative runtime persistence. Prefer its native Session and Changeset APIs for reversible per-tick history; qualify upstream adapters before changing their connection interfaces.
+- Use DoltLite as the canonical authoritative SQLite engine through the standard Python sqlite3 interface. Bootstrap DoltLite before importing sqlite3 in a fresh runtime process; qualify upstream adapters and prohibit mixed SQLite engines.
 - Store authoritative state in normalized relational SQLite tables with explicit primary keys, foreign keys and typed columns. Minimize JSON: do not use JSON blobs for mutable structured state when relational storage is practical. JSON is permitted at external protocol/configuration boundaries or for unavoidable upstream payloads, with documented rationale.
 - Identical initial state, pinned engine versions, seeds and ordered actions must produce identical authoritative state and outcomes. Control randomness, ordering and simulation time; keep wall-clock metadata outside gameplay state.
-- Preserve every committed simulation tick and support exact logical rollback, forward restoration and branching without losing existing timelines. Record actions and state hashes; use APSW changesets and checkpoints where qualified. Explicitly capture state not covered by changesets, including schema, sequence counters, unsupported tables and external engine state. Never silently omit state.
+- Preserve every committed simulation tick using DoltLite commits and branches, supporting exact logical rollback and forward restoration without losing timelines. Record actions and deterministic state hashes independently of commit metadata. Explicitly capture external engine state and verify all authoritative tables are versioned.
 - Verify forward and reverse restoration, independent deterministic replay, crash consistency and storage efficiency with representative workloads. Do not claim complete rollback until these checks pass.
 - Keep Caerness authoritative and specialist engines on shared state. Prefer minimal adapters and current schema only; no legacy save compatibility requirement.
 
