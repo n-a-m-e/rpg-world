@@ -526,8 +526,10 @@ jobs:
           lines=worker.read_text().splitlines() if worker.exists() else []
           counts={key:sum(line.split(": ",1)[-1].startswith(key) for line in lines) for key in ("PASS","FAIL","MISSING","NOT TESTED")}
           dolt=root/"caerness-doltlite-status.txt"
-          replay=dolt.exists() and "PASS: rollback and exact logical replay" in dolt.read_text() and "Exit status: 0" in dolt.read_text()
-          qualification={"commit":os.environ["GITHUB_SHA"],"python":sys.version.split()[0],"platform":"linux-x86_64","core_tests":True,"native_caerness":True,"doltlite_replay":replay,"worker_counts":counts,"all_worker_probes_pass":counts["PASS"]==26}
+          dolt_report=dolt.read_text() if dolt.exists() else ""
+          replay="PASS: rollback and exact logical replay" in dolt_report
+          multi_day="PASS: multi-day exact logical replay" in dolt_report and "Exit status: 0" in dolt_report
+          qualification={"commit":os.environ["GITHUB_SHA"],"python":sys.version.split()[0],"platform":"linux-x86_64","core_tests":True,"native_caerness":True,"doltlite_replay":replay,"doltlite_multi_day_replay":multi_day,"worker_counts":counts,"all_worker_probes_pass":counts["PASS"]==26}
           (root/"qualification.json").write_text(json.dumps(qualification,indent=2,sort_keys=True)+"\n")
           (root/"runtime.txt").write_text("commit="+qualification["commit"]+"\npython="+qualification["python"]+"\nplatform=linux-x86_64\nqualification=see qualification.json\n")
           print(json.dumps(qualification,indent=2))
