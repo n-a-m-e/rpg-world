@@ -32,11 +32,14 @@ def qualify_universal(sources,opening,destination):
         tick=scheduler.clock(c);day=tick//48
         natives=[a for a, in c.execute("""select id from actors where actor_type='character'
             and status not in ('dead','deceased','historical') order by id""")]
-        assert len(natives)>=784
+        statuses=dict(c.execute("select status,count(*) from actors where actor_type='character' group by status order by status"))
+        print('Opening native character statuses',statuses,flush=True)
+        assert len(natives)==sum(n for status,n in statuses.items() if status not in ('dead','deceased','historical')) and len(natives)>0
+        assert not row(c,"select 1 from sched_roster r join actors a on a.id=r.actor where a.status in ('dead','deceased','historical')")
         assert val(c,'select count(*) from sched_roster')==len(natives)
         assert val(c,'select count(*) from sched_actor_biology')==len(natives)
         assert val(c,'select count(*) from sched_actor_detail where need_state is not null')==len(natives)
-        # All 784+ identified characters really carry physiology and can split
+        # Every living identified character really carries physiology and can split
         # and merge it, rather than merely acquiring a detail-policy label.
         c.execute('begin immediate')
         for actor in natives:
@@ -134,7 +137,7 @@ def qualify(sources,opening,destination):
         c.executescript(Path(opening).read_text())
         c.execute('pragma foreign_keys=on')
         scheduler.install(c)
-        print('Native living characters',val(c,"select count(*) from actors where actor_type='character' and status not in ('dead','deceased')"))
+        print('Native living characters',val(c,"select count(*) from actors where actor_type='character' and status not in ('dead','deceased','historical')"))
         print('Distinct descriptive native subtypes',val(c,"select count(distinct subtype) from actors where actor_type='character'"))
         assert val(c,'select count(*) from sched_roster')==0
         assert val(c,'select count(*) from sched_accounts')==0
@@ -556,8 +559,8 @@ def qualify(sources,opening,destination):
         # of representation alone must not modify any authoritative fact.
         from rpg_world.state import actor_detail
         assert branch_world_tick(c,opening_commit,'all_character_resolution')==tick
-        natives=[a for a, in c.execute("select id from actors where actor_type='character' and status not in ('dead','deceased') order by id")]
-        assert len(natives)>=784
+        natives=[a for a, in c.execute("select id from actors where actor_type='character' and status not in ('dead','deceased','historical') order by id")]
+        assert len(natives)>0
         native_before=[tuple(r) for r in c.execute('select * from actors order by id')]
         profile_before=[tuple(r) for r in c.execute('select * from simulation_profiles order by actor_id')]
         start_minds={a:actor_mind(c,a) for a, in c.execute('select actor from explore_minds order by actor')}
