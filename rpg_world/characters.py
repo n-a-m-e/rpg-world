@@ -3,7 +3,7 @@ import tempfile
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from unittest.mock import patch
-from .state import row, sha, val, actor_location, actor_mind, persist_actor_mind, schema_installed, shared_needs, move_need_members
+from .state import dump, row, sha, val, actor_location, actor_mind, persist_actor_mind, schema_installed, shared_needs, move_need_members
 
 @contextmanager
 def learning_clock(clock):
@@ -503,10 +503,17 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
             left join sched_actor_detail d on d.actor=m.actor order by m.actor""").fetchall()
     else:rows=[(*r,None) for r in c.execute('select actor,payload from explore_minds order by actor')]
     batches={}
+    integrated={}
     def integrate(character,sleeping,configured,scale):
-        enabled=set(character['needs']) if configured else None
-        (sleep if sleeping else awake)(character,ticks/2*scale)
-        if configured:character['needs']={k:v for k,v in character['needs'].items() if k in enabled}
+        # Exact physiological inputs share a result regardless of detail mode.
+        key=(dump(character['needs']),sleeping,configured,scale)
+        if key not in integrated:
+            projection={'needs':json.loads(key[0])}
+            enabled=set(projection['needs']) if configured else None
+            (sleep if sleeping else awake)(projection,ticks/2*scale)
+            if configured:projection['needs']={k:v for k,v in projection['needs'].items() if k in enabled}
+            integrated[key]=dump(projection['needs'])
+        character['needs']=json.loads(integrated[key])
     for actor,raw,state in rows:
         if actor in skips:continue
         sleeping=sleep is not None and actor in sleepers
