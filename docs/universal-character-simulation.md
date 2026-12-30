@@ -124,3 +124,13 @@ Caerness when required, not all specialist dependencies. Native reviews while
 an actor is engaged in a persisted non-idle specialist activity select the
 native hold/current-commitments candidate rather than launching a second
 commitment. Native domain/environmental processes are not suppressed.
+
+### Native-world installation without a scenario
+
+The base scheduler installs its relational state and shared clock directly on a
+pristine native database. It no longer requires creating a reconstructed inn,
+calibrating two named actors, or loading unrelated exploration providers.
+Navigation and cartography are loaded when an explicit exploration operation
+requires them. The actual specialist qualification now uses the production
+constructor and installation path; only its test-specific mind and stock
+projections are calibrated after installation.

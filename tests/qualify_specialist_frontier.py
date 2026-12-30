@@ -8,35 +8,27 @@ import doltlite
 import sqlite3
 import sys
 from pathlib import Path
-from types import SimpleNamespace as N
 
 from rpg_world.runtime import Scheduler,within_location
-from rpg_world.environment import SCHEMA
 from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,dump,actor_mind,persist_actor_mind
-from rpg_world.upstream import source
 
 
 def qualify(sources,opening,destination):
     sources=Path(sources).resolve()
-    sys.path[:0]=[str(source(sources,'Caerness-*')),str(source(sources,'Aevum-*')/'src'),
-        str(source(sources,'Maxim-*')/'src'),str(source(sources,'popsim-*')/'src'),
-        str(source(sources,'one-sim-*')/'sim')]
-    from engine import ecology,simulation
-    from aevum.axiom.resolution import apply_awake_need_drift
-    from aevum.character.decision import score_self_directed_action
-    from maxim.decisions.nac import NAc,Valence
-    scheduler=Scheduler.__new__(Scheduler)
-    scheduler.sources=sources
-    scheduler.api=N(ecology=ecology,simulation=simulation,apply_awake_need_drift=apply_awake_need_drift,
-                    score_self_directed_action=score_self_directed_action,NAc=NAc,Valence=Valence)
-    scheduler.configure_activity_kernels()
+    scheduler=Scheduler(sources)
+    simulation=scheduler.sim
     with sqlite3.connect(destination) as c:
         c.row_factory=sqlite3.Row
         c.executescript(Path(opening).read_text())
         c.execute('pragma foreign_keys=on')
-        c.executescript(SCHEMA)
+        scheduler.install(c)
+        assert val(c,'select count(*) from sched_roster')==0
+        assert val(c,'select count(*) from sched_accounts')==0
+        assert val(c,'select count(*) from explore_sites')==0
         day=simulation.current_day(c);tick=day*48+16
-        c.execute('insert into explore_clock values(1,?)',(tick,))
+        for _ in range(16):
+            c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        assert scheduler.clock(c)==tick
         # Choose native characters already occupying the same actual location.
         pair=c.execute("""select a.id,b.id,a.current_location_id from actors a
             join actors b on b.current_location_id=a.current_location_id and b.id>a.id
@@ -50,7 +42,8 @@ def qualify(sources,opening,destination):
                 'traits':{'rule_obedience':0},'activity_preferences':{'sleep':30,'prepare':20},'recent_actions':[]}
             c.execute('insert into explore_minds values(?,?)',(actor,dump(mind)))
         install_world_clock(c,tick);c.commit()
-        scheduler.install(c)
+        scheduler.refresh_roster(c)
+        c.commit()
         assert val(c,'select count(*) from sched_roster')==2
         assert val(c,'select count(*) from sched_accounts')==0
         # Test-only provisioning of native stock: the runtime never grants it.

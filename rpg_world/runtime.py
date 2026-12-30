@@ -7,7 +7,7 @@ import argparse,contextlib,copy,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
-from .environment import Loop
+from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
 from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
@@ -316,7 +316,7 @@ class InstructionOperations:
 
 class Scheduler(Loop,InstructionOperations):
     def __init__(self,sources):
-        super().__init__(sources)
+        super().__init__(sources,exploration=False)
         self.configure_activity_kernels()
 
     def configure_activity_kernels(self):
@@ -339,9 +339,15 @@ class Scheduler(Loop,InstructionOperations):
         if schema_installed(c,'sched_config'):
             self.check(c);return
         def verify_parent(c):
-            integrity(c)
-            assert self.clock(c)//48==self.sim.current_day(c)
-        parent=begin_layer_install(c,SCHEMA,verify_parent)
+            if schema_installed(c,'explore_clock'):
+                integrity(c)
+                assert self.clock(c)//48==self.sim.current_day(c)
+        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA,verify_parent)
+        if not row(c,'select 1 from explore_clock'):
+            # A pristine native world needs no artificial exploration scenario.
+            tick=self.sim.current_day(c)*48
+            c.execute('insert into explore_clock values(1,?)',(tick,))
+            install_world_clock(c,tick)
         release_native_camera(c)
         # Register only real, already modelled specialist minds. Native actors
         # without a specialist projection still receive native autonomous reviews

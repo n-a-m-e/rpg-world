@@ -105,14 +105,25 @@ def leave_interior(runtime,c,actor,site,parent,path,ticks):
 
 
 class Loop:
-    def __init__(self,sources):
+    def __init__(self,sources,*,exploration=True):
         self.sources=Path(sources).resolve()
-        def repo(q): return source(self.sources,q)
-        sys.path[:0]=[str(repo('Caerness-*')),str(repo('Aevum-*')/'src'),str(repo('Maxim-*')/'src'),str(repo('popsim-*')/'src'),str(repo('loom-engine-*')/'python'),str(repo('brileta-*')),str(repo('emergent-rpg-*')/'src'),str(repo('one-sim-*')/'sim'),str(repo('age-of-scribes-*')),str(repo('Adventure-*'))]
+        sys.path[:0]=[str(source(self.sources,'Caerness-*')),str(source(self.sources,'Aevum-*')/'src'),
+            str(source(self.sources,'Maxim-*')/'src'),str(source(self.sources,'popsim-*')/'src'),
+            str(source(self.sources,'one-sim-*')/'sim')]
         from engine import belief,ecology,simulation
         from aevum.character.decision import score_self_directed_action
         from aevum.axiom.resolution import apply_awake_need_drift
         from maxim.decisions.nac import NAc,Valence
+        self.api=N(belief=belief,ecology=ecology,simulation=simulation,score_self_directed_action=score_self_directed_action,
+            apply_awake_need_drift=apply_awake_need_drift,NAc=NAc,Valence=Valence)
+        if exploration:self.enable_exploration()
+
+    def enable_exploration(self):
+        """Load optional navigation/cartography providers only for exploration."""
+        if hasattr(self,'maps'):return
+        def repo(q):return source(self.sources,q)
+        sys.path[:0]=[str(repo('loom-engine-*')/'python'),str(repo('brileta-*')),
+            str(repo('emergent-rpg-*')/'src'),str(repo('age-of-scribes-*')),str(repo('Adventure-*'))]
         from popsim.planning import travel
         from loom_engine.ruleset_ast import evaluate_action,make_context
         from brileta.util.pathfinding import _astar
@@ -122,7 +133,9 @@ class Loop:
         from onesim.perception import split
         from rumor_engine import Rumor
         import items
-        self.api=N(**locals())
+        self.api.__dict__.update(travel=travel,evaluate_action=evaluate_action,make_context=make_context,_astar=_astar,
+            build_demo_world=build_demo_world,Fact=Fact,FactInferenceRule=FactInferenceRule,MysteryGraph=MysteryGraph,
+            split=split,Rumor=Rumor,items=items)
         self.maps=load_cartography_api(repo('Adventure-*'),filename='upstream Adventure',insert_path=False)
         self.object_codes=object_codes_from_source((repo('autonomous_world-*')/'game/settings.py').read_text())
     def witness_account(self,original,**parameters):
@@ -137,6 +150,7 @@ class Loop:
     def worker(self,mode,v):
         return run_worker(self.sources,mode,v)
     def init(self,c,source=142,recipient=645):
+        self.enable_exploration()
         c.executescript(SCHEMA)
         if row(c,'select 1 from explore_clock'): return val(c,'select site from explore_sites')
         parent=actor_location(c,source)
@@ -219,6 +233,7 @@ class Loop:
     score_action = CharacterOperations.score_action
 
     def run(self,c,run,source,recipient,site,skill=100,dc=1,target=0,close=False,rest=False,defer=False):
+        self.enable_exploration()
         req=dict(source=source,recipient=recipient,site=site,skill=skill,dc=dc,target=target,close=close,rest=rest)
         if defer:req['defer']=True
         old=row(c,'select request,result from explore_runs where id=?',(run,))
@@ -257,6 +272,7 @@ class Loop:
         return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
 
     def verify_objective(self,c,run,source,recipient,site,oid,dc,close,rest,stage,finish):
+        self.enable_exploration()
         obj=row(c,'select actor,claim,status,payload from explore_objectives where id=?',(oid,))
         if obj is None or obj[0]!=recipient or obj[2]!='pending':
             raise ValueError('Expected pending objective for this investigator')
