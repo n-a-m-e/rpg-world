@@ -384,7 +384,8 @@ class Scheduler(Loop,InstructionOperations):
         request={'action':kind,'action_type':'family_duty' if kind=='family' else kind,
             'action_data':{'satisfies':{'family_responsibility':40}} if kind=='family' else {}}
         with contextlib.redirect_stdout(io.StringIO()):
-            result=self.resolve_action({'day':tick//48,'hour':tick%48/2},mind,request)
+             # Aevum accepts whole hours; only its duration is projected.
+            result=self.resolve_action({'day':tick//48,'hour':tick%48//2},mind,request)
         duration=result['duration_hours']*2
         if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
         return int(duration)
