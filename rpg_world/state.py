@@ -240,6 +240,7 @@ def checkpointed_tick(c, advance):
             raise ValueError("Expected exactly one simulation tick")
         if val(c,"SELECT current_day FROM world_state WHERE id=1")!=after//48:
             raise ValueError("Native and campaign clocks disagree")
+        install_world_clock(c,after)
         assert_database_integrity(c)
         c.commit()
     except BaseException:

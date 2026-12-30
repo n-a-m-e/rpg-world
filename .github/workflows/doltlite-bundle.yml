@@ -38,6 +38,18 @@ jobs:
                   c.execute("UPDATE explore_clock SET tick=1")
               _,second=checkpointed_tick(c,advance)
               advanced=digest(c)
+              def invalid(c):
+                  c.execute("UPDATE actor SET health=0")
+                  c.execute("UPDATE explore_clock SET tick=3")
+              try:
+                  checkpointed_tick(c,invalid)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Invalid tick accepted")
+              assert digest(c)==advanced
+              assert c.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]=="2000-01-01 00:30:00"
+              assert world_tick_commit(c,1)==second
               assert first != second
               assert world_tick_commit(c,0)==first
               assert world_tick_commit(c,1)==second
