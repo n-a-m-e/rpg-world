@@ -9,7 +9,7 @@ from unittest.mock import patch
 from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
 from .environment import Loop
 from .upstream import source
-from .state import advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
+from .state import install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install
 
 SCHEMA="""
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
@@ -64,7 +64,7 @@ class Scheduler(Loop):
         for actor,p,h in c.execute('select actor,memory,sha256 from explore_memory'):
             assert sha(p)==h
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
-        if not isinstance(n,int) or n<0:raise ValueError('Invalid time advance')
+        if type(n) is not int or n<0:raise ValueError('Invalid time advance')
         old=self.clock(c);new=old+n
         assert self.sim.current_day(c)==old//48
         # Every crossing invokes the native full-world day scheduler once. No shadow calendar.
@@ -72,6 +72,7 @@ class Scheduler(Loop):
             if row(c,'select 1 from explore_position'):raise ValueError('Midnight while interior movement active; split activity at boundary')
             events=advance_native_day(self.sim,c,day)
             c.execute('insert into sched_clock_events values(?,?,?)',(day*48,day,len(events)))
+        install_world_clock(c,new)
         c.execute('update explore_clock set tick=?',(new,))
         advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor)
         c.execute('update sched_roster set observed_tick=?',(new,))

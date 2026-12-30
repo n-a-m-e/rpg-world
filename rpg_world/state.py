@@ -44,6 +44,7 @@ def advance_subday_clock(c, elapsed, *, expected_tick=None):
     end = tick + elapsed
     if end // 48 != day:
         raise ValueError('Day boundary requires full campaign scheduler; no silent clock divergence.')
+    install_world_clock(c, end)
     c.execute('update explore_clock set tick=?', (end,))
     return end
 
