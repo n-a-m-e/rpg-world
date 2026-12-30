@@ -882,11 +882,26 @@ class Scheduler(Loop,InstructionOperations):
             c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,start,dump(decision),dump(receipt)))
             c.execute('update sched_instructions set consumed_action=? where id=?',(action,execution))
 
-    def inherit_collective_activity(self,c,cohort,actor):
+    def inherit_subset_execution(self,c,cohort,actor,state):
+        self.refresh_collective_instructions(c)
+        tick=self.clock(c)
+        for instruction in state.get('completed_instructions',[]):
+            execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
+            if execution is None:continue
+            action='subset-receipt:'+dump([instruction,actor])
+            decision=dict(instruction=execution,collective_origin=instruction,inherited=True)
+            c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,tick,dump(decision),dump({'outcome':{'status':'completed','inherited':True}})))
+            c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
+        activity=state.get('activity')
+        if not activity or activity['kind']!='sleep' or activity['due_tick']<=tick:return
+        self.inherit_collective_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
+
+    def inherit_collective_activity(self,c,cohort,actor,activity=None):
         """Transfer an already elapsed anonymous sleep without replaying its effects."""
         if not schema_installed(c,'sched_activities'):return
         tick=self.clock(c)
-        activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_activities
+        if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):return
+        if activity is None:activity=row(c,"""select started_tick,due_tick,kind,instruction from sched_activities
             where cohort=? and status='running' and kind='sleep' and started_tick<=? and due_tick>? order by started_tick desc limit 1""",(cohort,tick,tick))
         if activity is None:return
         start,due,kind,instruction=activity

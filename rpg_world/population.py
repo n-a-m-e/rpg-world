@@ -517,4 +517,5 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         store_execution_subsets(c,cohort,survivors,tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     scheduler.refresh_roster(c)
+    if partition is not None:scheduler.inherit_subset_execution(c,cohort,actor,selected)
     return actor
