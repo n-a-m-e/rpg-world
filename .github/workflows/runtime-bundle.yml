@@ -187,8 +187,8 @@ jobs:
               if name=="autonomous-world":
                   deps=(root/"configuration/locks/autonomous-world-probe.txt").read_text().splitlines()
               elif name=="playing-god":
-                  # The dream probe imports the headless core, not the UI.
-                  deps=[]
+                  # The headless social graph imports NetworkX.
+                  deps=["networkx"]
               elif name=="meditrader":
                   # D1 simulation adapter uses NumPy, not the presentation stack.
                   deps=["numpy==2.3.5"]
