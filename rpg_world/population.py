@@ -356,6 +356,23 @@ def store_execution_subsets(c,cohort,states,tick):
     store_physiological_subsets(c,cohort,merge_execution_subsets(states),tick)
 
 
+def feed_execution_subsets(states,portions,recover):
+    """Allocate scarce food without discarding activity or instruction state."""
+    states=merge_execution_subsets(states)
+    if type(portions) is not int or not 0<=portions<=sum(n for n,_ in states):
+        raise ValueError('Invalid execution subset food allocation')
+    result=[]
+    for count,state in sorted(states,key=lambda pair:(-pair[1]['needs'].get('hunger',0),dump(pair[1]))):
+        fed=min(count,portions)
+        portions-=fed
+        if count>fed:result.append((count-fed,state))
+        if fed:
+            updated=json.loads(dump(state))
+            recover(updated['needs'])
+            result.append((fed,updated))
+    return merge_execution_subsets(result)
+
+
 def merge_execution_subsets(states):
     """Canonical counted execution states; merge only complete equivalence.
 
