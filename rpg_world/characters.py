@@ -499,7 +499,7 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     if skip_actor is not None:skips.add(skip_actor)
     if sleep_actor is not None:sleepers.add(sleep_actor)
     if schema_installed(c,'sched_actor_detail'):
-        rows=c.execute("""select m.actor,m.payload,d.need_state from explore_minds m
+        rows=c.execute("""select m.actor,case when d.need_state is null then m.payload end,d.need_state from explore_minds m
             left join sched_actor_detail d on d.actor=m.actor order by m.actor""").fetchall()
     else:rows=[(*r,None) for r in c.execute('select actor,payload from explore_minds order by actor')]
     batches={}
@@ -515,7 +515,6 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
         if state is not None:
             # The representation was already split from the actor's other
             # payload fields. A state can diverge if sleep/rates differ.
-            if 'needs' in json.loads(raw):raise ValueError('Duplicate authoritative physiological state')
             batches.setdefault((state,sleeping,configured,scale),[]).append(actor)
         else:
             character=json.loads(raw)
@@ -526,7 +525,7 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     for (state,sleeping,configured,scale),actors in batches.items():
         character={'needs':shared_needs(c,state)}
         integrate(character,sleeping,configured,scale)
-        move_need_members(c,actors,character['needs'])
+        move_need_members(c,actors,character['needs'],previous_state=state)
 
 
 def apply_daily_need_cycle(character,awake,sleep,*,awake_hours,sleep_hours):

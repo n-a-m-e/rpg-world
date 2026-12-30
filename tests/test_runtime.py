@@ -1044,6 +1044,41 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(val(c,'select count(*) from sched_need_states'),0)
             c.execute('release before_modes')
 
+    def test_large_identified_aggregate_splits_and_merges_without_individual_drift_calls(self):
+        from rpg_world.state import actor_detail,validate_detail_storage
+        scheduler=runtime.InstructionOperations()
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                create table explore_clock(tick integer);insert into explore_clock values(16);
+                create table explore_minds(actor integer primary key,payload text);
+            """)
+            c.execute('begin immediate')
+            size=1000
+            c.executemany("insert into actors values(?,'character','active')",[(a,) for a in range(1,size+1)])
+            c.executemany('insert into explore_minds values(?,?)',[
+                (a,dump({'needs':{'hunger':20.0,'fatigue':80.0},'traits':{'identity':a}}))
+                for a in range(1,size+1)])
+            for a in range(1,size+1):scheduler.set_detail(c,a,'aggregate')
+            self.assertEqual(val(c,'select count(*) from sched_need_states'),1)
+            self.assertEqual(val(c,'select count(*) from sched_need_values'),2)
+            self.assertEqual(actor_detail(c,1)['physiology_members'],size)
+            def drift(ch,hours):ch['needs']['hunger']+=2*hours
+            awake=Mock(side_effect=drift)
+            advance_actor_minds(c,1,awake)
+            self.assertEqual(awake.call_count,1)
+            self.assertEqual(actor_mind(c,1)['needs']['hunger'],21.0)
+            scheduler.set_detail(c,1,'detailed')
+            self.assertEqual(actor_detail(c,2)['physiology_members'],size-1)
+            awake.reset_mock()
+            advance_actor_minds(c,1,awake)
+            self.assertEqual(awake.call_count,2)
+            scheduler.set_detail(c,1,'aggregate')
+            self.assertEqual(actor_detail(c,2)['physiology_members'],size)
+            self.assertEqual(actor_mind(c,1),{'needs':{'hunger':22.0,'fatigue':80.0},'traits':{'identity':1}})
+            self.assertEqual(actor_mind(c,size)['traits'],{'identity':size})
+            validate_detail_storage(c)
+
     def test_concurrent_frontier_sleep_and_idle_replay(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.sim=N(current_day=lambda c:scheduler.clock(c)//48)

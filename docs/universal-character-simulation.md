@@ -147,8 +147,11 @@ addresses a pre-existing **known** background identity, resolves it
 through the native resolver, and submits the ordinary instruction in the
 same transaction. Repeated resolution returns the same actor. This is a
 causal/admin entry point, not a global census exposed through perception.
-The pinned PERSONECO01 direct resolver emits an invalid adolescent
-life-stage value for ages 13–17; those direct resolutions fail closed.
+The pinned PERSONECO01 direct resolver emits an invalid adolescent life-stage value for ages 13–17.
+For those profiles, the native POPBACK-to-latent ladder now preserves the
+pre-existing name, birth, sex, location and cultivation facts before using
+the native youth-compatible materializer. Sampled identities without a richer
+person profile also use that native latent ladder.
 
 ### Anonymous ecological populations
 
@@ -190,22 +193,68 @@ Setup commands (on the installed scheduler layer):
 * Actor-relative `choices`, `outcomes`, `instruct --actor ID` and normal
   rollback continue to use the resulting native actor ID.
 
-### Attention and scheduling limits
+### Reversible identified simulation detail
 
-Native reviews and the native resolution controller retain their due-day
-cadence and demotion hysteresis. Free configured actors make decisions
-normally. A running sleep needs only the cheap physical hunger guard
-before expanding expensive feasible food candidates; at maximum hunger
-it re-evaluates on each frontier. Travel and activity duration are
-persistent. Dead actors no longer accumulate specialist need drift.
-The SQL activity scheduler enforces at most one running specialist
-activity per actor. The fixed half-hour checkpoints are still recorded
-and need changes are still integrated each tick; no unproven lazy
-integration of Aevum's needs or skip of user rollback points is introduced.
-Full demotion of an individualized specialist mind into a statistical
-population and back (while maintaining its continuous life) is not
-implemented. A resolved person remains a durable identity even when the
-native resolution controller lowers its review tier.
+The ecological and human population owners are not joined by a second
+life simulation. When an individual is resolved to a native actor, its
+identity stays materialized even when its execution detail is reduced.
+A named actor is never returned to anonymous demographic mortality.
+The native cohort census reports anonymous, identified aggregate, and
+identified detailed counts without changing the native total.
+
+`sched_actor_detail` records a character's explicit or automatic execution
+policy and its current physiological representation. This is distinct from
+Caerness's native significance/review resolution: the native review tier,
+due time, life and hazard exposure are **not** rewritten on an execution
+representation transition. All living native character IDs may request
+the policy, regardless of their origin or subtype.
+
+For configured minds, detailed quantities are owned by the existing
+Aevum actor payload; when aggregate, the exact needs are removed from
+that payload and held once in the relational, content-addressed
+`sched_need_states` / `sched_need_values` tables. Each member references
+one shared state, with no duplicate authoritative needs. Each scalar
+is encoded losslessly as numeric text to preserve the original integer
+or floating-point representation and exact hash. Full mind projections
+are reconstructed by the same actor-relative accessor. Other facts
+(personality, history, relationships, current activity, possessions,
+goals, knowledge and memory) remain in their existing authoritative
+actor-specific stores.
+
+A due need event runs the pinned Aevum kernel once per group of equal
+physiology, enabled-need set, elapsed time and sleep/awake rate. Entire
+co-moving groups update as a set; only divergent members split, and
+equivalent members can merge again. Actor-specific learning, resource
+contention, decisions and activity completion keep their normal ordered
+execution. Per-actor effects therefore copy on write; no character shares
+another's inventory, beliefs or personality through aggregation.
+
+Use the active scheduler layer with:
+
+* `set-detail aggregate --actor ID`: reduce processing representation.
+* `set-detail detailed --actor ID`: reconstruct the individual's full
+  physiological state without changing the time or active activity.
+* `set-detail auto --actor ID`: return to deterministic adaptive selection.
+  Automatic mode promotes while an eligible one-time instruction is
+  pending or the current hunger need is urgent; it otherwise aggregates.
+  Native-only actors retain their native significance/cadence.
+* `detail-view --actor ID`: inspect the administrative representation
+  and number of identified actors sharing the physiological state.
+* `set-detail POLICY --background PARTITION UID` or
+  `set-detail POLICY --group COHORT ORDINAL`: use the same policy API,
+  resolving a previously anonymous or sampled identity atomically when
+  required.
+
+Only explicitly configured biological providers supply specialist needs
+and activities. A native-only actor can change policy and retains its
+native individual review and aggregate domain processes, but requesting
+detailed representation does not invent an unconfigured physiological
+model. The actor is not a second simulation object. Mode transitions,
+group memberships and scalar quantities are all in the DoltLite state.
+No fixed-tick checkpoint is skipped; aggregate need evolution is exact
+for the pinned Aevum kernels, not a statistical approximation. General
+group-level decision selection is not batched because private knowledge,
+available resources, and other actor-specific inputs may differ.
 
 ## Qualification evidence and scope
 
@@ -268,7 +317,8 @@ review. No production human mind or inventory is invented for them.
   events. Configured cohorts are not evidence that native animals hunt.
 * Native craft occupation, interruptible multi-stage exploration, and
   conversion/removal of the remaining synchronous step/run path.
-* Actual integrated full-population deterministic replay, plus wider
+* Native-only actor biological enrollment, ecological resource coupling,
+  and actual integrated full-population detailed workload replay, plus wider
   coverage of specialist environments, learning, interaction and contention.
 
 The shared frontier deliberately fails closed on unconverted exploration

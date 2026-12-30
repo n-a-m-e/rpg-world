@@ -10,7 +10,7 @@ from .characters import CharacterOperations, advance_actor_minds, read_actor_mem
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups
-from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record
+from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage
 
 SCHEMA="""
 create table if not exists sched_biology(
@@ -610,6 +610,9 @@ class Scheduler(Loop,InstructionOperations):
             c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':initial_needs,
                 'traits':{},'activity_preferences':{},'recent_actions':[]})))
         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
+        d=detail_record(c,actor)
+        if d and d[1]=='aggregate' and d[2] is None:
+            transition_detail(c,actor,'aggregate',policy=d[0],reason='configured physiology available')
 
     def bind_account(self,c,actor,enterprise,food_good):
         """Link an existing native account without granting cash or inventory."""
@@ -623,6 +626,7 @@ class Scheduler(Loop,InstructionOperations):
 
     def check(self,c):
         integrity(c);tick=self.clock(c)
+        validate_detail_storage(c)
         assert tick//48==self.sim.current_day(c)
         assert all(t==tick for t, in c.execute('select observed_tick from sched_roster'))
         assert not c.execute('select 1 from sched_accounts a join civilian_enterprises e on e.id=a.enterprise where e.owner_actor_id<>a.actor or e.cash<0').fetchall()

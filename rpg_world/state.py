@@ -76,18 +76,41 @@ def prune_need_states(c,keys):
             c.execute('delete from sched_need_states where id=?',(key,))
 
 
-def move_need_members(c,actors,needs):
-    """Copy-on-write for any set of equivalent actors; no actor advances twice."""
+def move_need_members(c,actors,needs,*,previous_state=None):
+    """Copy-on-write; move a complete unchanged-membership batch in one SQL update."""
     actors=sorted(set(actors))
     if not actors:return
-    previous=[]
-    for actor in actors:
-        d=detail_record(c,actor)
-        if d is None or d[1]!='aggregate':raise ValueError('Physiological member is not aggregate')
-        previous.append(d[2])
+    if previous_state is not None:
+        current=[a for a, in c.execute('select actor from sched_actor_detail where need_state=? order by actor',(previous_state,))]
+        if not set(actors).issubset(current):raise ValueError('Aggregate member changed before its due event')
+        previous=[previous_state]
+    else:
+        previous=[]
+        for actor in actors:
+            d=detail_record(c,actor)
+            if d is None or d[1]!='aggregate':raise ValueError('Physiological member is not aggregate')
+            previous.append(d[2])
     key=intern_needs(c,needs)
-    c.executemany('update sched_actor_detail set need_state=? where actor=?',[(key,a) for a in actors])
+    if previous_state is not None and current==actors:
+        if key!=previous_state:
+            c.execute('update sched_actor_detail set need_state=? where need_state=?',(key,previous_state))
+    elif not all(k==key for k in previous):
+        c.executemany('update sched_actor_detail set need_state=? where actor=?',[(key,a) for a in actors])
     prune_need_states(c,previous)
+
+
+def validate_detail_storage(c):
+    """No orphaned or duplicated physiological facts in a committed frontier."""
+    if not schema_installed(c,'sched_actor_detail'):return
+    if row(c,"""select id from sched_need_states s where not exists(
+            select 1 from sched_actor_detail d where d.need_state=s.id) limit 1"""):
+        raise ValueError('Orphaned aggregate physiology')
+    if row(c,"""select d.actor from sched_actor_detail d left join explore_minds m on m.actor=d.actor
+        where (d.need_state is not null and (m.actor is null or json_extract(m.payload,'$.needs') is not null))
+           or (d.mode='aggregate' and d.need_state is null and m.actor is not null) limit 1"""):
+        raise ValueError('Inconsistent aggregate physiology ownership')
+    for key, in c.execute('select id from sched_need_states order by id'):
+        shared_needs(c,key)
 
 
 def actor_mind_payload(c, actor):
