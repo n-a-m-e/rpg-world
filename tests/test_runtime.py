@@ -908,6 +908,40 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('update explore_clock set tick=41');scheduler.register_action(c,'c',142,12)
             self.assertEqual(digest(c),after)
 
+    def test_concurrent_frontier_sleep_and_idle_replay(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.sim=N(current_day=lambda c:scheduler.clock(c)//48)
+        scheduler.api=N(apply_awake_need_drift=lambda mind,hours:mind['needs'].__setitem__('fatigue',mind['needs']['fatigue']+hours))
+        scheduler.sleep=lambda mind,hours:mind['needs'].__setitem__('fatigue',mind['needs']['fatigue']-hours)
+        scheduler.check=lambda c:None
+        scheduler.decide=lambda c,a:{'selected':'sleep' if a==1 else 'idle','scores':{'sleep':10,'idle':-100}}
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
+                insert into actors values(1,'character','active',7),(2,'character','active',7);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(1,'{"needs":{"fatigue":20}}'),(2,'{"needs":{"fatigue":20}}');
+                insert into sched_roster values(2,40),(1,40);
+                insert into sched_config values(1,1,'fixture');
+            """)
+            before=digest(c)
+            def run():
+                for _ in range(4):scheduler.simulate_tick(c)
+                self.assertEqual(scheduler.clock(c),44)
+                self.assertEqual(tuple(c.execute("select started_tick,finished_tick from sched_activities where actor=1").fetchone()),(40,44))
+                self.assertEqual(val(c,"select count(*) from sched_activities where actor=2 and status='completed'"),4)
+                self.assertEqual(actor_mind(c,1)['needs']['fatigue'],18)
+                self.assertEqual(actor_mind(c,2)['needs']['fatigue'],22)
+            c.execute('savepoint replay')
+            run();first=digest(c)
+            c.execute('rollback to replay')
+            self.assertEqual(digest(c),before)
+            run();self.assertEqual(digest(c),first)
+            c.execute('release replay')
+
     def test_instruction_lifecycle_and_universal_native_identity(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
@@ -949,6 +983,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);insert into actors values(645,'character','active');
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
                 create table explore_minds(actor integer,payload text);

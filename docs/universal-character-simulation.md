@@ -39,9 +39,7 @@ Example: `instruct rest-request --actor ID --choice native:hold:current_commitme
 Use `--kind prefer` or `--kind avoid` for persistent behaviour, `--delay N`
 for time-based activation, and `cancel-instruction ID --actor ID` to cancel.
 These are action-key preferences/restrictions, not semantic goals or spatial
-constraints. Exact location restrictions, urgent need interruption, completing
-instructions only when a long-running activity genuinely finishes, and
-integrating the legacy direct specialist choice interface remain future work.
+constraints. Exact location restrictions, general semantic goals and urgent need interruption remain future work. Explicit specialist `step --choice` requests are submitted as one-tick instructions rather than bypassing conflict resolution.
 
 ## Next scheduling milestone
 
@@ -56,3 +54,28 @@ Aevum currently owns only fixture mind snapshots; determine biological needs
 from actual actor capabilities before enrolling other species. No claim of
 universal concurrency, species support or a seven-day settlement constraint
 is made by this milestone.
+
+## Fixed-tick frontier (initial conversion)
+
+`advance` through the checkpointed CLI now calls the shared frontier once per
+half-hour. Free specialist-roster actors are evaluated in actor-ID order, and
+each receives a persisted activity with an authoritative start and due tick.
+All sleep activities recover for the same elapsed interval while other minds
+receive awake drift. Idle finishes in one tick, sleep in the prior calibrated
+four ticks, and meals reserve elapsed time per planner recipe. Meal settlement
+runs the existing native-commerce/Questless conservation handler atomically at
+completion, after revalidating its plan and supplier against current balances.
+Simultaneous completions settle in actor-ID order. Changed plans or native
+location/death interrupts terminate without falsely marking the instruction
+consumed. Completion receipts and the activity rows live in the same versioned
+database. A failed tick is rolled back by the existing checkpoint transaction.
+
+The old synchronous action handlers are not yet all converted; the frontier
+explicitly rejects an unconverted selection instead of inventing an idle
+activity. The old direct step path cannot run while a frontier activity is
+active. This is not a completed universal scheduler: family/exploration,
+work, supply and social handlers must be split into durable stages and
+integrated with their layer-specific refresh and narration logic. The
+specialist roster and human-centric mind initialization are still calibrated
+fixtures, not universal registration. Native actor reviews continue on the
+native daily timeline while specialist activities use the half-hour frontier.

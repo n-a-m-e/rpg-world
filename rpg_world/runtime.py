@@ -27,6 +27,14 @@ create table if not exists sched_instructions(
     check(cancelled_tick is null or cancelled_tick>=issued_tick),
     check(consumed_action is null or consumed_decision is null));
 create index if not exists sched_instruction_actor on sched_instructions(actor,priority desc,issued_tick,id);
+create table if not exists sched_activities(
+    action text primary key references sched_actions(id), actor integer not null references actors(id),
+    kind text not null check(kind in ('idle','sleep','meal')),
+    started_tick integer not null, due_tick integer not null,
+    start_location integer, status text not null check(status in ('running','completed','interrupted','invalidated')),
+    finished_tick integer, unique(actor,started_tick),
+    check(due_tick>started_tick),
+    check((status='running' and finished_tick is null) or (status<>'running' and finished_tick>=started_tick)));
 create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
 create table if not exists sched_learning(action text primary key references sched_actions(id),actor integer references actors(id),signature text,prediction real,memory_hash text);
@@ -159,9 +167,60 @@ class Scheduler(Loop):
             raise ValueError("Invalid time advance")
         commits=[]
         for _ in range(n):
-            _,commit=checkpointed_tick(c,lambda db:self.advance(db,1))
+            _,commit=checkpointed_tick(c,self.simulate_tick)
             commits.append(commit)
         return commits
+
+    def simulate_tick(self,c):
+        """Start free actors' converted activities, then move one shared frontier.
+
+        Unsupported handlers fail closed until converted to persistent stages;
+        falling back to idle would silently fabricate behaviour. The caller
+        must own a transaction (checkpointed_tick does).
+        """
+        if not c.in_transaction:raise ValueError('Simulation tick requires a transaction')
+        tick=self.clock(c)
+        for actor, in c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
+                where a.status not in ('dead','deceased') and not exists
+                (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
+                order by r.actor""").fetchall():
+            action=f'frontier:{tick}:{actor}'
+            actor,d,_,selected=self.register_action(c,action,actor,12)
+            if selected=='sleep':duration=4
+            elif selected=='idle':duration=1
+            elif selected=='meal':duration=len(d['meal']['steps'])
+            else:raise ValueError(f'Activity {selected} has not been converted to frontier scheduling')
+            c.execute("""insert into sched_activities
+                (action,actor,kind,started_tick,due_tick,start_location,status)
+                values(?,?,?,?,?,?,'running')""",(action,actor,selected,tick,tick+duration,actor_location(c,actor)))
+        # Exactly one elapsed half-hour, irrespective of the number of actors.
+        self.advance(c,1)
+        now=self.clock(c)
+        for activity in c.execute("""select action,actor,kind,started_tick,due_tick,start_location
+                from sched_activities where status='running' order by actor,action""").fetchall():
+            action,actor,kind,start,due,location=activity
+            current=actor_location(c,actor)
+            alive=row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,))
+            if not alive or current!=location:
+                outcome={'status':'interrupted','reason':'death or native location changed'}
+            elif now<due:
+                continue
+            elif kind=='meal':
+                # Revalidate at completion; earlier actors' committed resource
+                # allocations take precedence in the deterministic actor order.
+                d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
+                fresh=self.decide(c,actor)
+                if fresh.get('meal')!=d.get('meal') or fresh.get('meal_seller')!=d.get('meal_seller'):
+                    outcome={'status':'invalidated','reason':'meal plan changed before completion'}
+                else:
+                    outcome=self.meal(c,action,actor,fresh,advance_clock=False)
+            else:
+                outcome={'status':'completed'}
+            status=outcome['status'];outcome['duration']=now-start
+            c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
+            self.complete_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
+                tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
+        self.check(c)
 
     def advance(self,c,n,sleep_actor=None,skip_actor=None):
         if type(n) is not int or n<0:raise ValueError('Invalid time advance')
@@ -176,7 +235,9 @@ class Scheduler(Loop):
             c.execute('insert into sched_clock_events values(?,?,?)',(day*48,day,len(events)))
         install_world_clock(c,new)
         c.execute('update explore_clock set tick=?',(new,))
-        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor)
+        sleep_actors={a for a, in c.execute("""select actor from sched_activities
+            where status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
+        advance_actor_minds(c,n,self.api.apply_awake_need_drift,sleep=self.sleep,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors)
         c.execute('update sched_roster set observed_tick=?',(new,))
     def accounts(self,c):
         from .economy import AccountOperations
@@ -231,7 +292,7 @@ class Scheduler(Loop):
         return dict(actor=actor,tick=tick,location=loc,mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey)
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
-    def meal(self,c,action,actor,decision):
+    def meal(self,c,action,actor,decision,*,advance_clock=True):
         acc=self.accounts(c);me=acc[actor];loc=decision['location'];seller,view,plan=self.meal_view(c,actor,acc)
         assert plan==decision['meal'] and seller==decision['meal_seller']
         ledger=self.Ledger();A=self.Asset
@@ -283,7 +344,7 @@ class Scheduler(Loop):
                 key=f'food:{a}';econ.holdings[key]=dict(id=key,owner=str(a),resource='food',quantity=v['food'],location=str(v['location']),carrier=None)
                 assert self.available(econ,key)==v['food']
             line.append(dict(recipe=kind,tick=tick,balances=current,forecast_food=state['food'],forecast_cash=state['cash'],native_contract=contract,external_supplier=ext))
-            self.advance(c,1)
+            if advance_clock:self.advance(c,1)
         assert ledger.total(A.COIN)==start_coin and ledger.total(A.FOOD)==start_food-1
         from .economy import write_action_economy_journal
         write_action_economy_journal(c,action,ledger)
@@ -313,6 +374,7 @@ class Scheduler(Loop):
             if actor is not None and old[0]!=actor:raise ValueError('conflicting duplicate actor')
             if json.loads(old[1]).get('dc')!=dc:raise ValueError('conflicting duplicate DC')
             if json.loads(old[1]).get('requested_choice')!=choice:raise ValueError('conflicting duplicate choice')
+            if old[2] is None:raise ValueError('Action is still in progress')
             return json.loads(old[2])
         return None
 
@@ -372,9 +434,16 @@ class Scheduler(Loop):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=self.decide(c,actor);d['dc']=dc;tick=self.clock(c);selected=d['selected']
+        def supported(key):
+            return (key in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel')
+                    or key.startswith(('verify:','survey:','work:','social:','news:exchange:')))
         instruction=None
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
+            if not supported(choice):raise ValueError(f'No action handler for {choice}')
+            # Explicit step selection is only syntactic sugar for a durable
+            # one-tick request, subject to the same conflict rules as any actor.
+            self.instruct(c,f'step:{action}',actor,choice,1)
             d['requested_choice']=choice
         if 'scores' in d:
             allowed,request=instruction_selection(c,actor,tick,d['scores'])
@@ -382,25 +451,24 @@ class Scheduler(Loop):
                 id,selected,kind=request
                 d['instruction']=id
                 if kind=='once':instruction=id
-            elif choice is not None and choice in allowed:
-                selected=choice
             elif selected not in allowed:
                 selected=best_scored_action({key:d['scores'][key] for key in allowed})
             d['selected']=selected
-        if selected not in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel') and not selected.startswith(('verify:','survey:','work:','social:','news:exchange:')):
-            raise ValueError(f'No action handler for {selected}')
+        if not supported(selected):raise ValueError(f'No action handler for {selected}')
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
         if instruction is not None:c.execute('update sched_instructions set consumed_action=? where id=?',(action,instruction))
         return actor,d,tick,selected
 
     def complete_action(self,c,action,result):
         c.execute('update sched_actions set result=? where id=?',(dump(result),action))
-        if result.get('outcome',{}).get('status') in ('replan_next_day','invalidated'):
+        if result.get('outcome',{}).get('status') in ('replan_next_day','invalidated','interrupted'):
             c.execute('update sched_instructions set consumed_action=null where consumed_action=?',(action,))
 
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         receipt=self.action_receipt(c,action,actor,dc,choice=choice)
         if receipt is not None:return receipt
+        if row(c,"select 1 from sched_activities where status='running'"):
+            raise ValueError('Finish the active world frontier before executing an unconverted synchronous action')
         actor,d,tick,selected=self.register_action(c,action,actor,dc,choice=choice)
         length=6 if selected=='family' else 2 if selected=='meal' or (selected.startswith('verify:') or selected.startswith('survey:')) else 1
         # Plan/review boundary: don't execute an activity with old-day preconditions across midnight.
@@ -507,7 +575,8 @@ def daily_meal_probe(scheduler, base, db, actor):
 def scheduler_summary(scheduler,c):
     return {'digest':digest(c),'tick':scheduler.clock(c),'day':scheduler.sim.current_day(c),
             'accounts':scheduler.accounts(c),'actions':[json.loads(r[0]) for r in c.execute(
-                'select result from sched_actions order by tick_before,id')]}
+                'select result from sched_actions where result is not null order by tick_before,id')],
+            'activities':[dict(r) for r in c.execute('select * from sched_activities order by started_tick,actor')]}
 
 
 def scheduler_cli(argv, factories, *, default_layer):
