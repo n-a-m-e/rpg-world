@@ -299,6 +299,27 @@ def partition_physiology(states, portions, recover):
     return [(count,json.loads(key)) for key,count in sorted(result.items())]
 
 
+def extract_physiological_member(states,ordinal=1):
+    """Remove one member from a canonical counted partition.
+
+    Ordinal is relative to the current anonymous partition, not a native
+    actor identifier. Return an independent needs record and survivors.
+    """
+    if type(ordinal) is not int or ordinal<1:raise ValueError('Positive subset ordinal required')
+    states=partition_physiology(states,0,lambda needs:None)
+    if ordinal>sum(n for n,_ in states):raise ValueError('Subset ordinal exceeds anonymous population')
+    survivors=[]
+    selected=None
+    for count,needs in states:
+        if selected is None and ordinal<=count:
+            selected=json.loads(dump(needs))
+            count-=1
+        elif selected is None:
+            ordinal-=count
+        if count:survivors.append((count,needs))
+    return selected,survivors
+
+
 def reconcile_physiological_subsets(states,births,deaths,newborn_needs):
     """Distribute native demographic deltas without introducing mortality draws.
 
