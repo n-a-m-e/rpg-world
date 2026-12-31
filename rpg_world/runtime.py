@@ -1176,6 +1176,17 @@ class Scheduler(Loop,InstructionOperations):
         if kind.startswith('eat:'):return consume(int(kind.split(':',1)[1]))
         return None
 
+    def settle_activity_effect(self,kind,consume,specialist=None):
+        """One effect dispatcher for singleton and batched participants.
+
+        Adapters supply resource access; unsupported batch effects must not
+        silently succeed. Specialist effects currently require a native actor.
+        """
+        outcome=self.complete_basic_activity(kind,consume)
+        if outcome is not None:return outcome
+        if specialist is None:raise ValueError(f'Activity requires native actor settlement: {kind}')
+        return specialist()
+
     def finish_subset_activity(self,c,cohort,tick,count,state):
         """Complete one contiguous identity span using the shared activity handlers."""
         activity=state.get('activity')
@@ -1186,8 +1197,7 @@ class Scheduler(Loop,InstructionOperations):
             food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
             portions=min(count,food['portions']) if food else 0
             return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
-        outcome=self.complete_basic_activity(completed['kind'],consume)
-        if outcome is None:raise ValueError(f"Unsupported counted completion {completed['kind']}")
+        outcome=self.settle_activity_effect(completed['kind'],consume)
         portions=outcome.get('food_consumed',0)
         remainder=[]
         if portions:
@@ -1250,15 +1260,20 @@ class Scheduler(Loop,InstructionOperations):
             outcome={'status':'interrupted','reason':'death, native travel or native location changed'}
         elif phase=='running':
             return
-        elif phase=='completed':
-            outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,now-start))
         else:
-            # Revalidate at completion; earlier actors' committed allocations
-            # take precedence in deterministic actor order.
             d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
-            fresh=capability_decision(c,actor,self.decide(c,actor))
-            fresh['selected']=kind
-            outcome=self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
+            def consume(item):
+                if d.get('collective_cohort') is not None:
+                    return self.consume_inherited_food(c,action,actor,d['collective_cohort'],item,now-start)
+                fresh=capability_decision(c,actor,self.decide(c,actor))
+                if kind not in fresh['scores']:
+                    return {'status':'invalidated','reason':'activity no longer feasible'}
+                return self.consume_possession(c,action,actor,item,now-start)
+            def specialist():
+                fresh=capability_decision(c,actor,self.decide(c,actor))
+                fresh['selected']=kind
+                return self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
+            outcome=self.settle_activity_effect(kind,consume,specialist)
         status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
         outcome['duration']=now-start
         c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
