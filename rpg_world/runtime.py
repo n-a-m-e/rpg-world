@@ -156,6 +156,20 @@ def choose_frontier_activity(decision, allowed, request):
     return selected,None,False
 
 
+def frontier_activity(kind,tick,duration,instruction=None,instruction_kind=None):
+    """Canonical running activity fields, independent of storage representation."""
+    if type(tick) is not int or type(duration) is not int or duration<=0:
+        raise ValueError('Activity requires a positive whole-tick duration')
+    return dict(kind=kind,started_tick=tick,due_tick=tick+duration,
+                instruction=instruction,instruction_kind=instruction_kind)
+
+
+def instruction_cancelled(c,instruction,tick):
+    return instruction is not None and row(c,"""select 1 from sched_instructions
+        where id=? and (cancelled_tick<=? or interrupted_tick<=?)""",
+        (instruction,tick,tick)) is not None
+
+
 def activity_earns_receipt(status):
     """Interrupted or invalidated work never consumes a one-shot instruction."""
     return status not in ('replan_next_day','invalidated','interrupted')
@@ -1093,7 +1107,7 @@ class Scheduler(Loop,InstructionOperations):
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:return state
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
-        return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction,instruction_kind=mode))
+        return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode))
 
     def finish_subset_activities(self,c,cohort,tick):
         states,frontier=load_execution_subsets(c,cohort)
@@ -1131,8 +1145,7 @@ class Scheduler(Loop,InstructionOperations):
             activity=state.get('activity')
             if activity:
                 instruction=activity.get('instruction')
-                cancelled=instruction is not None and row(c,"""select 1 from sched_instructions
-                    where id=? and (cancelled_tick<=? or interrupted_tick<=?)""",(instruction,tick,tick))
+                cancelled=instruction_cancelled(c,instruction,tick)
                 reason=activity_interruption(activity['kind'],cancelled=bool(cancelled),
                     hunger=state['needs'].get('hunger',0),
                     food_feasible=lambda:bool(self.collective_food_candidates(c,cohort)))
@@ -1188,9 +1201,8 @@ class Scheduler(Loop,InstructionOperations):
                 from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
                 where x.status='running' order by x.actor""").fetchall():
-            cancelled=row(c,"""select 1 from sched_actions a join sched_instructions i
-                on i.id=json_extract(a.decision,'$.instruction')
-                where a.id=? and (i.cancelled_tick<=? or i.interrupted_tick<=?)""",(action,tick,tick))
+            instruction=val(c,"select json_extract(decision,'$.instruction') from sched_actions where id=?",(action,))
+            cancelled=instruction_cancelled(c,instruction,tick)
             reason=activity_interruption(kind,alive=bool(alive),cancelled=bool(cancelled),travel=bool(travel),hunger=hunger,
                 food_feasible=lambda:actor in urgent_food and urgent_choice(capability_decision(c,actor,self.decide(c,actor))))
             if reason:
@@ -1222,9 +1234,10 @@ class Scheduler(Loop,InstructionOperations):
                 continue
             c.execute('delete from sched_reconsider where actor=?',(actor,))
             duration=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
+            activity=frontier_activity(selected,tick,duration,d.get('instruction'))
             c.execute("""insert into sched_activities
                 (action,actor,kind,started_tick,due_tick,start_location,status)
-                values(?,?,?,?,?,?,'running')""",(action,actor,selected,tick,tick+duration,actor_location(c,actor)))
+                values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
         # Exactly one elapsed half-hour, irrespective of the number of actors.
         self.advance(c,1)
         now=self.clock(c)
