@@ -496,6 +496,9 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     import json
     sleepers=set(sleep_actors)
     skips=set(skip_actors)
+    if schema_installed(c,'sched_group_identities'):
+        # A materialised counted member still belongs to its counted frontier.
+        skips.update(actor for actor, in c.execute("select actor from sched_group_identities where execution_owner='counted' and retired=0 and actor is not null"))
     if skip_actor is not None:skips.add(skip_actor)
     if sleep_actor is not None:sleepers.add(sleep_actor)
     if schema_installed(c,'sched_actor_detail'):

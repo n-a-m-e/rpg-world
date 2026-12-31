@@ -1522,6 +1522,34 @@ class SchedulerMigrationTest(unittest.TestCase):
             scheduler.refresh_roster(c)
             self.assertEqual(val(c,'select count(*) from sched_roster'),3)
 
+    def test_counted_owner_is_excluded_from_individual_physiology_and_roster(self):
+        from rpg_world.population import GROUP_SCHEMA
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+GROUP_SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+                create table explore_minds(actor integer primary key,payload text);
+                insert into sched_group_identities(cohort,uid,actor) values(7,1,1);
+            """)
+            for actor in (1,2):
+                c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':{'hunger':20},'traits':{'identity':actor}})))
+            scheduler.refresh_roster(c)
+            self.assertEqual(c.execute('select actor from sched_roster').fetchall(),[(2,)])
+            def drift(mind,hours):mind['needs']['hunger']+=hours*2
+            awake=Mock(side_effect=drift)
+            advance_actor_minds(c,2,awake)
+            self.assertEqual(awake.call_count,1)
+            self.assertEqual(actor_mind(c,1)['needs']['hunger'],20)
+            self.assertEqual(actor_mind(c,2)['needs']['hunger'],22)
+            c.execute("update sched_group_identities set execution_owner='individual' where cohort=7 and uid=1")
+            scheduler.refresh_roster(c)
+            self.assertEqual(c.execute('select actor from sched_roster order by actor').fetchall(),[(1,),(2,)])
+            advance_actor_minds(c,2,awake)
+            self.assertEqual(actor_mind(c,1)['needs']['hunger'],22)
+            self.assertEqual(actor_mind(c,2)['needs']['hunger'],24)
+
     def test_stay_constraint_uses_native_location_hierarchy_and_interrupts(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
