@@ -101,7 +101,7 @@ def leave_interior(runtime,c,actor,site,parent,path,ticks):
     runtime.move(c,actor,site,path)
     runtime.api.ecology._move_subject(c,'actor',actor,parent)
     c.execute('delete from explore_position where actor=?',(actor,))
-    runtime.advance(c,ticks)
+    if ticks:runtime.advance(c,ticks)
 
 
 class Loop:
@@ -232,9 +232,12 @@ class Loop:
     memory = CharacterOperations.memory
     score_action = CharacterOperations.score_action
 
-    def run(self,c,run,source,recipient,site,skill=100,dc=1,target=0,close=False,rest=False,defer=False):
+    def run(self,c,run,source,recipient,site,skill=100,dc=1,target=0,close=False,rest=False,defer=False,*,advance_clock=True):
         req=dict(source=source,recipient=recipient,site=site,skill=skill,dc=dc,target=target,close=close,rest=rest)
         if defer:req['defer']=True
+        if not advance_clock:
+            if not defer:raise ValueError('Clock-free survey must defer verification')
+            req['advance_clock']=False
         old=row(c,'select request,result from explore_runs where id=?',(run,))
         if old:
             if old[0]!=dump(req):raise ValueError('Run identity reused with different parameters')
@@ -256,7 +259,7 @@ class Loop:
         mid,xy=self.map(run,source,target,observed[target]['coords'],skill,'firsthand')
         c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(mid,run,source,site,target,'firsthand',dump(xy),skill,None))
         stage('Adventure: firsthand cartography',dict(map=mid,coordinates=xy))
-        leave_interior(self,c,source,site,parent,back,2)
+        leave_interior(self,c,source,site,parent,back,2 if advance_clock else 0)
         from .information import transmit_map_report,reconstruct_received_map
         rid,claim,br,confidence,prev=transmit_map_report(self,c,run,mid,source,recipient)
         stage('Age of Scribes: transmission',dict(report=rid,confidence=confidence,previous_learning=prev))

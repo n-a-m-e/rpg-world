@@ -1137,6 +1137,7 @@ class Scheduler(Loop,InstructionOperations):
         if kind in ('sleep','family'):return duration_for(kind)
         if kind.startswith(('eat:','eat-stock:')):return duration_for('eat')
         if kind in ('idle','market:bid','market:delivery','aid:collect','travel:cancel') or kind.startswith(('work:','social:','news:exchange:')):return 1
+        if kind.startswith('survey:'):return 2
         if kind=='meal':return len(decision['meal']['steps'])
         raise ValueError(f'Activity {kind} has not been converted to frontier scheduling')
 
@@ -1194,6 +1195,10 @@ class Scheduler(Loop,InstructionOperations):
         """Native actor adapter for non-basic activity settlement."""
         if kind not in fresh['scores']:
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
+        elif kind.startswith('survey:'):
+            plan=fresh['surveys'][kind]
+            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=False)
+            if outcome['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
         elif kind=='meal':
             if not same_meal_intention(d,fresh):
                 outcome={'status':'invalidated','reason':'meal plan changed before completion'}
