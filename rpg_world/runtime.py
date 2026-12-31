@@ -1333,6 +1333,8 @@ class Scheduler(Loop,InstructionOperations):
                 fresh['selected']=kind
                 return self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
             outcome=self.settle_activity_effect(kind,consume,specialist)
+            if self.clock(c)!=now:
+                raise ValueError('Activity settlement must not advance the shared world clock')
         status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
         outcome['duration']=now-start
         c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
