@@ -99,6 +99,12 @@ def qualify_implicit_identities(c,scheduler,day):
         apply_background_identity_demography(c,partition,1,1)
         newborn_uid=last+1
         assert not background_uid_alive(c,partition,first)
+        from rpg_world.population import unresolved_implicit_identity_intervals
+        implicit=unresolved_implicit_identity_intervals(c,partition)
+        assert implicit==[(first+1,newborn_uid)],implicit
+        assert sum(hi-lo+1 for lo,hi in implicit)==128
+        assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
+        assert val(c,'select state_sha256 from background_population_partitions where id=?',(partition,))==sample_state
         ages={u:(day-_implicit_birth_facts(seed,u,day,'opening')[0])//365 for u in range(first+1,last+1)}
         adult=next(u for u,a in ages.items() if 18<=a<60)
         youth=next(u for u,a in ages.items() if 13<=a<18)
@@ -108,6 +114,10 @@ def qualify_implicit_identities(c,scheduler,day):
         for identity,a in enrolled.items():
             assert row(c,'select 1 from sched_roster where actor=?',(a,))
             assert tuple(row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(a,)))==('background',*identity)
+        remaining=unresolved_implicit_identity_intervals(c,partition)
+        assert sum(hi-lo+1 for lo,hi in remaining)==126
+        assert not any(lo<=uid<=hi for lo,hi in remaining for uid in (adult,youth,first))
+        assert any(lo<=newborn_uid<=hi for lo,hi in remaining)
         before_repeat=digest(c)
         assert scheduler.enrol_background_batch(c,list(reversed(list(enrolled))))==enrolled
         assert digest(c)==before_repeat
