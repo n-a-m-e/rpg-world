@@ -1254,6 +1254,65 @@ class Scheduler(Loop,InstructionOperations):
             if key[0]==0:self.finish_subset_activities(c,participant,now)
             else:self.settle_frontier_actor(c,participant,now)
 
+    def interrupt_frontier_actor(self,c,tick,participant,urgent_food):
+        action,actor,start,kind,travel,hunger,alive=participant
+        instruction=val(c,"select json_extract(decision,'$.instruction') from sched_actions where id=?",(action,))
+        cancelled=instruction_cancelled(c,instruction,tick)
+        reason=activity_interruption(kind,alive=bool(alive),cancelled=bool(cancelled),travel=bool(travel),hunger=hunger,
+            food_feasible=lambda:actor in urgent_food and urgent_choice(capability_decision(c,actor,self.decide(c,actor))))
+        if reason:
+            c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
+            self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=tick,
+                native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':reason,'duration':tick-start},
+                needs=actor_mind(c,actor)['needs']))
+
+    def schedule_frontier_actor(self,c,tick,actor,universal):
+        if active_native_travel(c,actor):
+            # Native ecology owns direction, duration and progress. Do not
+            # create one idle receipt per transit tick. A cancellation
+            # instruction can still use the common activity entry point.
+            _,request=instruction_selection(c,actor,tick,{'travel:cancel'})
+            if request is None:return
+        action=f'frontier:{tick}:{actor}'
+        actor,d,_,selected=self.register_action(c,action,actor,12,defer_idle=universal)
+        if selected=='idle' and universal and not d.get('instruction'):
+            c.execute('insert into sched_reconsider values(?,?) on conflict(actor) do update set due_tick=excluded.due_tick',(actor,tick+4))
+            return
+        c.execute('delete from sched_reconsider where actor=?',(actor,))
+        duration=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
+        activity=frontier_activity(selected,tick,duration,d.get('instruction'))
+        c.execute("""insert into sched_activities
+            (action,actor,kind,started_tick,due_tick,start_location,status)
+            values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
+
+    def schedule_activity_frontier(self,c,tick):
+        self.start_collective_activities(c,tick)
+        synchronize_detail(c,tick)
+        if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
+            enforce_stay_constraints(c,tick)
+        self.prepare_frontier(c)
+        travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
+        urgent_food=urgent_food_access(c)
+        running=c.execute(f"""select x.action,x.actor,x.started_tick,x.kind,
+                {travel_sql},coalesce(cast(n.number_text as real),json_extract(m.payload,'$.needs.hunger'),0),
+                a.status not in ('dead','deceased','historical')
+                from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
+                left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
+                where x.status='running' order by x.actor""").fetchall()
+        for participant in running:self.interrupt_frontier_actor(c,tick,participant,urgent_food)
+        universal=row(c,"select 1 from sched_biology where id='native/unknown'") is not None
+        # A no-action decision schedules its next bounded attention event; new
+        # direct instructions bypass that delay. Physiological drift continues.
+        free=c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
+                left join sched_reconsider q on q.actor=r.actor
+                where a.status not in ('dead','deceased','historical') and (q.due_tick is null or q.due_tick<=? or exists(
+                    select 1 from sched_instructions i where i.actor=r.actor and i.kind in ('once','prefer','avoid')
+                    and i.choice not like 'native:%' and i.activates_tick<=? and (i.expires_tick is null or i.expires_tick>?)
+                    and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null)) and not exists
+                (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
+                order by r.actor""",(tick,tick,tick)).fetchall()
+        for actor, in free:self.schedule_frontier_actor(c,tick,actor,universal)
+
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
 
@@ -1265,56 +1324,7 @@ class Scheduler(Loop,InstructionOperations):
         tick=self.clock(c)
         self.refresh_roster(c)
         self.refresh_collective_instructions(c)
-        self.start_collective_activities(c,tick)
-        synchronize_detail(c,tick)
-        if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
-            enforce_stay_constraints(c,tick)
-        self.prepare_frontier(c)
-        travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
-        urgent_food=urgent_food_access(c)
-        for action,actor,start,kind,travel,hunger,alive in c.execute(f"""select x.action,x.actor,x.started_tick,x.kind,
-                {travel_sql},coalesce(cast(n.number_text as real),json_extract(m.payload,'$.needs.hunger'),0),
-                a.status not in ('dead','deceased','historical')
-                from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
-                left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
-                where x.status='running' order by x.actor""").fetchall():
-            instruction=val(c,"select json_extract(decision,'$.instruction') from sched_actions where id=?",(action,))
-            cancelled=instruction_cancelled(c,instruction,tick)
-            reason=activity_interruption(kind,alive=bool(alive),cancelled=bool(cancelled),travel=bool(travel),hunger=hunger,
-                food_feasible=lambda:actor in urgent_food and urgent_choice(capability_decision(c,actor,self.decide(c,actor))))
-            if reason:
-                c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
-                self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=tick,
-                    native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':reason,'duration':tick-start},
-                    needs=actor_mind(c,actor)['needs']))
-        universal=row(c,"select 1 from sched_biology where id='native/unknown'") is not None
-        # A no-action decision schedules its next bounded attention event; new
-        # direct instructions bypass that delay. Physiological drift continues.
-        for actor, in c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
-                left join sched_reconsider q on q.actor=r.actor
-                where a.status not in ('dead','deceased','historical') and (q.due_tick is null or q.due_tick<=? or exists(
-                    select 1 from sched_instructions i where i.actor=r.actor and i.kind in ('once','prefer','avoid')
-                    and i.choice not like 'native:%' and i.activates_tick<=? and (i.expires_tick is null or i.expires_tick>?)
-                    and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null)) and not exists
-                (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
-                order by r.actor""",(tick,tick,tick)).fetchall():
-            if active_native_travel(c,actor):
-                # Native ecology owns direction, duration and progress. Do not
-                # create one idle receipt per transit tick. A cancellation
-                # instruction can still use the common activity entry point.
-                _,request=instruction_selection(c,actor,tick,{'travel:cancel'})
-                if request is None:continue
-            action=f'frontier:{tick}:{actor}'
-            actor,d,_,selected=self.register_action(c,action,actor,12,defer_idle=universal)
-            if selected=='idle' and universal and not d.get('instruction'):
-                c.execute('insert into sched_reconsider values(?,?) on conflict(actor) do update set due_tick=excluded.due_tick',(actor,tick+4))
-                continue
-            c.execute('delete from sched_reconsider where actor=?',(actor,))
-            duration=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
-            activity=frontier_activity(selected,tick,duration,d.get('instruction'))
-            c.execute("""insert into sched_activities
-                (action,actor,kind,started_tick,due_tick,start_location,status)
-                values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
+        self.schedule_activity_frontier(c,tick)
         # Exactly one elapsed half-hour, irrespective of the number of actors.
         self.advance(c,1,settle_actors=True)
         self.close_frontier(c)
