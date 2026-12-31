@@ -54,7 +54,8 @@ def qualify_opening_census(c):
 def qualify_native_singleton_latent(c,scheduler,day):
     from engine.resolution_controller import _materialize_latent_person
     from rpg_world.population import (native_singleton_latent_participants,
-        reconcile_native_identities,verify_native_identity_links)
+        reconcile_native_identities,verify_native_identity_links,latent_population_attribution,
+        _source_geography,_source_at_location)
     opening=digest(c)
     def run():
         c.execute('savepoint native_singleton_qualification')
@@ -66,6 +67,15 @@ def qualify_native_singleton_latent(c,scheduler,day):
                 (location,'{"name":"Singleton qualification","age":30}',day,day)).lastrowid
             identity=('latent',0,((latent,latent),),latent)
             assert identity in native_singleton_latent_participants(c)
+            before_attribution=digest(c)
+            attribution=next(r for r in latent_population_attribution(c) if r['latent']==latent)
+            sources,parents=_source_geography(c)
+            source=_source_at_location(location,sources,parents)
+            assert attribution['source_candidate']==source
+            assert attribution['classification']==('geographic_candidate' if source is not None else 'geography_unresolved')
+            assert attribution['count']==1 and attribution['location']==location
+            assert attribution['cohort'] is None and not attribution['background_links']
+            assert digest(c)==before_attribution
             record=c.execute('select * from latent_entities where id=?',(latent,)).fetchone()
             actor=_materialize_latent_person(c,record,day,100.0,{})
             assert actor is not None
@@ -74,6 +84,9 @@ def qualify_native_singleton_latent(c,scheduler,day):
             assert tuple(c.execute('select origin,partition_id,uid from sched_native_identities where actor=?',
                 (actor,)).fetchone())==('latent',0,latent)
             assert identity not in native_singleton_latent_participants(c)
+            after_attribution=digest(c)
+            assert all(r['latent']!=latent for r in latent_population_attribution(c))
+            assert digest(c)==after_attribution
             assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
             verify_native_identity_links(c)
             settled=digest(c)
