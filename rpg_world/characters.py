@@ -506,6 +506,12 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
             left join sched_actor_detail d on d.actor=m.actor order by m.actor""").fetchall()
     else:rows=[(*r,None) for r in c.execute('select actor,payload from explore_minds order by actor')]
     batches={}
+    wake=[]
+    thresholds=dict(c.execute('select a.actor,b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model')) if schema_installed(c,'sched_actor_biology') and schema_installed(c,'simulation_profiles') else {}
+    def crossed(before,after,actors):
+        for actor in actors:
+            if actor not in thresholds:continue
+            if any(before.get(k,0)<limit<=after.get(k,0) for k,limit in (('hunger',15),('hunger',100),('fatigue',thresholds[actor]))):wake.append(actor)
     integrated={}
     def integrate(character,sleeping,configured,scale):
         # Exact physiological inputs share a result regardless of detail mode.
@@ -528,15 +534,20 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
             batches.setdefault((state,sleeping,configured,scale),[]).append(actor)
         else:
             character=json.loads(raw)
+            before=character['needs']
             integrate(character,sleeping,configured,scale)
+            crossed(before,character['needs'],[actor])
             persist_actor_mind(c,actor,character)
     # Groups are created in first actor-ID order and each membership is
     # captured before any updates. No newly moved member can be advanced twice.
     for (state,sleeping,configured,scale),actors in batches.items():
         character={'needs':shared_needs(c,state)}
+        before=character['needs']
         integrate(character,sleeping,configured,scale)
+        crossed(before,character['needs'],actors)
         move_need_members(c,actors,character['needs'],previous_state=state)
 
+    return wake
 
 def apply_daily_need_cycle(character,awake,sleep,*,awake_hours,sleep_hours):
     """Apply elapsed awake and sleep intervals to a character projection."""

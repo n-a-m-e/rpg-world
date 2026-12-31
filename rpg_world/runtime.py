@@ -1528,7 +1528,9 @@ class Scheduler(Loop,InstructionOperations):
         dead={a for a, in c.execute("select id from actors where status in ('dead','deceased','historical') order by id")}
         # Disposable frontier-local kernel results shared by every representation.
         awake_kernel,sleep_kernel=frontier_physiology_kernels(self.api.apply_awake_need_drift,self.sleep)
-        advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
+        wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
+        if wake:
+            c.executemany('update simulation_profiles set next_review_day=min(next_review_day,?) where actor_id=?',((new//48+1,actor) for actor in wake))
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
             if settle_actors:
