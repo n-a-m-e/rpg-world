@@ -833,7 +833,7 @@ def advance_group_needs(c,before,after,awake,sleep):
         store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in transformed],after)
 
 
-def resolve_group_member(scheduler,c,cohort,ordinal):
+def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None):
     """Reveal one anonymous member, then retain its native actor identity.
 
     UIDs are allocated at population creation or birth, never at resolution.
@@ -882,5 +882,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in survivors],tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     scheduler.refresh_roster(c)
-    if partition is not None:scheduler.inherit_subset_execution(c,cohort,actor,selected)
+    if partition is not None:
+        if deferred_inheritance is None:scheduler.inherit_subset_execution(c,cohort,actor,selected)
+        else:deferred_inheritance.append((cohort,actor,selected))
     return actor

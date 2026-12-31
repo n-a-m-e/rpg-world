@@ -956,7 +956,7 @@ class Scheduler(Loop,InstructionOperations):
             members=c.execute("""select uid from sched_group_identities
                 where cohort=? and retired=0 and execution_owner='counted'
                 order by uid""",(cohort,)).fetchall()
-            actors=[]
+            actors=[];inheritance=[]
             # Validate the immutable opening frontier once, before native extraction.
             from .population import load_identified_group_execution
             states,_=load_identified_group_execution(c,cohort)
@@ -969,13 +969,15 @@ class Scheduler(Loop,InstructionOperations):
                 activity=state.get('activity')
                 if activity and activity['due_tick']>self.clock(c) and activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
                     raise ValueError('Cannot expand unsupported running activity')
-                actor=resolve_group_member(self,c,cohort,uid)
+                actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance)
                 owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
                 if owner is None or owner[0]!='individual':
                     raise ValueError('Native execution fallback did not transfer identity')
                 self.set_detail(c,actor,'aggregate')
                 actors.append(actor)
             self.refresh_collective_instructions(c)
+            for group,actor,state in inheritance:
+                self.inherit_subset_execution(c,group,actor,state,refresh=False)
         except BaseException:
             c.execute('rollback to expand_population_execution')
             c.execute('release expand_population_execution')
@@ -988,8 +990,8 @@ class Scheduler(Loop,InstructionOperations):
         self.refresh_collective_instructions(c)
         return actor
 
-    def inherit_subset_execution(self,c,cohort,actor,state):
-        self.refresh_collective_instructions(c)
+    def inherit_subset_execution(self,c,cohort,actor,state,*,refresh=True):
+        if refresh:self.refresh_collective_instructions(c)
         tick=self.clock(c)
         for instruction in state.get('completed_instructions',[]):
             execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
