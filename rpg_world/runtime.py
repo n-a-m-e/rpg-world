@@ -953,6 +953,8 @@ class Scheduler(Loop,InstructionOperations):
         if not c.in_transaction:raise ValueError('Population expansion requires a transaction')
         c.execute('savepoint expand_population_execution')
         try:
+            from .population import reconcile_group_deaths
+            reconcile_group_deaths(c,self.clock(c)//48)
             members=c.execute("""select uid from sched_group_identities
                 where cohort=? and retired=0 and execution_owner='counted'
                 order by uid""",(cohort,)).fetchall()

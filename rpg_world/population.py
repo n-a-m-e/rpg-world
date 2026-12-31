@@ -852,7 +852,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,
             raise ValueError('Group identity is deceased')
         return old[0]
     tick=val(c,'select tick from explore_clock')
-    reconcile_group_deaths(c,tick//48)
+    if opening_state is None:reconcile_group_deaths(c,tick//48)
     view=group_view(c,cohort)
     if view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
     identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
