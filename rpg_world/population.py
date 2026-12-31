@@ -860,8 +860,6 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None)
     if identity['actor'] is not None:return identity['actor']
     partition=None
     if schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
-        states,frontier=load_execution_subsets(c,cohort)
-        if frontier!=tick:raise ValueError('Resolution requires current subset physiology')
         identified,identity_tick=load_identified_group_execution(c,cohort)
         if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
         partition=extract_identified_execution_member(identified,ordinal)
@@ -880,7 +878,6 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None)
         selected,survivors=partition
         initial=selected['needs']
         store_identified_group_execution(c,cohort,survivors,tick)
-        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in survivors],tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     if deferred_inheritance is None:scheduler.refresh_roster(c)
     if partition is not None:
