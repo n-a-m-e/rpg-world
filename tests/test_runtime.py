@@ -1215,7 +1215,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     advance_execution_subsets([(count,st)],40,48,awake,sleep))
                 store_identified_group_execution(c,7,advanced,48)
                 c.execute('update explore_clock set tick=48')
-                scheduler.finish_subset_activities(c,7,48)
+                scheduler.settle_activity_frontier(c,48,include_actors=False)
                 self.assertEqual(state(1)['completed_instructions'],['collective'])
                 self.assertNotIn('activity',state(1))
                 self.assertNotIn('completed_instructions',state(2))
@@ -1232,6 +1232,65 @@ class SchedulerMigrationTest(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 c.execute("""insert into sched_instructions(id,actor,cohort,choice,kind,priority,issued_tick,activates_tick)
                     values('invalid',7,7,'sleep','once',0,0,0)""")
+
+    def test_activity_settlement_orders_counted_and_individual_by_permanent_uid(self):
+        from rpg_world.population import store_identified_group_execution,load_identified_group_execution
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.sim=N(current_day=lambda c:1)
+        scheduler.recovery={'consume':('eat',40)}
+        scheduler.decide=lambda c,actor:{'selected':'idle','scores':{'idle':0}}
+        scheduler.learn=lambda *args:None
+        def reward(c,actor,need,amount,*args):
+            mind=actor_mind(c,actor)
+            mind['needs'][need]-=amount
+            persist_actor_mind(c,actor,mind)
+        scheduler.reward_need=reward
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
+                insert into actors values(81,'character','active',4),(95,'character','active',4);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                insert into cohorts values(7,'fixture',4,3,'active');
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+                insert into cohort_memberships values(7,81,'member');
+                create table explore_minds(actor integer primary key,payload text);
+                create table possessions(id integer primary key,name text,quantity integer,holder_actor_id integer,status text,item_type text);
+                insert into possessions values(5,'ration',2,95,'held','food');
+                insert into sched_biology values('fixture',1,1,1,70);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,96,0,0);
+                insert into sched_group_identities(cohort,uid,actor,execution_owner) values(7,1,null,'counted'),(7,2,81,'individual'),(7,3,null,'counted');
+                insert into sched_native_identities values(81,'cohort',7,2);
+                insert into sched_collective_food_access(cohort,item,owner) values(7,5,95);
+                insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status) values('meal',81,'eat:5',40,48,4,'running');
+            """)
+            c.execute('insert into explore_minds values(?,?)',(81,dump({'needs':{'hunger':80}})))
+            c.execute('insert into sched_actions values(?,?,?,?,null)',('meal',81,40,dump(dict(collective_cohort=7))))
+            state={'needs':{'hunger':80},'activity':runtime.frontier_activity('eat:5',40,8,'collective','once')}
+            store_identified_group_execution(c,7,[([(1,1),(3,3)],state)],48)
+            c.execute('savepoint before_food')
+            def execute():
+                scheduler.settle_activity_frontier(c,48)
+                subsets,tick=load_identified_group_execution(c,7)
+                states={uid:st for intervals,st in subsets for first,last in intervals for uid in range(first,last+1)}
+                self.assertEqual(tick,48)
+                self.assertEqual(states[1]['needs']['hunger'],40)
+                self.assertEqual(states[1]['completed_instructions'],['collective'])
+                self.assertEqual(actor_mind(c,81)['needs']['hunger'],40)
+                self.assertEqual(val(c,"select status from sched_activities where action='meal'"),'completed')
+                self.assertEqual(states[3]['needs']['hunger'],80)
+                self.assertNotIn('completed_instructions',states[3])
+                self.assertEqual(val(c,'select quantity from possessions where id=5'),0)
+                return digest(c)
+            expected=execute()
+            c.execute('rollback to before_food')
+            self.assertEqual(execute(),expected)
+            c.execute('rollback to before_food')
+            c.execute('update possessions set quantity=1 where id=5')
+            outcomes=scheduler.finish_subset_activity(c,7,48,2,json.loads(dump(state)))
+            self.assertEqual([(n,s['needs']['hunger']) for n,s in outcomes],[(1,40),(1,80)])
+            self.assertEqual(outcomes[0][1]['completed_instructions'],['collective'])
+            self.assertNotIn('completed_instructions',outcomes[1][1])
 
     def test_character_instruction_replay_and_expiry(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)

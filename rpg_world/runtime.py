@@ -1174,36 +1174,29 @@ class Scheduler(Loop,InstructionOperations):
         if kind.startswith('eat:'):return consume(int(kind.split(':',1)[1]))
         return None
 
-    def finish_subset_activities(self,c,cohort,tick):
-        from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets
-        states,frontier=load_identified_group_execution(c,cohort)
-        if frontier!=tick:raise ValueError('Subset completion frontier mismatch')
-        def transition(count,state):
-            updated=[]
-            activity=state.get('activity')
-            if activity is not None and frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)!='running':
-                completed=state.pop('activity')
-                def consume(item):
-                    food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
-                    portions=min(count,food['portions']) if food else 0
-                    return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
-                outcome=self.complete_basic_activity(completed['kind'],consume)
-                if outcome is None:
-                    raise ValueError(f"Unsupported counted completion {completed['kind']}")
-                status=outcome['status']
-                portions=outcome.get('food_consumed',0)
-                if portions:
-                    if portions<count:
-                        updated.append((count-portions,json.loads(dump(state))))
-                        count=portions
-                    state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
-                if activity_earns_receipt(status) and completed.get('instruction_kind')=='once':
-                    state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
-            updated.append((count,state))
-            return updated
-        updated=transform_identified_execution_subsets(states,transition)
-        store_identified_group_execution(c,cohort,updated,tick)
-
+    def finish_subset_activity(self,c,cohort,tick,count,state):
+        """Complete one contiguous identity span using the shared activity handlers."""
+        activity=state.get('activity')
+        if activity is None or frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)=='running':
+            return [(count,state)]
+        completed=state.pop('activity')
+        def consume(item):
+            food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
+            portions=min(count,food['portions']) if food else 0
+            return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
+        outcome=self.complete_basic_activity(completed['kind'],consume)
+        if outcome is None:raise ValueError(f"Unsupported counted completion {completed['kind']}")
+        portions=outcome.get('food_consumed',0)
+        remainder=[]
+        if portions:
+            if portions<count:
+                remainder=[(count-portions,json.loads(dump(state)))]
+                count=portions
+            state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
+        if activity_earns_receipt(outcome['status']) and completed.get('instruction_kind')=='once':
+            state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
+        # Lowest permanent identities receive scarce portions first.
+        return [(count,state)]+remainder
 
     def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold):
         from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets
@@ -1271,18 +1264,46 @@ class Scheduler(Loop,InstructionOperations):
             tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
 
     def settle_activity_frontier(self,c,now,*,include_actors=True):
-        travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
-        actors=c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
-                a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql}
-                from sched_activities x join actors a on a.id=x.actor where x.status='running'
-                and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
-                     or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
-        pending=[((1,activity[1],activity[0]),activity) for activity in actors] if include_actors else []
+        from .population import load_identified_group_execution,store_identified_group_execution,transform_identified_execution_subsets
+        pending=[]
+        groups={}
+        if include_actors:
+            travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
+            actors=c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
+                    a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql}
+                    from sched_activities x join actors a on a.id=x.actor where x.status='running'
+                    and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
+                         or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
+            has_identities=schema_installed(c,'sched_native_identities')
+            for activity in actors:
+                actor=activity[1]
+                identity=row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(actor,)) if has_identities else None
+                key=tuple(identity) if identity is not None else ('native',0,actor)
+                pending.append(((*key,activity[0]),'actor',activity))
         if schema_installed(c,'sched_group_execution_membership'):
-            pending.extend(((0,cohort,''),cohort) for cohort, in c.execute('select distinct cohort from sched_group_execution_membership order by cohort').fetchall())
-        for key,participant in sorted(pending,key=lambda entry:entry[0]):
-            if key[0]==0:self.finish_subset_activities(c,participant,now)
-            else:self.settle_frontier_actor(c,participant,now)
+            for cohort, in c.execute('select distinct cohort from sched_group_execution_membership order by cohort').fetchall():
+                states,frontier=load_identified_group_execution(c,cohort)
+                if frontier!=now:raise ValueError('Subset completion frontier mismatch')
+                groups[cohort]=[]
+                due=False
+                for intervals,state in states:
+                    activity=state.get('activity')
+                    for first,last in intervals:
+                        if activity is not None and activity['due_tick']<=now:
+                            pending.append((('cohort',cohort,first,''),'subset',(cohort,first,last,state)))
+                            due=True
+                        else:groups[cohort].append(([(first,last)],state))
+                if not due:del groups[cohort]
+        # One ordered frontier, independent of materialisation or state sharing.
+        for key,kind,participant in sorted(pending,key=lambda entry:entry[0]):
+            if kind=='actor':self.settle_frontier_actor(c,participant,now)
+            else:
+                cohort,first,last,state=participant
+                result=transform_identified_execution_subsets([([(first,last)],state)],
+                    lambda count,value:self.finish_subset_activity(c,cohort,now,count,value))
+                groups[cohort].extend(result)
+        for cohort,states in groups.items():
+            store_identified_group_execution(c,cohort,states,now)
 
     def interrupt_frontier_actor(self,c,tick,participant,urgent_food):
         action,actor,start,kind,travel,hunger,alive=participant
