@@ -454,6 +454,23 @@ def apply_background_identity_demography(c,partition,births,deaths):
     if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
+def native_singleton_latent_participants(c):
+    """Inventory unlinked singleton latent people without materialising them.
+
+    Population overlap with background reservoirs is not yet reconciled.
+    """
+    if not schema_installed(c,'latent_entities'):return []
+    if not schema_installed(c,'background_population_identity_links'):
+        raise ValueError('Cannot establish unlinked latent identity ownership')
+    return [('latent',0,((latent,latent),),latent)
+        for latent, in c.execute("""select e.id from latent_entities e
+            where e.latent_kind='person' and e.count_estimate=1 and e.status='latent'
+            and e.crystallized_entity_id is null
+            and not exists(select 1 from background_population_identity_links l
+                where l.latent_entity_id=e.id)
+            order by e.id""")]
+
+
 def latent_background_participants(c):
     """Read native latent ownership as (origin, partition, intervals, latent_id).
 
@@ -1282,7 +1299,7 @@ def validate_execution_ownership(participants):
                 raise ValueError('Compressed execution participant cannot have an individual handle')
         else:
             raise ValueError('Unknown execution participant representation')
-        if representation in ('background','latent') and participant.origin!='background':
+        if (representation=='background' and participant.origin!='background') or (representation=='latent' and participant.origin not in ('background','latent')):
             raise ValueError('Invalid background execution participant origin')
         if representation=='counted' and participant.origin!='cohort':
             raise ValueError('Invalid counted execution participant origin')
