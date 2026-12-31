@@ -156,6 +156,11 @@ def choose_frontier_activity(decision, allowed, request):
     return selected,None,False
 
 
+def activity_earns_receipt(status):
+    """Interrupted or invalidated work never consumes a one-shot instruction."""
+    return status not in ('replan_next_day','invalidated','interrupted')
+
+
 def frontier_completion_status(kind,start,due,now,*,alive=True,location_unchanged=True,travel=False):
     """Shared temporal completion gate, before resource settlement."""
     if not alive or not location_unchanged or (kind!='travel:cancel' and travel):
@@ -1098,18 +1103,21 @@ class Scheduler(Loop,InstructionOperations):
             activity=state.get('activity')
             if activity is not None and frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)!='running':
                 completed=state.pop('activity')
-                success=True
+                status='completed'
                 if completed['kind'].startswith('eat:'):
                     item=int(completed['kind'].split(':',1)[1])
                     food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
                     portions=min(count,food['portions']) if food else 0
-                    success=bool(portions and self.debit_food_possession(c,item,food['owner'],portions) is not None)
-                    if success:
+                    outcome=self.settle_food_possession(c,item,food['owner'] if food else None,portions)
+                    status=outcome['status']
+                    if status=='completed':
                         if portions<count:
                             updated.append((count-portions,json.loads(dump(state))))
                             count=portions
                         state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
-                if success and completed.get('instruction_kind')=='once':
+                elif completed['kind'] not in ('sleep','idle'):
+                    raise ValueError(f"Unsupported counted completion {completed['kind']}")
+                if activity_earns_receipt(status) and completed.get('instruction_kind')=='once':
                     state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
             updated.append((count,state))
         store_execution_subsets(c,cohort,updated,tick)
@@ -1415,13 +1423,19 @@ class Scheduler(Loop,InstructionOperations):
         if changed.rowcount!=1:raise ValueError('Native possession changed during consumption')
         return food[0]
 
+    def settle_food_possession(self,c,item,owner,portions):
+        """Settle the same native food transaction for one or many participants."""
+        food=self.debit_food_possession(c,item,owner,portions) if portions else None
+        if food is None:return {'status':'invalidated','reason':'food is no longer held or edible'}
+        return {'status':'completed','possession':item,'food':food,'food_consumed':portions}
+
     def consume_possession(self,c,action,actor,item,duration):
         """Eat one portion of held native food without inventing an enterprise."""
-        food=self.debit_food_possession(c,item,actor,1)
-        if food is None:return {'status':'invalidated','reason':'food is no longer held or edible'}
-        self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
-        return {'status':'completed','possession':item,'food':food,'food_consumed':1,
-                'learning':self.learn(c,action,actor,'food:consumed')}
+        outcome=self.settle_food_possession(c,item,actor,1)
+        if outcome['status']=='completed':
+            self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
+            outcome['learning']=self.learn(c,action,actor,'food:consumed')
+        return outcome
 
     def consume_owned_stock(self,c,action,actor,stock,duration):
         """Consume a whole portion from existing colocated native stock."""
@@ -1556,7 +1570,7 @@ class Scheduler(Loop,InstructionOperations):
 
     def complete_action(self,c,action,result):
         c.execute('update sched_actions set result=? where id=?',(dump(result),action))
-        if result.get('outcome',{}).get('status') in ('replan_next_day','invalidated','interrupted'):
+        if not activity_earns_receipt(result.get('outcome',{}).get('status')):
             c.execute('update sched_instructions set consumed_action=null where consumed_action=?',(action,))
 
     def step(self,c,action,actor=None,dc=12,*,choice=None):
