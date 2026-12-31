@@ -1218,6 +1218,42 @@ class Scheduler(Loop,InstructionOperations):
             self._activity_score_cache=None
             self._activity_duration_cache=None
 
+    def settle_frontier_actor(self,c,activity,now):
+        action,actor,kind,start,due,location,current,alive,travel=activity
+        phase=frontier_completion_status(kind,start,due,now,alive=bool(alive),location_unchanged=current==location,travel=bool(travel))
+        if phase=='interrupted':
+            outcome={'status':'interrupted','reason':'death, native travel or native location changed'}
+        elif phase=='running':
+            return
+        elif phase=='completed':
+            outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,now-start))
+        else:
+            # Revalidate at completion; earlier actors' committed allocations
+            # take precedence in deterministic actor order.
+            d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
+            fresh=capability_decision(c,actor,self.decide(c,actor))
+            fresh['selected']=kind
+            outcome=self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
+        status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
+        outcome['duration']=now-start
+        c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
+        self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
+            tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
+
+    def settle_activity_frontier(self,c,now,*,include_actors=True):
+        travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
+        actors=c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
+                a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql}
+                from sched_activities x join actors a on a.id=x.actor where x.status='running'
+                and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
+                     or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
+        pending=[((1,activity[1],activity[0]),activity) for activity in actors] if include_actors else []
+        if schema_installed(c,'sched_group_subsets'):
+            pending.extend(((0,cohort,''),cohort) for cohort, in c.execute('select distinct cohort from sched_group_subsets order by cohort').fetchall())
+        for key,participant in sorted(pending,key=lambda entry:entry[0]):
+            if key[0]==0:self.finish_subset_activities(c,participant,now)
+            else:self.settle_frontier_actor(c,participant,now)
+
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
 
@@ -1280,37 +1316,11 @@ class Scheduler(Loop,InstructionOperations):
                 (action,actor,kind,started_tick,due_tick,start_location,status)
                 values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
         # Exactly one elapsed half-hour, irrespective of the number of actors.
-        self.advance(c,1)
-        now=self.clock(c)
-        for activity in c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
-                a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql}
-                from sched_activities x join actors a on a.id=x.actor where x.status='running'
-                and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
-                     or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall():
-            action,actor,kind,start,due,location,current,alive,travel=activity
-            phase=frontier_completion_status(kind,start,due,now,alive=bool(alive),location_unchanged=current==location,travel=bool(travel))
-            if phase=='interrupted':
-                outcome={'status':'interrupted','reason':'death, native travel or native location changed'}
-            elif phase=='running':
-                continue
-            elif phase=='completed':
-                outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,now-start))
-            else:
-                # Revalidate at completion; earlier actors' committed allocations
-                # take precedence in deterministic actor order.
-                d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
-                fresh=capability_decision(c,actor,self.decide(c,actor))
-                fresh['selected']=kind
-                outcome=self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
-            status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
-            outcome['duration']=now-start
-            c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
-            self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
-                tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
+        self.advance(c,1,settle_actors=True)
         self.close_frontier(c)
         self.check(c)
 
-    def advance(self,c,n,sleep_actor=None,skip_actor=None):
+    def advance(self,c,n,sleep_actor=None,skip_actor=None,*,settle_actors=False):
         if type(n) is not int or n<0:raise ValueError('Invalid time advance')
         old=self.clock(c);new=old+n
         if n>1 and schema_installed(c,'sched_population_groups') and row(c,'select 1 from sched_population_groups limit 1'):
@@ -1340,9 +1350,7 @@ class Scheduler(Loop,InstructionOperations):
         if n:
             advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
             advance_groups(c,new)
-            if schema_installed(c,'sched_group_subsets'):
-                for (cohort,) in c.execute('select distinct cohort from sched_group_subsets order by cohort').fetchall():
-                    self.finish_subset_activities(c,cohort,new)
+            self.settle_activity_frontier(c,new,include_actors=settle_actors)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
