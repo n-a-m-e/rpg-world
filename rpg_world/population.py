@@ -145,6 +145,12 @@ create table if not exists sched_group_subsets(
     cohort integer not null references sched_population_groups(cohort),
     payload text not null, count integer not null check(count>0),
     observed_tick integer not null, primary key(cohort,payload));
+create table if not exists sched_group_identities(
+    cohort integer not null references sched_population_groups(cohort),
+    uid integer not null check(uid>0),
+    actor integer unique references actors(id),
+    retired integer not null default 0 check(retired in (0,1)),
+    primary key(cohort,uid));
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
@@ -174,8 +180,36 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
     c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
+    allocate_group_identities(c,cohort,population)
     store_execution_subsets(c,cohort,[(population,{'needs':initial})],tick)
     return cohort
+
+
+def allocate_group_identities(c,cohort,count):
+    """Allocate permanent local UIDs in the native cohort namespace."""
+    if not c.in_transaction or type(count) is not int or count<0:
+        raise ValueError('Identity allocation requires a transaction and nonnegative count')
+    first=1+val(c,'select coalesce(max(uid),0) from sched_group_identities where cohort=?',(cohort,))
+    c.executemany('insert into sched_group_identities(cohort,uid) values(?,?)',
+        ((cohort,uid) for uid in range(first,first+count)))
+
+
+def reconcile_group_identities(c,cohort,births,deaths):
+    """Retire existing unresolved identities before allocating newborns."""
+    victims=c.execute("""select uid from sched_group_identities
+        where cohort=? and actor is null and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
+    if len(victims)!=deaths:raise ValueError('Insufficient living unresolved identities')
+    c.executemany('update sched_group_identities set retired=1 where cohort=? and uid=?',
+        ((cohort,uid) for uid, in victims))
+    allocate_group_identities(c,cohort,births)
+
+
+def verify_group_identities(c,cohort):
+    view=group_view(c,cohort)
+    living=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
+    unresolved=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null',(cohort,))
+    if living!=view['population_estimate'] or unresolved!=view['anonymous']:
+        raise ValueError('Permanent identity census mismatch')
 
 
 def group_view(c,cohort):
@@ -202,6 +236,7 @@ def reconcile_group_deaths(c,day):
         where m.membership_status='member' and (a.status in ('dead','deceased') or p.life_status='deceased')
         order by m.cohort_id,m.actor_id""").fetchall()
     for cohort,actor in dead:
+        c.execute('update sched_group_identities set retired=1 where cohort=? and actor=?',(cohort,actor))
         c.execute("""update cohort_memberships set membership_status='former',left_day=?
             where cohort_id=? and actor_id=?""",(day,cohort,actor))
         c.execute("""update cohorts set population_estimate=population_estimate-1,
@@ -232,6 +267,7 @@ def advance_groups(c,tick):
             if frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
             subsets=reconcile_execution_subsets(states,births,deaths,{'needs':newborn})
+        reconcile_group_identities(c,cohort,births,deaths)
         after=view['population_estimate']+births-deaths
         if n+births-deaths==0:bc=dc=0
         c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
@@ -239,6 +275,7 @@ def advance_groups(c,tick):
             (tick+g['cadence_ticks'],bc,dc,cohort))
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
         if subsets is not None:store_execution_subsets(c,cohort,subsets,tick)
+        verify_group_identities(c,cohort)
 
 
 def load_physiological_subsets(c,cohort):
@@ -474,9 +511,8 @@ def advance_group_needs(c,before,after,awake,sleep):
 def resolve_group_member(scheduler,c,cohort,ordinal):
     """Reveal one anonymous member, then retain its native actor identity.
 
-    Ordinals are allocated in order on first resolution, and are never reused.
-    Until an ordinal is allocated, the cohort has only an anonymous count,
-    not invented per-member biographies. This function does not grant food,
+    UIDs are allocated at population creation or birth, never at resolution.
+    Counted execution states still require explicit identity membership. This function does not grant food,
     knowledge, abilities, or an independent clock.
     """
     if not c.in_transaction:raise ValueError('Group resolution requires a transaction')
@@ -489,8 +525,9 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     reconcile_group_deaths(c,tick//48)
     view=group_view(c,cohort)
     if view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
-    if ordinal!=1+val(c,'select count(*) from cohort_memberships where cohort_id=?',(cohort,)):
-        raise ValueError('Group member ordinals are allocated sequentially')
+    identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
+    if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
+    if identity['actor'] is not None:return identity['actor']
     partition=None
     if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
         states,frontier=load_execution_subsets(c,cohort)
@@ -502,6 +539,8 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         values(?,'character',?,?,?,'active')""",(name,model,view['location_id'],view['location_id'])).lastrowid
     c.execute("""insert into cohort_memberships(cohort_id,actor_id,role,joined_day,membership_status)
         values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
+    c.execute('update sched_group_identities set actor=? where cohort=? and uid=?',(actor,cohort,ordinal))
+    verify_group_identities(c,cohort)
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     if partition is not None:
         selected,survivors=partition
