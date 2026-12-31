@@ -121,8 +121,9 @@ def plan_background_identity_coverage(c):
         named=val(c,"""select count(*) from actors a join sched_native_identities i on i.actor=a.id
             where i.origin='native' and a.status not in ('dead','deceased','historical')
             and a.current_location_id=?""",(source_location,)) if source_location is not None else 0
-        residual=entry['population']-entry['allocated_slots']+entry['retired_slots']-reserved-named
-        result.append({**entry,'reserved_slots':reserved,'unlinked_local_actors':named,
+        retired=val(c,'select coalesce(sum(last_uid-first_uid+1),0) from sched_background_retired_ranges where partition_id=?',(partition,))
+        residual=entry['population']-entry['allocated_slots']+entry['retired_slots']-reserved+retired-named
+        result.append({**entry,'reserved_slots':reserved,'retired_implicit_slots':retired,'unlinked_local_actors':named,
             'provisional_residual':residual})
     return result
 
