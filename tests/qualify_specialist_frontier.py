@@ -313,7 +313,9 @@ def qualify_counted_food_receipt(c,scheduler):
     """Qualify the settlement/handoff kernel, not production feeding admission."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
-    opening=digest(c);tick=scheduler.clock(c)
+    from rpg_world.state import advance_subday_clock
+    opening=digest(c);tick=scheduler.clock(c);closing=tick+2
+    assert tick//48==closing//48
     location=val(c,"select current_location_id from actors where actor_type='character' and status='active' and current_location_id is not null order by id limit 1")
     owner=val(c,"select id from actors where current_location_id=? and actor_type='character' and status='active' order by id limit 1",(location,))
     c.execute('begin immediate')
@@ -326,9 +328,10 @@ def qualify_counted_food_receipt(c,scheduler):
         item=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
             values(?,?,?,'food',2,'held',?)""",(owner,owner,'Counted meal qualification ration',tick//48)).lastrowid
         scheduler.authorize_collective_food(c,group,item,owner)
-        # Begin at a common closing frontier. Both adapters receive the actual
-        # same running grant, opening mind and original interval.
-        activity=runtime.frontier_activity(f'eat:{item}',tick-2,2,start_location=location)
+        # Both adapters receive the same grant and fixed closing physiology.
+        # This fixture isolates settlement from the physiology and admission
+        # checks exercised separately by the continuous campaign.
+        activity=runtime.frontier_activity(f'eat:{item}',tick,2,start_location=location)
         baseline=digest(c)
         def run(mode):
             c.execute('savepoint counted_food_receipt')
@@ -338,10 +341,11 @@ def qualify_counted_food_receipt(c,scheduler):
                 native=c.execute('select actor from sched_group_identities where cohort=? and actor is not null order by uid',(group,)).fetchall()
                 for actor, in native:scheduler.persist_subset_activity(c,group,actor,activity)
                 states,frontier=load_identified_group_execution(c,group)
+                assert not states or frontier==tick
+                assert advance_subday_clock(c,2,expected_tick=tick)==closing
                 if states:
-                    assert frontier==tick
-                    store_identified_group_execution(c,group,[(intervals,dict(state,activity=activity)) for intervals,state in states],tick)
-                scheduler.settle_activity_frontier(c,tick)
+                    store_identified_group_execution(c,group,[(intervals,dict(state,activity=activity)) for intervals,state in states],closing)
+                scheduler.settle_activity_frontier(c,closing)
                 assert group_view(c,group)['anonymous']==4-len(native)
                 assert val(c,'select quantity from possessions where id=?',(item,))==0
                 # Extraction copies committed memory and receipts; it must not
@@ -349,7 +353,7 @@ def qualify_counted_food_receipt(c,scheduler):
                 scheduler.expand_population_execution(c,group)
                 result=[]
                 for uid,actor in identities.items():
-                    history=tuple(row(c,'select decision,result from sched_actions where id=?',(f'frontier:{tick-2}:{actor}',)))
+                    history=tuple(row(c,'select decision,result from sched_actions where id=?',(f'frontier:{tick}:{actor}',)))
                     learning=row(c,'select signature,prediction,memory_hash from sched_learning where actor=?',(actor,))
                     memory=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
                     assert (learning is not None)==(uid<=2)
