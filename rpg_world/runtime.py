@@ -1500,7 +1500,13 @@ class Scheduler(Loop,InstructionOperations):
         advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
-            advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
+            if settle_actors:
+                # Native autonomous ticks must not execute a second physiology engine.
+                # Newborns are enrolled at the closing boundary, without retroactive drift.
+                if self.collective_activity_participants(c):
+                    raise ValueError('Counted identities appeared during native physiology frontier')
+            else:
+                advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
             advance_groups(c,new)
             self.settle_activity_frontier(c,new,include_actors=settle_actors)
             self.observe_collective_frontier(c,old,new)
