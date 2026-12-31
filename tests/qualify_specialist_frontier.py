@@ -77,8 +77,18 @@ def qualify_implicit_identities(c,scheduler,day):
         ages={u:(day-_implicit_birth_facts(seed,u,day,'opening')[0])//365 for u in range(first+1,last+1)}
         adult=next(u for u,a in ages.items() if 18<=a<60)
         youth=next(u for u,a in ages.items() if 13<=a<18)
+        # Resolve through the real native provider before any external instruction.
+        enrolled=scheduler.enrol_background_batch(c,[(partition,youth),(partition,adult),(partition,adult)])
+        assert list(enrolled)==sorted([(partition,adult),(partition,youth)])
+        for identity,a in enrolled.items():
+            assert row(c,'select 1 from sched_roster where actor=?',(a,))
+            assert tuple(row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(a,)))==('background',*identity)
+        before_repeat=digest(c)
+        assert scheduler.enrol_background_batch(c,list(reversed(list(enrolled))))==enrolled
+        assert digest(c)==before_repeat
         instruction=scheduler.instruct_background(c,'implicit-identity-sleep',partition,adult,'sleep',48,priority=99)
         actor=instruction['actor'];mind=actor_mind(c,actor)
+        assert actor==enrolled[(partition,adult)]
         assert scheduler.instruct_background(c,'implicit-identity-sleep',partition,adult,'sleep',48,priority=99)['actor']==actor
         assert resolve_background(c,partition,adult,reason='repeat qualification')==actor
         assert scheduler.set_background_detail(c,partition,adult,'aggregate')['need_state'] is not None
