@@ -148,7 +148,11 @@ def qualify_universal(sources,opening,destination):
             assert val(c,'select count(*) from sched_clock_events')==7
             assert val(c,"select count(*) from sched_activities where actor=? and kind=? and status='completed'",(target,f'eat-stock:{stock}'))>=2
             assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='completed'",(target,))>=2
-            assert group_view(c,group)['population_estimate']==5 and group_view(c,group)['resolved']==1
+            view=group_view(c,group)
+            assert (view['population_estimate'],view['resolved'],view['anonymous'])==(5,5,0),view
+            for actor, in c.execute('select actor from sched_group_identities where cohort=? and retired=0 order by uid',(group,)):
+                assert actor is not None
+                assert val(c,'select observed_tick from sched_roster where actor=?',(actor,))==tick+336
             for a in all_actors:
                 if row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(a,)):
                     assert actor_mind(c,a)['needs']!=before_needs[a],a
