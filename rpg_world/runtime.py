@@ -1013,6 +1013,10 @@ class Scheduler(Loop,InstructionOperations):
         validate_detail_storage(c)
         from .population import verify_native_identity_links
         verify_native_identity_links(c)
+        if schema_installed(c,'sched_group_identities'):
+            from .population import verify_group_identities
+            for cohort, in c.execute('select cohort from sched_population_groups order by cohort'):
+                verify_group_identities(c,cohort)
         if row(c,"select 1 from sched_biology where id='native/unknown'"):
             assert not row(c,"""select a.id from actors a left join sched_roster r on r.actor=a.id
                 left join sched_actor_biology b on b.actor=a.id left join explore_minds m on m.actor=a.id
