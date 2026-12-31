@@ -51,6 +51,37 @@ def qualify_opening_census(c):
         'blocked by native evidence' if blocked else 'verified',flush=True)
 
 
+def qualify_native_singleton_latent(c,scheduler,day):
+    from engine.resolution_controller import _materialize_latent_person
+    from rpg_world.population import (native_singleton_latent_participants,
+        reconcile_native_identities,verify_native_identity_links)
+    opening=digest(c)
+    c.execute('savepoint native_singleton_qualification')
+    try:
+        location=val(c,'select id from locations order by id limit 1')
+        latent=c.execute("""insert into latent_entities
+            (latent_kind,archetype,location_id,count_estimate,constraints_json,created_day,updated_day)
+            values ('person','ordinary person',?,1,?,?,?)""",
+            (location,'{"name":"Singleton qualification","age":30}',day,day)).lastrowid
+        identity=('latent',0,((latent,latent),),latent)
+        assert identity in native_singleton_latent_participants(c)
+        record=c.execute('select * from latent_entities where id=?',(latent,)).fetchone()
+        actor=_materialize_latent_person(c,record,day,100.0,{})
+        assert actor is not None
+        reconcile_native_identities(c)
+        scheduler.refresh_roster(c)
+        assert tuple(c.execute('select origin,partition_id,uid from sched_native_identities where actor=?',
+            (actor,)).fetchone())==('latent',0,latent)
+        assert identity not in native_singleton_latent_participants(c)
+        assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
+        verify_native_identity_links(c)
+    finally:
+        c.execute('rollback to native_singleton_qualification')
+        c.execute('release native_singleton_qualification')
+    assert digest(c)==opening
+    print('PASS native singleton latent materialisation identity continuity',flush=True)
+
+
 def qualify_implicit_identities(c,scheduler,day):
     """Real native materialisation, not a simulated identity-provider fixture."""
     from rpg_world.population import (reserve_background_uids,apply_background_identity_demography,
@@ -250,6 +281,7 @@ def qualify_universal(sources,opening,destination):
         print('PASS universal opening enrolment and actual reversible physiology',len(natives),flush=True)
         qualify_opening_census(c)
         qualify_implicit_identities(c,scheduler,day)
+        qualify_native_singleton_latent(c,scheduler,day)
         # Compare logical outcomes, not physical detail tables or transition logs.
         # This is a storage-detail reference, not yet counted execution.
         def detail_reference(policy):
