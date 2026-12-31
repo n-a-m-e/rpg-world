@@ -169,12 +169,24 @@ def choose_frontier_activity(decision, allowed, request):
     return selected,None,False
 
 
-def frontier_activity(kind,tick,duration,instruction=None,instruction_kind=None):
+def permanent_execution_key(actor,identity=None):
+    """Order by permanent origin, never the order of materialisation."""
+    return tuple(identity) if identity is not None and identity[0] is not None else ('native',0,actor)
+
+
+def supported_frontier_activity(key):
+    return (key in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel')
+            or key.startswith(('eat:','eat-stock:','verify:','survey:','work:','social:','news:exchange:')))
+
+
+def frontier_activity(kind,tick,duration,instruction=None,instruction_kind=None,*,start_location=None,decision=None):
     """Canonical running activity fields, independent of storage representation."""
     if type(tick) is not int or type(duration) is not int or duration<=0:
         raise ValueError('Activity requires a positive whole-tick duration')
-    return dict(kind=kind,started_tick=tick,due_tick=tick+duration,
-                instruction=instruction,instruction_kind=instruction_kind)
+    result=dict(kind=kind,started_tick=tick,due_tick=tick+duration,
+                instruction=instruction,instruction_kind=instruction_kind,start_location=start_location)
+    if decision is not None:result['decision']=copy.deepcopy(decision)
+    return result
 
 
 def instruction_cancelled(c,instruction,tick):
@@ -1342,9 +1354,6 @@ class Scheduler(Loop,InstructionOperations):
                 while index<len(opening) and opening[index][1]<uid:index+=1
                 state=opening[index][2] if index<len(opening) and opening[index][0]<=uid<=opening[index][1] else None
                 if state is None:raise ValueError('Missing permanent identity execution state')
-                activity=state.get('activity')
-                if activity and activity['due_tick']>self.clock(c) and activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
-                    raise ValueError('Cannot expand unsupported running activity')
                 actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
                 owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
                 if owner is None or owner[0]!='individual':
@@ -1384,9 +1393,7 @@ class Scheduler(Loop,InstructionOperations):
         if not activity:return
         if activity['due_tick']<=tick:
             raise ValueError('Settle due subset activity before ownership transfer')
-        if activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
-            raise ValueError('Unsupported subset activity ownership transfer')
-        self.transfer_subset_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
+        self.transfer_subset_activity(c,cohort,actor,activity)
 
     def transfer_subset_activity(self,c,cohort,actor,activity):
         """Transfer a running activity without replaying elapsed physiology."""
@@ -1395,20 +1402,35 @@ class Scheduler(Loop,InstructionOperations):
         tick=self.clock(c)
         if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):
             raise ValueError('Activity ownership transfer conflicts with running actor activity')
-        start,due,kind,instruction=activity
+        start,due,kind,instruction=(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction'))
         if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
+        if not supported_frontier_activity(kind):raise ValueError('Unsupported running activity')
+        if 'start_location' not in activity:raise ValueError('Activity handoff requires opening location')
+        decision=json.loads(dump(activity.get('decision',{})))
+        if kind not in ('sleep','idle') and not kind.startswith('eat:'):
+            # Specialist settlement must use the actual opening plan, not a
+            # new decision made during extraction or fabricated group effects.
+            if not isinstance(decision,dict) or decision.get('selected')!=kind or kind not in decision.get('scores',{}):
+                raise ValueError('Specialist activity handoff requires opening decision')
+            try:
+                duration=self.frontier_duration(kind,decision,lambda _:due-start)
+                if kind.startswith('verify:'):decision['dc']
+            except (KeyError,TypeError) as exc:
+                raise ValueError('Specialist activity handoff requires complete opening decision') from exc
+            if duration!=due-start:raise ValueError('Specialist activity handoff duration mismatch')
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
         execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True) if instruction is not None else None
-        decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
+        decision.update(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
+        decision.pop('instruction',None)
         if execution is not None:decision['instruction']=execution
-        record=frontier_activity(kind,start,due-start,execution)
+        record=frontier_activity(kind,start,due-start,execution,start_location=activity['start_location'])
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,start,dump(decision)))
         self.persist_frontier_activity(c,action,actor,record)
 
     def persist_frontier_activity(self,c,action,actor,activity):
         """Persist the same activity record for new actions and inherited actions."""
         c.execute("""insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status)
-            values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
+            values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],activity['start_location']))
 
     def configure_activity_kernels(self):
         """Load the same pinned core activity kernels for the runtime and qualification."""
@@ -1598,7 +1620,8 @@ class Scheduler(Loop,InstructionOperations):
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:return state
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
-        return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode))
+        return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode,
+            start_location=val(c,'select location_id from cohorts where id=?',(cohort,))))
 
     def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
         """Native actor adapter for non-basic activity settlement."""
@@ -1787,7 +1810,7 @@ class Scheduler(Loop,InstructionOperations):
                          or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
             for entry in actors:
                 activity=tuple(entry[:9])
-                key=tuple(entry[9:]) if entry[9] is not None else ('native',0,activity[1])
+                key=permanent_execution_key(activity[1],entry[9:])
                 pending.append(((*key,activity[0]),'actor',activity))
         if schema_installed(c,'sched_group_execution_membership'):
             for cohort, in c.execute('select distinct cohort from sched_group_execution_membership order by cohort').fetchall():
@@ -1844,7 +1867,7 @@ class Scheduler(Loop,InstructionOperations):
             return
         c.execute('delete from sched_reconsider where actor=?',(actor,))
         duration=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
-        activity=frontier_activity(selected,tick,duration,d.get('instruction'))
+        activity=frontier_activity(selected,tick,duration,d.get('instruction'),start_location=actor_location(c,actor),decision=d)
         self.persist_frontier_activity(c,action,actor,activity)
 
     def enrol_background_batch(self,c,identities):
@@ -1896,7 +1919,12 @@ class Scheduler(Loop,InstructionOperations):
                 from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
                 where x.status='running' {ownership_filter} order by x.actor""").fetchall()
-        for participant in running:self.interrupt_frontier_actor(c,tick,participant,urgent_food)
+        # Interruptions, starts and completions share permanent identity order.
+        identities={actor:(origin,partition,uid) for actor,origin,partition,uid in c.execute(
+            'select actor,origin,partition_id,uid from sched_native_identities')} if schema_installed(c,'sched_native_identities') else {}
+        def key(actor):return permanent_execution_key(actor,identities.get(actor))
+        for participant in sorted(running,key=lambda entry:(key(entry[1]),entry[0])):
+            self.interrupt_frontier_actor(c,tick,participant,urgent_food)
         universal=row(c,"select 1 from sched_biology where id='native/unknown'") is not None
         # An idle decision waits for a known event when eligibility is closed,
         # otherwise uses bounded attention. Instructions bypass either delay.
@@ -1908,10 +1936,7 @@ class Scheduler(Loop,InstructionOperations):
                     and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null)) and not exists
                 (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
                 order by r.actor""",(tick,tick,tick)).fetchall()
-        # Use the same permanent identity ordering as activity settlement.
-        identities=dict((actor,(origin,partition,uid)) for actor,origin,partition,uid in c.execute(
-            'select actor,origin,partition_id,uid from sched_native_identities')) if schema_installed(c,'sched_native_identities') else {}
-        for actor, in sorted(free,key=lambda entry:identities.get(entry[0],('native',0,entry[0]))):
+        for actor, in sorted(free,key=lambda entry:key(entry[0])):
             self.schedule_frontier_actor(c,tick,actor,universal,urgent_food)
 
     def _simulate_tick(self,c):
@@ -2236,12 +2261,9 @@ class Scheduler(Loop,InstructionOperations):
         if actor is None:actor=val(c,'select min(actor) from sched_roster')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=capability_decision(c,actor,self.decide(c,actor));d['dc']=dc;tick=self.clock(c);selected=d['selected']
-        def supported(key):
-            return (key in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel')
-                    or key.startswith(('eat:','eat-stock:','verify:','survey:','work:','social:','news:exchange:')))
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
-            if not supported(choice):raise ValueError(f'No action handler for {choice}')
+            if not supported_frontier_activity(choice):raise ValueError(f'No action handler for {choice}')
             # Explicit step selection is only syntactic sugar for a durable
             # one-tick request, subject to the same conflict rules as any actor.
             self.instruct(c,f'step:{action}',actor,choice,1)
@@ -2253,7 +2275,7 @@ class Scheduler(Loop,InstructionOperations):
                 id,selected,kind=request
                 d['instruction']=id
             d['selected']=selected
-        if not supported(selected):raise ValueError(f'No action handler for {selected}')
+        if not supported_frontier_activity(selected):raise ValueError(f'No action handler for {selected}')
         if defer_idle and selected=='idle' and not d.get('instruction'):return actor,d,tick,selected
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
         return actor,d,tick,selected

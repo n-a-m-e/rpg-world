@@ -768,7 +768,7 @@ def qualify(sources,opening,destination):
             from rpg_world.population import create_group,group_view,resolve_group_member
             from engine.background_population import current_world_population
             c.execute('begin immediate')
-            creatures={};groups={}
+            creatures={};groups={};opening_fatigue={}
             human_total=current_world_population(c)
             # Illustrative explicit parameters only. No group population or
             # individual behaviour is inferred from the species' spelling.
@@ -875,6 +875,7 @@ def qualify(sources,opening,destination):
                         assert digest(c)==before_death
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
                 creatures[model]=actor
+                opening_fatigue[model]=actor_mind(c,actor)['needs']['fatigue']
             c.commit()
             for offset in range(8):
                 c.execute('begin immediate')
@@ -892,9 +893,13 @@ def qualify(sources,opening,destination):
                 assert tuple(activity)==('sleep',tick,tick+duration,'completed' if duration==8 else 'running'),(model,tuple(activity))
                 assert scheduler.accounts(c).get(actor) is None
                 assert val(c,'select model from sched_actor_biology where actor=?',(actor,))==model
-            assert actor_mind(c,creatures['human'])['needs']['fatigue']==40
-            assert actor_mind(c,creatures['wolf'])['needs']['fatigue']==40
-            assert actor_mind(c,creatures['ogre'])['needs']['fatigue']==60
+            # The group openings were deliberately aged before resolution.
+            # Compare against the preserved opening fatigue, not the original
+            # species defaults: four hours of sleep at each recovery rate.
+            for model,recovered in [('human',40),('wolf',40),('ogre',20)]:
+                actual=actor_mind(c,creatures[model])['needs']['fatigue']
+                expected=max(0,opening_fatigue[model]-recovered)
+                assert actual==expected,(model,opening_fatigue[model],actual,expected)
             assert set(actor_mind(c,creatures['wolf'])['needs'])=={'hunger','fatigue'}
             assert set(actor_mind(c,creatures['ogre'])['needs'])=={'hunger','fatigue'}
             assert current_world_population(c)==human_total

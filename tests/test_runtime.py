@@ -1604,7 +1604,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             with patch.object(runtime,'actor_location',return_value=5):
                 c.execute('savepoint handoff')
                 def execute():
-                    scheduler.transfer_subset_activity(c,7,1,(10,18,'sleep','pack'))
+                    scheduler.transfer_subset_activity(c,7,1,runtime.frontier_activity('sleep',10,8,'pack',start_location=5))
                     self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(10,18,'sleep','running'))
                     self.assertEqual(val(c,"select tick_before from sched_actions where id='cohort-handoff:7:10:1'"),10)
                     self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
@@ -1624,9 +1624,60 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'subset-receipt:["pack",1]')
                 self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),1)
                 c.execute('rollback to handoff')
-                scheduler.transfer_subset_activity(c,7,1,(10,18,'sleep',None))
+                scheduler.transfer_subset_activity(c,7,1,runtime.frontier_activity('sleep',10,8,start_location=5))
                 self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
                 self.assertNotIn('instruction',json.loads(val(c,"select decision from sched_actions where actor=1")))
+
+    def test_specialist_handoff_preserves_opening_plan_and_location(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.sim=N(current_day=lambda c:0)
+        kind='verify:9'
+        journey={'ticks':4,'path':[5,6]}
+        opening=dict(selected=kind,scores={kind:1},verification_journeys={kind:journey},dc=17)
+        fresh=dict(opening,dc=12)
+        scheduler.decide=lambda c,actor:fresh
+        scheduler.reward_need=lambda *args:None
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,current_location_id integer);
+                insert into actors values(1,5),(2,6),(3,5);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(12);
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(1,'{"needs":{}}'),(2,'{"needs":{}}');
+                create table verified_effects(actor integer primary key,dc integer,journey text);
+            """)
+            c.execute('savepoint handoff')
+            def retry(c,action,selected,*,dc,advance_clock,journey):
+                self.assertFalse(advance_clock)
+                self.assertEqual((selected,dc,journey),(kind,17,opening['verification_journeys'][kind]))
+                c.execute('insert into verified_effects values(?,?,?)',(1,dc,dump(journey)))
+                return {'status':'confirmed'}
+            scheduler.retry=retry
+            def execute():
+                before=digest(c)
+                with self.assertRaisesRegex(ValueError,'requires opening decision'):
+                    scheduler.transfer_subset_activity(c,7,3,runtime.frontier_activity(kind,10,4,start_location=5))
+                self.assertEqual(digest(c),before)
+                activity=runtime.frontier_activity(kind,10,4,start_location=5,decision=opening)
+                for actor in (1,2):
+                    scheduler.transfer_subset_activity(c,7,actor,activity)
+                self.assertEqual(val(c,"select count(*) from verified_effects"),0)
+                self.assertEqual(tuple(c.execute("select started_tick,due_tick,start_location from sched_activities where actor=2").fetchone()),(10,14,5))
+                c.execute('update explore_clock set tick=14')
+                # The same native completion adapter settles inherited actions.
+                scheduler.settle_frontier_actor(c,('cohort-handoff:7:10:1',1,kind,10,14,5,5,True,False),14)
+                scheduler.settle_frontier_actor(c,('cohort-handoff:7:10:2',2,kind,10,14,5,6,True,False),14)
+                self.assertEqual(val(c,"select dc from verified_effects where actor=1"),17)
+                self.assertEqual(val(c,"select status from sched_activities where actor=2"),'interrupted')
+                self.assertEqual(val(c,"select count(*) from verified_effects"),1)
+                self.assertEqual(scheduler.clock(c),14)
+                return digest(c)
+            with patch.object(runtime,'wake_character_reviews'):
+                expected=execute()
+                c.execute('rollback to handoff')
+                self.assertEqual(execute(),expected)
 
     def test_expired_collective_requests_preserve_activity_and_receipt_lineage(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
@@ -1676,7 +1727,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     self.assertEqual(projected('running',1)['consumed_action'],action)
                     before=digest(c)
                     with self.assertRaisesRegex(ValueError,'Unknown originating collective instruction'):
-                        scheduler.transfer_subset_activity(c,7,3,(10,18,'sleep','missing'))
+                        scheduler.transfer_subset_activity(c,7,3,runtime.frontier_activity('sleep',10,8,'missing',start_location=5))
                     self.assertEqual(digest(c),before)
                     return before
                 expected=execute()
@@ -1752,11 +1803,11 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key);
-                create table cohorts(id integer primary key);
+                create table cohorts(id integer primary key,location_id integer);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
                 insert into actors values(7);
-                insert into cohorts values(7);
+                insert into cohorts values(7,5);
                 insert into sched_biology values('fixture',1,1,1,70);
                 insert into sched_biology_capabilities values('fixture','sleep');
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
@@ -1784,7 +1835,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             def execute():
                 scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
                 first=state(1)
-                self.assertEqual(first['activity'],runtime.frontier_activity('sleep',40,8,'collective','once'))
+                self.assertEqual(first['activity'],runtime.frontier_activity('sleep',40,8,'collective','once',start_location=5))
                 self.assertNotIn('activity',state(2))
                 scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
                 self.assertEqual(state(1),first)
@@ -1805,7 +1856,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=[])[1][0],'collective')
                 scheduler.schedule_subset_activities(c,7,48,'fixture',1,70)
                 self.assertNotIn('activity',state(1))
-                self.assertEqual(state(2)['activity'],runtime.frontier_activity('sleep',48,8,'collective','once'))
+                self.assertEqual(state(2)['activity'],runtime.frontier_activity('sleep',48,8,'collective','once',start_location=5))
                 return digest(c)
             after=execute()
             c.execute('rollback to replay')
@@ -1814,6 +1865,27 @@ class SchedulerMigrationTest(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 c.execute("""insert into sched_instructions(id,actor,cohort,choice,kind,priority,issued_tick,activates_tick)
                     values('invalid',7,7,'sleep','once',0,0,0)""")
+
+    def test_activity_frontier_orders_interruptions_and_starts_by_permanent_uid(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.expand_native_populations=lambda c:None
+        events=[]
+        scheduler.interrupt_frontier_actor=lambda c,tick,entry,food:events.append(('interrupt',entry[1]))
+        scheduler.schedule_frontier_actor=lambda c,tick,actor,universal,food:events.append(('start',actor))
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
+                create table actors(id integer primary key,status text);
+                insert into actors values(81,'active'),(95,'active'),(82,'active'),(96,'active');
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(81,'{"needs":{}}'),(95,'{"needs":{}}'),(82,'{"needs":{}}'),(96,'{"needs":{}}');
+                insert into sched_roster values(81,40),(95,40),(82,40),(96,40);
+                insert into sched_native_identities values(81,'cohort',7,2),(95,'cohort',7,1),(82,'cohort',7,4),(96,'cohort',7,3);
+                insert into sched_activities(action,actor,kind,started_tick,due_tick,status)
+                    values('second',81,'sleep',38,46,'running'),('first',95,'sleep',38,46,'running');
+            """)
+            with patch.object(runtime,'synchronize_detail'):
+                scheduler.schedule_activity_frontier(c,40)
+            self.assertEqual(events,[('interrupt',95),('interrupt',81),('start',96),('start',82)])
 
     def test_activity_settlement_orders_counted_and_individual_by_permanent_uid(self):
         from rpg_world.population import store_identified_group_execution,load_identified_group_execution
