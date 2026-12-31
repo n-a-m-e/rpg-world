@@ -285,6 +285,30 @@ def qualify_implicit_identities(c,scheduler,day):
     print('PASS implicit permanent identities, infant/youth/adult, instruction, native death, atomicity and replay',first,flush=True)
 
 
+def describe_replay_difference(expected,actual):
+    """Explain exact-dump divergence without weakening the equality criterion."""
+    from collections import Counter
+    def tables(raw):
+        result={}
+        table='<schema>'
+        for line in raw.decode().splitlines():
+            if line.startswith('INSERT INTO "'):
+                table=line.split('"',2)[1]
+            elif line.startswith(('CREATE ','DELETE FROM ','COMMIT;')):
+                table='<schema>'
+            result.setdefault(table,[]).append(line)
+        return result
+    before,after=tables(expected),tables(actual)
+    changed=[]
+    for table in sorted(before.keys()|after.keys()):
+        left,right=before.get(table,[]),after.get(table,[])
+        if left==right:continue
+        removed=Counter(left)-Counter(right);added=Counter(right)-Counter(left)
+        changed.append((table,len(left),len(right),sum(removed.values()),sum(added.values()),
+            [x[:500] for x in sorted(removed)[:2]],[x[:500] for x in sorted(added)[:2]]))
+    return changed
+
+
 def qualify_universal(sources,opening,destination):
     """Production installation, all opening identities plus new life/species."""
     from rpg_world.state import actor_detail
@@ -356,7 +380,23 @@ def qualify_universal(sources,opening,destination):
         print('PASS four-frontier detailed/aggregate logical outcome equivalence',flush=True)
         start=commit_world_tick(c)
         initial=digest(c)
-        def run():
+        # Preserve the exact SQL-dump contract while localizing a replay
+        # failure to its earliest checked frontier and changed tables.
+        import zlib
+        reference={}
+        def verify_replay_frontier(label,replay):
+            actual='\n'.join(c.iterdump()).encode()
+            if not replay:
+                reference[label]=zlib.compress(actual,1)
+                return
+            expected=zlib.decompress(reference.pop(label))
+            if actual!=expected:
+                changed=describe_replay_difference(expected,actual)
+                print('REPLAY DIVERGENCE',label,'changed tables',
+                    [(t,old,new,removed,added) for t,old,new,removed,added,_,_ in changed],flush=True)
+                for detail in changed[:8]:print('REPLAY TABLE',detail,flush=True)
+                raise AssertionError(f'Exact world replay diverged at {label}')
+        def run(replay=False):
             c.execute('begin immediate')
             location=val(c,'select current_location_id from actors where id=?',(natives[0],))
             def new(name,subtype):
@@ -444,6 +484,7 @@ def qualify_universal(sources,opening,destination):
                 if actor==probe:probe_decisions.append(scheduler.clock(db))
                 return decide(db,actor)
             c.commit()
+            verify_replay_frontier('campaign setup',replay)
             for offset in range(336):
                 c.execute('begin immediate')
                 if offset==48:
@@ -473,6 +514,8 @@ def qualify_universal(sources,opening,destination):
                     commit_world_tick(c)
                     print('Full world day',(offset+1)//48,flush=True)
                 else:c.commit()
+                if offset==0 or (offset+1)%48==0:
+                    verify_replay_frontier(f'tick {tick+offset+1}',replay)
             assert val(c,'select quantity from possessions where id=?',(food,))==0
             assert val(c,'select quantity from possessions where id=?',(probe_food,))==0
             print('PASS event-only idle waiter stays dormant for ten half-hours, then consumes real newly available food',flush=True)
@@ -507,7 +550,8 @@ def qualify_universal(sources,opening,destination):
         commit_world_tick(c)
         assert branch_world_tick(c,start,'universal_population_replay')==tick
         assert digest(c)==initial
-        assert run()==first
+        assert run(replay=True)==first
+        assert not reference
         commit_world_tick(c)
         print('PASS full-world seven-day concurrent physiology, native birth, species, background handoff, stock consumption and exact replay',first,flush=True)
 
