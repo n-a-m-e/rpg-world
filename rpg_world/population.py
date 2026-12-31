@@ -686,6 +686,34 @@ def merge_identity_intervals(intervals):
     return result
 
 
+def merge_identified_execution_subsets(subsets):
+    """Canonical execution equivalence with exact UID membership in one partition."""
+    merged={};all_intervals=[]
+    for intervals,state in subsets:
+        intervals=merge_identity_intervals(intervals)
+        if not intervals:raise ValueError('Empty identified execution subset')
+        if not isinstance(state,dict) or not isinstance(state.get('needs'),dict):
+            raise ValueError('Execution subset requires physiological needs')
+        all_intervals.extend(intervals)
+        merged.setdefault(dump(state),[]).extend(intervals)
+    merge_identity_intervals(all_intervals)
+    return [(merge_identity_intervals(intervals),json.loads(key))
+            for key,intervals in sorted(merged.items())]
+
+
+def extract_identified_execution_member(subsets,uid):
+    """Transfer the exact member's complete execution state."""
+    if type(uid) is not int or uid<1:raise ValueError('Invalid permanent UID')
+    remaining=[];selected=None
+    for intervals,state in merge_identified_execution_subsets(subsets):
+        if any(first<=uid<=last for first,last in intervals):
+            selected=json.loads(dump(state))
+            intervals=extract_identity_interval_member(intervals,uid)
+        if intervals:remaining.append((intervals,state))
+    if selected is None:raise ValueError('Permanent identity is not an execution member')
+    return selected,remaining
+
+
 def extract_identity_interval_member(intervals,uid):
     """Remove exactly the requested permanent identity, not its current rank."""
     if type(uid) is not int or uid<1:raise ValueError('Invalid permanent UID')
