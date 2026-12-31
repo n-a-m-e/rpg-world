@@ -672,6 +672,22 @@ def reconcile_execution_subsets(states,births,deaths,newborn_state):
     return merge_execution_subsets(result)
 
 
+def split_identity_intervals(intervals,count):
+    """Split ordered permanent UID intervals without expanding individuals."""
+    if type(count) is not int or count<0:raise ValueError('Invalid identity split count')
+    selected=[];remaining=[];previous=0
+    for first,last in intervals:
+        if type(first) is not int or type(last) is not int or not previous<first<=last:
+            raise ValueError('Invalid or overlapping permanent identity intervals')
+        previous=last
+        take=min(count,last-first+1)
+        if take:selected.append((first,first+take-1))
+        if first+take<=last:remaining.append((first+take,last))
+        count-=take
+    if count:raise ValueError('Identity split exceeds population')
+    return selected,remaining
+
+
 def extract_execution_member(states,ordinal=1):
     """Transfer a complete execution record without duplicating a member."""
     states=merge_execution_subsets(states)
