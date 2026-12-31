@@ -1109,6 +1109,36 @@ class Scheduler(Loop,InstructionOperations):
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode))
 
+    def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
+        """Native actor adapter for specialist activity settlement."""
+        if kind not in fresh['scores']:
+            outcome={'status':'invalidated','reason':'activity no longer feasible'}
+        elif kind=='meal':
+            if not same_meal_intention(d,fresh):
+                outcome={'status':'invalidated','reason':'meal plan changed before completion'}
+            else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
+        elif kind.startswith('eat:'):
+            outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,duration))
+        elif kind.startswith('eat-stock:'):
+            outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),duration)
+        elif kind=='family':
+            kin=self.partners(c,actor)
+            if not kin:outcome={'status':'invalidated','reason':'kin no longer colocated'}
+            else:
+                self.reward_need(c,actor,'family_responsibility',40,'family_duty',(duration)/2)
+                outcome=self.finish_family(c,action,actor,kin,duration)
+        elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=False)
+        elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=False)
+        elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=False)
+        elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=False)
+        elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=False)
+        elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=False)
+        elif kind=='travel:cancel':
+            plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
+            self.api.ecology.cancel_travel(c,plan);outcome={'status':'cancelled','plan':plan}
+        else:raise AssertionError(kind)
+        return outcome
+
     def complete_basic_activity(self,kind,consume):
         """Dispatch basic outcomes without knowing participant representation."""
         if kind in ('sleep','idle'):return {'status':'completed'}
@@ -1266,32 +1296,7 @@ class Scheduler(Loop,InstructionOperations):
                 d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
                 fresh=capability_decision(c,actor,self.decide(c,actor))
                 fresh['selected']=kind
-                if kind not in fresh['scores']:
-                    outcome={'status':'invalidated','reason':'activity no longer feasible'}
-                elif kind=='meal':
-                    if not same_meal_intention(d,fresh):
-                        outcome={'status':'invalidated','reason':'meal plan changed before completion'}
-                    else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
-                elif kind.startswith('eat:'):
-                    outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,now-start))
-                elif kind.startswith('eat-stock:'):
-                    outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),now-start)
-                elif kind=='family':
-                    kin=self.partners(c,actor)
-                    if not kin:outcome={'status':'invalidated','reason':'kin no longer colocated'}
-                    else:
-                        self.reward_need(c,actor,'family_responsibility',40,'family_duty',(now-start)/2)
-                        outcome=self.finish_family(c,action,actor,kin,now-start)
-                elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=False)
-                elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=False)
-                elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=False)
-                elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=False)
-                elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=False)
-                elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=False)
-                elif kind=='travel:cancel':
-                    plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
-                    self.api.ecology.cancel_travel(c,plan);outcome={'status':'cancelled','plan':plan}
-                else:raise AssertionError(kind)
+                outcome=self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
             status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
             outcome['duration']=now-start
             c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
