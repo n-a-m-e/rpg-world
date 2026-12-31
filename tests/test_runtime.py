@@ -961,6 +961,23 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_population_partition_physiology_equivalence_across_frontiers(self):
+        from rpg_world.population import advance_execution_subsets
+        def awake(mind,hours):mind['needs']['fatigue']+=4*hours
+        def sleep(mind,hours):mind['needs']['fatigue']-=10*hours
+        initial={'needs':{'fatigue':80},'activity':{'kind':'sleep','started_tick':0,'due_tick':8}}
+        def run(partition):
+            states=[(n,json.loads(dump(initial))) for n in partition]
+            for tick in range(8):
+                a,b=runtime.frontier_physiology_kernels(awake,sleep)
+                states=advance_execution_subsets(states,tick,tick+1,a,b)
+            return sorted(dump(state) for n,state in states for _ in range(n))
+        expected=run([100])
+        self.assertEqual(len(expected),100)
+        self.assertEqual(run([1]*100),expected)
+        self.assertEqual(run([17,33,50]),expected)
+        self.assertEqual(run([100]),expected)
+
     def test_mixed_population_frontier_kernel_equivalence(self):
         from rpg_world.population import advance_execution_subsets
         def drift(mind,hours):mind['needs']['fatigue']+=hours*4
