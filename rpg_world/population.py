@@ -85,6 +85,20 @@ def reconcile_population(c,day,*,initial=False):
     for partition, in partitions:reconcile_partition(c,partition,day,advance_due=not initial)
 
 
+def native_singleton_latent_origin(c,actor):
+    """Recognise resolution-controller lineage, not generic cohort crystallization."""
+    if not all(schema_installed(c,t) for t in ('latent_entities','actor_life_profiles')):return None
+    matches=c.execute("""select e.id from latent_entities e join actor_life_profiles p
+        on p.actor_id=e.crystallized_entity_id
+        where e.crystallized_entity_kind='actor' and e.crystallized_entity_id=?
+        and e.latent_kind='person' and e.count_estimate=1 and e.status='crystallized'
+        and json_extract(p.metadata_json,'$.latent_entity_id')=e.id
+        and json_extract(p.metadata_json,'$.generated_from_existing_population')=1
+        order by e.id""",(actor,)).fetchall()
+    if len(matches)>1:raise ValueError('Actor has multiple singleton latent origins')
+    return matches[0][0] if matches else None
+
+
 def reconcile_native_identities(c):
     """Register native actors at the transaction frontier, preserving origin links."""
     if not schema_installed(c,'sched_native_identities'):return
@@ -96,6 +110,9 @@ def reconcile_native_identities(c):
         group=c.execute('select cohort,uid from sched_group_identities where actor=?',(actor,)).fetchall()
         if len(links)+len(group)>1:raise ValueError('Actor has multiple permanent origins')
         origin,partition,uid=('background',*links[0]) if links else (('cohort',*group[0]) if group else ('native',0,actor))
+        if not links and not group:
+            latent=native_singleton_latent_origin(c,actor)
+            if latent is not None:origin,partition,uid='latent',0,latent
         c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
     reconcile_native_life_receipts(c)
 
@@ -751,7 +768,7 @@ create table if not exists sched_group_execution_membership(
     primary key(cohort,first_uid));
 create table if not exists sched_native_identities(
     actor integer primary key references actors(id),
-    origin text not null check(origin in ('native','background','cohort')),
+    origin text not null check(origin in ('native','background','cohort','latent')),
     partition_id integer not null,
     uid integer not null check(uid>0),
     unique(origin,partition_id,uid));
