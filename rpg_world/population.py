@@ -1138,6 +1138,26 @@ def universal_execution_participants(c):
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
 
+def verify_compressed_execution_membership(c,participants):
+    """Compare compressed ownership against native population membership."""
+    validate_execution_ownership(participants)
+    def canonical(entries):
+        groups={}
+        for origin,partition,intervals in entries:
+            groups.setdefault((origin,partition),[]).extend(intervals)
+        return {key:tuple(merge_identity_intervals(intervals))
+                for key,intervals in groups.items()}
+    expected=canonical(
+        [(origin,partition,intervals) for origin,partition,intervals,actor
+         in execution_participants(c) if actor is None]+
+        [(origin,partition,intervals) for origin,partition,intervals,_
+         in unresolved_background_participants(c)])
+    actual=canonical((p.origin,p.partition,p.intervals) for p in participants
+                     if p.representation in ('counted','background'))
+    if actual!=expected:
+        raise ValueError('Compressed execution membership differs from authoritative population')
+
+
 def verify_execution_handles(c,participants):
     """Check individual handles against existing authoritative identity owners."""
     validate_execution_ownership(participants)
