@@ -2429,5 +2429,85 @@ class ImplicitIdentityAllocationTests(unittest.TestCase):
             self.assertEqual(val(c,'select count(*) from sched_background_uid_ranges'),0)
 
 
+class OpeningCensusTests(unittest.TestCase):
+    def setUp(self):
+        from rpg_world.population import GROUP_SCHEMA,reconcile_native_identities
+        self.c=sqlite3.connect(':memory:')
+        self.addCleanup(self.c.close)
+        self.c.row_factory=sqlite3.Row
+        self.c.executescript("""create table world_state(id integer primary key,current_day integer);
+            insert into world_state values(1,0);
+            create table locations(id integer primary key,parent_location_id integer);
+            insert into locations values(1,null),(2,1),(3,null),(4,2),(5,null);
+            create table actors(id integer primary key,actor_type text,status text,home_location_id integer,current_location_id integer);
+            insert into actors values(1,'character','active',4,3),(2,'character','active',null,5),
+                (3,'character','active',1,1),(4,'character','active',3,3),(5,'character','historical',null,null);
+            create table households(id integer primary key,location_id integer);
+            insert into households values(1,2);
+            create table actor_life_profiles(actor_id integer,current_household_id integer);
+            insert into actor_life_profiles values(4,1);
+            create table background_population_sources(id integer primary key,location_id integer,population_estimate real);
+            insert into background_population_sources values(10,1,12.5),(20,3,8.5),(30,null,6);
+            create table background_population_partitions(id integer primary key,source_id integer,sample_size integer);
+            insert into background_population_partitions values(1,10,3),(2,20,2),(3,30,1);
+            create table background_population_identity_links(partition_id integer,local_uid integer,status text,actor_id integer);
+            insert into background_population_identity_links values(1,1,'crystallized',3),(1,2,'dead',null);
+            """+GROUP_SCHEMA)
+        reconcile_native_identities(self.c);self.c.commit()
+
+    def test_unresolved_census_is_read_only_and_failed_allocation_is_atomic(self):
+        from rpg_world.population import background_census_report,reserve_opening_background_identities
+        before=digest(self.c)
+        report=background_census_report(self.c)
+        self.assertEqual(report['unattributed'],[2])
+        self.assertEqual([(a['actor'],a['source'],a['anchor_location']) for a in report['attributed']],
+                         [(1,10,4),(4,10,2)])
+        self.assertEqual([s['identity_population'] for s in report['sources']],[13,8,6])
+        self.assertEqual(digest(self.c),before)
+        self.c.execute('begin immediate')
+        with self.assertRaisesRegex(ValueError,'no unique population source'):
+            reserve_opening_background_identities(self.c)
+        self.assertEqual(digest(self.c),before)
+        with self.assertRaisesRegex(ValueError,'nonresident identity'):
+            reserve_opening_background_identities(self.c,assignments={3:10})
+        self.assertEqual(digest(self.c),before)
+
+    def test_allocation_conserves_native_totals_and_residence_is_not_travel(self):
+        from rpg_world.population import (background_census_report,reserve_opening_background_identities,
+            verify_background_identity_coverage)
+        before=digest(self.c)
+        self.c.execute('begin immediate')
+        result=reserve_opening_background_identities(self.c,assignments={2:20})
+        self.assertEqual(result['state'],'opening_allocated')
+        self.assertEqual(result['world_population'],27)
+        self.assertEqual([s['reserved_slots'] for s in result['sources']],[9,5,5])
+        self.assertEqual([s['provisional_residual'] for s in result['sources']],[0,0,0])
+        self.assertEqual([tuple(r) for r in self.c.execute('select population_estimate from background_population_sources order by id')],
+                         [(12.5,),(8.5,),(6.0,)])
+        self.assertEqual(val(self.c,'select count(*) from sched_background_uid_ranges'),3)
+        self.assertEqual(val(self.c,'select count(*) from actors'),5)
+        with self.assertRaisesRegex(ValueError,'unallocated native world'):
+            reserve_opening_background_identities(self.c)
+        self.c.execute('update actors set home_location_id=3,current_location_id=3 where id=1')
+        self.assertEqual([s['provisional_residual'] for s in verify_background_identity_coverage(self.c)],[0,0,0])
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.c.execute('update sched_named_opening_sources set source=20 where actor=1')
+        # A later native birth cannot silently alter the opening attribution.
+        self.c.execute("insert into actors values(6,'character','active',1,1)")
+        self.assertEqual(background_census_report(self.c)['unregistered'],[6])
+        with self.assertRaisesRegex(ValueError,'lack permanent identity registration'):
+            verify_background_identity_coverage(self.c)
+        from rpg_world.population import reconcile_native_identities
+        reconcile_native_identities(self.c)
+        self.assertEqual(background_census_report(self.c)['unattributed'],[6])
+        with self.assertRaisesRegex(ValueError,'lack opening source attribution'):
+            verify_background_identity_coverage(self.c)
+        self.c.rollback()
+        self.assertEqual(digest(self.c),before)
+        self.c.execute('begin immediate')
+        self.assertEqual(reserve_opening_background_identities(self.c,assignments={2:20}),result)
+        self.c.rollback()
+
+
 if __name__ == "__main__":
     unittest.main()

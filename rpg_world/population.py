@@ -116,22 +116,85 @@ def reserve_background_uids(c,partition,count,*,origin='opening'):
     return first,last
 
 
-def plan_background_identity_coverage(c):
-    """Calculate opening reservation requirements, without inventing births.
+def _named_opening_sources(c,assignments):
+    """Attribute existing native residents without treating travel as migration."""
+    sources={}
+    for sid,location in c.execute('select id,location_id from background_population_sources order by id'):
+        if location is not None:sources.setdefault(location,[]).append(sid)
+    parents=dict(c.execute('select id,parent_location_id from locations order by id'))
+    source_ids={sid for sid, in c.execute('select id from background_population_sources')}
+    if not isinstance(assignments,dict) or any(type(a) is not int or type(s) is not int or s not in source_ids
+            for a,s in assignments.items()):
+        raise ValueError('Explicit census assignment requires a native actor and population source')
+    existing={a:(s,l,b) for a,s,l,b in c.execute('select actor,source,anchor_location,basis from sched_named_opening_sources')}
+    allocated=bool(row(c,'select 1 from sched_background_census'))
+    if allocated and assignments:raise ValueError('Opening census attribution is immutable')
+    joins=''
+    residence='a.home_location_id'
+    if schema_installed(c,'actor_life_profiles') and schema_installed(c,'households'):
+        joins='left join actor_life_profiles l on l.actor_id=a.id left join households h on h.id=l.current_household_id'
+        residence='coalesce(h.location_id,a.home_location_id)'
+    candidates=c.execute(f"""select a.id,{residence},a.current_location_id from actors a
+        join sched_native_identities i on i.actor=a.id {joins}
+        where i.origin='native' and a.status not in ('dead','deceased','historical') order by a.id""").fetchall()
+    if set(assignments)-{a for a,_,_ in candidates}:raise ValueError('Census assignment targets a nonresident identity')
+    attributed=[];unresolved=[]
+    for actor,home,current in candidates:
+        if actor in existing:
+            sid,anchor,basis=existing[actor]
+        elif allocated:
+            unresolved.append(actor);continue
+        elif actor in assignments:
+            sid,anchor,basis=assignments[actor],home if home is not None else current,'explicit'
+        else:
+            anchor=home if home is not None else current
+            location=anchor;seen=set();sid=None
+            while location is not None and location not in seen:
+                seen.add(location)
+                matches=sources.get(location,())
+                if matches:
+                    if len(matches)==1:sid=matches[0]
+                    break
+                location=parents.get(location)
+            if sid is None:
+                unresolved.append(actor);continue
+            basis='residence' if home is not None else 'current_location'
+        attributed.append(dict(actor=actor,source=sid,anchor_location=anchor,basis=basis))
+    return attributed,unresolved
 
-    Existing named actors without a reservoir link must be assigned to a
-    source before its residual population can be reserved safely.
+
+def background_census_report(c,assignments=None):
+    """Read-only census projection, retaining the native fractional denominators.
+
+    Apportion indivisible identities by largest remainder, preserving the
+    integer world population that Caerness reports. Never mutate native totals.
     """
-    if not schema_installed(c,'background_population_sources'):return []
+    from math import floor
+    entries=background_identity_coverage(c)
+    if not entries:
+        return dict(state='unavailable',world_population=0,sources=[],attributed=[],unattributed=[],unregistered=[])
+    if not schema_installed(c,'sched_background_census'):
+        raise ValueError('Current scheduling schema required for census')
+    allocated=row(c,'select opening_day,world_population from sched_background_census where id=1')
+    attributed,unresolved=_named_opening_sources(c,{} if assignments is None else assignments)
+    unregistered=[a for a, in c.execute("""select a.id from actors a
+        left join sched_native_identities i on i.actor=a.id
+        where a.actor_type='character' and a.status not in ('dead','deceased','historical')
+        and i.actor is null order by a.id""")]
+    named={}
+    for entry in attributed:named[entry['source']]=named.get(entry['source'],0)+1
+    world=int(val(c,'select sum(population_estimate) from background_population_sources'))
+    if any(e['population']<0 for e in entries):raise ValueError('Negative native source population')
+    floors={e['source_id']:floor(e['population']) for e in entries}
+    fractions=sorted(entries,key=lambda e:(-(e['population']-floors[e['source_id']]),e['source_id']))
+    remainder=world-sum(floors.values())
+    if not 0<=remainder<=sum(e['population']>floors[e['source_id']] for e in entries):
+        raise ValueError('Native world denominator cannot be projected to integral identities')
+    for e in fractions[:remainder]:floors[e['source_id']]+=1
     result=[]
-    for entry in background_identity_coverage(c):
-        source=entry['source_id']
-        partition=entry['partition_id']
+    for entry in entries:
+        source=entry['source_id'];partition=entry['partition_id']
         reserved=val(c,'select coalesce(sum(last_uid-first_uid+1),0) from sched_background_uid_ranges where partition_id=?',(partition,))
-        source_location=val(c,'select location_id from background_population_sources where id=?',(source,))
-        named=val(c,"""select count(*) from actors a join sched_native_identities i on i.actor=a.id
-            where i.origin='native' and a.status not in ('dead','deceased','historical')
-            and a.current_location_id=?""",(source_location,)) if source_location is not None else 0
         retired=val(c,'select coalesce(sum(last_uid-first_uid+1),0) from sched_background_retired_ranges where partition_id=?',(partition,))
         retired+=val(c,"""select count(*) from background_population_identity_links l
             where l.partition_id=? and l.status in ('dead','retired')
@@ -139,42 +202,65 @@ def plan_background_identity_coverage(c):
                 and l.local_uid between u.first_uid and u.last_uid)
             and not exists(select 1 from sched_background_retired_ranges d where d.partition_id=l.partition_id
                 and l.local_uid between d.first_uid and d.last_uid)""",(partition,))
-        residual=entry['population']-entry['allocated_slots']+entry['retired_slots']-reserved+retired-named
-        result.append({**entry,'reserved_slots':reserved,'retired_implicit_slots':retired,'unlinked_local_actors':named,
-            'provisional_residual':residual})
-    return result
+        count=floors[source];residents=named.get(source,0)
+        residual=count-entry['allocated_slots']+entry['retired_slots']-reserved+retired-residents
+        result.append({**entry,'identity_population':count,'reserved_slots':reserved,'retired_implicit_slots':retired,
+            'unlinked_local_actors':residents,'provisional_residual':residual})
+    return dict(state='opening_allocated' if allocated else 'unallocated',world_population=world,
+        opening_day=allocated[0] if allocated else None,opening_world_population=allocated[1] if allocated else None,
+        sources=result,attributed=attributed,unattributed=unresolved,unregistered=unregistered)
+
+
+def plan_background_identity_coverage(c):
+    return background_census_report(c)['sources']
 
 
 def verify_background_identity_coverage(c):
-    """Strict census check for worlds with completed opening allocation."""
-    plan=plan_background_identity_coverage(c)
-    for entry in plan:
+    """Fail closed for unresolved resident attribution or source count drift."""
+    report=background_census_report(c)
+    if report['state']!='opening_allocated':raise ValueError('Opening population census is not allocated')
+    if report['unregistered']:raise ValueError(f"Native characters lack permanent identity registration: {report['unregistered']}")
+    if report['unattributed']:raise ValueError(f"Native characters lack opening source attribution: {report['unattributed']}")
+    for entry in report['sources']:
         if entry['partition_id'] is None or entry['provisional_residual']!=0:
             raise ValueError(f"Population source {entry['source_id']} has inconsistent permanent identity coverage: {entry['provisional_residual']}")
-    return plan
+    return report['sources']
 
 
-def reserve_opening_background_identities(c):
-    """Reserve opening residuals only when every source is unambiguous.
+def reserve_opening_background_identities(c,*,assignments=None):
+    """Allocate an audited opening census once, without creating people.
 
-    This is deliberately an explicit operation, not a daily net-growth
-    calculation: net growth cannot distinguish births from migration.
+    Optional assignments are explicit authoritative scenario data for named
+    residents with no unique native geographic attribution.
     """
     if not c.in_transaction:raise ValueError('Opening reservation requires a transaction')
-    plan=plan_background_identity_coverage(c)
-    if any(p['partition_id'] is None or p['provisional_residual']<0 for p in plan):
-        raise ValueError('Native source identity denominator is unresolved')
-    if row(c,"""select a.id from actors a join sched_native_identities i on i.actor=a.id
-        where i.origin='native' and a.status not in ('dead','deceased','historical')
-        and (select count(*) from background_population_sources s
-             where s.location_id=a.current_location_id)<>1 limit 1"""):
-        raise ValueError('Native character has no unique population source')
-    if any(p['retired_slots'] or p['reserved_slots'] for p in plan):
-        raise ValueError('Opening allocation requires pristine identity reservoirs')
-    for p in plan:
-        if p['provisional_residual']:
-            reserve_background_uids(c,p['partition_id'],p['provisional_residual'])
-    return verify_background_identity_coverage(c)
+    c.execute('savepoint opening_census')
+    try:
+        reconcile_native_identities(c)
+        report=background_census_report(c,assignments)
+        if report['state']!='unallocated':raise ValueError('Opening census requires an unallocated native world')
+        if report['unattributed']:raise ValueError(f"Native characters have no unique population source: {report['unattributed']}")
+        plan=report['sources']
+        if any(p['partition_id'] is None or p['provisional_residual']<0 for p in plan):
+            raise ValueError('Native source identity denominator is unresolved')
+        if any(p['reserved_slots'] for p in plan):
+            raise ValueError('Opening allocation requires unreserved implicit identities')
+        for a in report['attributed']:
+            c.execute('insert into sched_named_opening_sources values(?,?,?,?)',
+                (a['actor'],a['source'],a['anchor_location'],a['basis']))
+        c.execute('insert into sched_background_census values(1,?,?)',
+            (val(c,'select current_day from world_state where id=1'),report['world_population']))
+        for p in plan:
+            if p['provisional_residual']:
+                reserve_background_uids(c,p['partition_id'],p['provisional_residual'])
+        verify_background_identity_coverage(c)
+        result=background_census_report(c)
+    except BaseException:
+        c.execute('rollback to opening_census')
+        c.execute('release opening_census')
+        raise
+    c.execute('release opening_census')
+    return result
 
 
 def retire_background_uid_range(c,partition,first,last):
@@ -249,7 +335,7 @@ def background_identity_coverage(c):
         s.population_estimate as population,
         p.id as partition_id,coalesce(p.sample_size,0) as allocated_slots,
         coalesce((select count(*) from background_population_identity_links l
-            where l.partition_id=p.id and l.status='dead' and l.local_uid<=p.sample_size),0) as retired_slots,
+            where l.partition_id=p.id and l.status in ('dead','retired') and l.local_uid<=p.sample_size),0) as retired_slots,
         coalesce((select count(*) from background_population_identity_links l
             where l.partition_id=p.id and l.actor_id is not null),0) as linked_actors
         from background_population_sources s
@@ -460,6 +546,31 @@ create table if not exists sched_native_identities(
     partition_id integer not null,
     uid integer not null check(uid>0),
     unique(origin,partition_id,uid));
+create table if not exists sched_background_census(
+    id integer primary key check(id=1),
+    opening_day integer not null,
+    world_population integer not null check(world_population>=0));
+create table if not exists sched_named_opening_sources(
+    actor integer primary key references sched_native_identities(actor),
+    source integer not null references background_population_sources(id),
+    anchor_location integer references locations(id),
+    basis text not null check(basis in ('residence','current_location','explicit')));
+create trigger if not exists sched_named_opening_source_immutable
+before update on sched_named_opening_sources
+begin select raise(abort,'Opening source attribution cannot change'); end;
+create trigger if not exists sched_named_opening_source_no_delete
+before delete on sched_named_opening_sources
+begin select raise(abort,'Opening source attribution cannot be deleted'); end;
+create trigger if not exists sched_named_opening_source_closed
+before insert on sched_named_opening_sources
+when exists(select 1 from sched_background_census)
+begin select raise(abort,'Opening census already allocated'); end;
+create trigger if not exists sched_background_census_immutable
+before update on sched_background_census
+begin select raise(abort,'Opening census cannot change'); end;
+create trigger if not exists sched_background_census_no_delete
+before delete on sched_background_census
+begin select raise(abort,'Opening census cannot be deleted'); end;
 create table if not exists sched_background_uid_ranges(
     partition_id integer not null references background_population_partitions(id),
     first_uid integer not null check(first_uid>0),

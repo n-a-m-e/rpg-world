@@ -57,10 +57,32 @@ arrays and aggregate source denominator are unchanged by resolution. A failed
 resolution rolls back all intermediate rows. Repeated addresses return the
 same native actor, and a native death makes the identity unavailable forever.
 
-This is an addressed-identity capability, not a complete census or lossless
-simulation of unaddressed residents. Opening allocation still requires a
-reconciled native source denominator and attribution of named residents;
-anonymous birth/death counts must come from the native demographic authority.
+The read-only `population-census` CLI reports every native source, its
+original expected population, integer identity projection, reserved and
+retired UID counts, attributed named residents and unresolved named actor IDs.
+The integer projection uses largest remainders with source ID as the tie
+breaker and exactly preserves Caerness's reported integer world total; it does
+not change the fractional native age-cohort counts. Opening attribution uses
+native household residence, then home location, then current location only
+when no residence is known, walking the actual location ancestry. A named
+person with a background link is counted by that link, not again as a named
+resident. Explicit scenario assignments can be supplied as
+`--assignment ACTOR SOURCE` to resolve otherwise unknown geography.
+
+`allocate-background-census` freezes verified opening attribution and allocates
+one sparse UID interval for each source's remaining population, atomically.
+It rejects incomplete source evidence, over-counts, prior reservations and
+duplicate allocation. It does not change native headcounts. Both commands
+operate on the shared scheduler schema; run them at native world opening,
+before adding custom populations or advancing. Temporary travel does not
+rewrite the opening attribution. New named identities and later aggregate
+population drift remain visible as unresolved rather than silently assigning
+births or deaths. Anonymous birth/death counts must come from the native
+demographic authority; the fractional annual and movement ledgers do not yet
+provide individual lifecycle receipts.
+
+This is an addressed-identity and opening census capability, not lossless
+simulation of unaddressed residents.
 Geographic placement uses Caerness's source-location calibration at resolution;
 sources without a usable location are rejected rather than inventing one.
 Unmaterialised identities do not yet accumulate individual activity, movement,

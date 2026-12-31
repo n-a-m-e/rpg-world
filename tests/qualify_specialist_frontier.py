@@ -15,6 +15,42 @@ from rpg_world import runtime
 from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,row,dump,actor_mind,persist_actor_mind
 
 
+def qualify_opening_census(c):
+    from rpg_world.population import background_census_report,reserve_opening_background_identities
+    initial=digest(c)
+    report=background_census_report(c)
+    from engine.background_population import current_world_population
+    assert report['world_population']==current_world_population(c)
+    assert sum(s['identity_population'] for s in report['sources'])==report['world_population']
+    native=val(c,"""select count(*) from sched_native_identities i join actors a on a.id=i.actor
+        where i.origin='native' and a.status not in ('dead','deceased','historical')""")
+    assert len(report['attributed'])+len(report['unattributed'])==native
+    assert not report['unregistered']
+    assert digest(c)==initial
+    print('Opening census',report['world_population'],'sources',len(report['sources']),
+        'named attributed',len(report['attributed']),'unattributed',report['unattributed'],flush=True)
+    # Only exercise real complete allocation when upstream supplies sufficient
+    # source evidence. Otherwise qualify the fail-closed path without inventing
+    # source assignments to manufacture a successful native census.
+    c.execute('begin immediate')
+    blocked=report['unattributed'] or any(s['partition_id'] is None or s['provisional_residual']<0 or s['reserved_slots']
+        for s in report['sources'])
+    if blocked:
+        try:reserve_opening_background_identities(c)
+        except ValueError:pass
+        else:raise AssertionError('Ambiguous native census unexpectedly allocated')
+        assert digest(c)==initial
+    else:
+        result=reserve_opening_background_identities(c)
+        assert all(s['provisional_residual']==0 for s in result['sources'])
+        assert current_world_population(c)==report['world_population']
+        assert_database_integrity(c)
+    c.rollback()
+    assert digest(c)==initial
+    print('PASS opening census native denominator and unique named attribution; allocation',
+        'blocked by native evidence' if blocked else 'verified',flush=True)
+
+
 def qualify_implicit_identities(c,scheduler,day):
     """Real native materialisation, not a simulated identity-provider fixture."""
     from rpg_world.population import (reserve_background_uids,apply_background_identity_demography,
@@ -135,6 +171,7 @@ def qualify_universal(sources,opening,destination):
             scheduler.set_detail(c,actor,'auto')
         c.commit()
         print('PASS universal opening enrolment and actual reversible physiology',len(natives),flush=True)
+        qualify_opening_census(c)
         qualify_implicit_identities(c,scheduler,day)
         start=commit_world_tick(c)
         initial=digest(c)

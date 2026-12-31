@@ -1386,6 +1386,7 @@ class Scheduler(Loop,InstructionOperations):
             if (not schema_installed(c,'sched_native_role_reviews') or not schema_installed(c,'sched_native_execution') or
                     any(r[1]=='due_tick' and r[3] for r in c.execute('pragma table_info(sched_reconsider)')) or
                     not {'allocated_day','origin'}<={r[1] for r in c.execute('pragma table_info(sched_background_uid_ranges)')} or
+                    not schema_installed(c,'sched_background_census') or not schema_installed(c,'sched_named_opening_sources') or
                     not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
             self.check(c);return
@@ -2339,6 +2340,8 @@ def scheduler_cli(argv, factories, *, default_layer):
     group.add_argument('--population',type=int,required=True);group.add_argument('--cadence-ticks',type=int,required=True)
     group.add_argument('--birth-ppm',type=int,required=True);group.add_argument('--death-ppm',type=int,required=True)
     census=s.add_parser('group-view');census.add_argument('cohort',type=int)
+    for command in ('population-census','allocate-background-census'):
+        pc=s.add_parser(command);pc.add_argument('--assignment',nargs=2,type=int,action='append',metavar=('ACTOR','SOURCE'),default=[],help='Explicit native census attribution')
     co=s.add_parser('collective-outcomes');co.add_argument('cohort',type=int)
     member=s.add_parser('resolve-group-member');member.add_argument('cohort',type=int);member.add_argument('ordinal',type=int)
     dv=s.add_parser('detail-view');dv.add_argument('--actor',type=int,required=True)
@@ -2370,7 +2373,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
-    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes','set-detail','detail-view') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes','set-detail','detail-view','population-census','allocate-background-census') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
         with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
@@ -2425,6 +2428,19 @@ def scheduler_cli(argv, factories, *, default_layer):
             c.execute('pragma query_only=on')
             print(dump(InstructionOperations().collective_outcomes(c,a.cohort)))
         return
+    if a.cmd in ('population-census','allocate-background-census'):
+        from .population import background_census_report,reserve_opening_background_identities
+        assignments=dict(a.assignment)
+        if len(assignments)!=len(a.assignment):p.error('Duplicate explicit census actor assignment')
+        with contextlib.closing(open_campaign()) as c,c:
+            if a.cmd=='population-census':
+                c.execute('pragma query_only=on')
+                result=background_census_report(c,assignments)
+            else:
+                c.execute('begin immediate')
+                result=reserve_opening_background_identities(c,assignments=assignments)
+                if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
+        print(dump(result));return
     if a.cmd=='group-view':
         with contextlib.closing(open_campaign()) as c:
             c.execute('pragma query_only=on')
