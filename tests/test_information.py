@@ -76,6 +76,18 @@ class InformationAudit(unittest.TestCase):
         self.assertEqual(information.observe_testimony(None,belief,4,7,evidence_kind='testimony',summary='claim',reliability=.6),(17,'belief'))
         self.assertEqual(calls[-1],('observe',7,4,17,{}))
 
+    def test_direct_reply_uses_native_observation_for_participants(self):
+        calls=[]
+        s=information.EvidenceOperations()
+        s.api=N(belief=N(ensure_claim=lambda c,key,statement,**kw:calls.append(('claim',key,statement,kw)) or 3,
+                         add_claim_evidence=lambda c,claim,**kw:calls.append(('evidence',claim,kw)) or 17,
+                         observe_claim=lambda c,actor,claim,eid,**kw:calls.append(('observe',actor,claim,eid,kw)) or N(stance='accepts')))
+        self.assertEqual(s.record_reply(None,12,'A direct reply',8,[8,9],20,'accepted',4),(3,17))
+        self.assertEqual(calls[0][1:3],('story:reply:12','A direct reply'))
+        self.assertEqual(calls[1][2]['metadata'],{'interaction':12,'outcome':'accepted','not_private_attitude':True})
+        self.assertEqual(calls[1][2]['source_id'],20)
+        self.assertEqual(calls[2:],[('observe',actor,3,17,dict(received_day=4,access_kind='direct_reply',weight=1,reason='direct interaction reply')) for actor in (8,9)])
+
     def test_current_routine_tie_policy_and_higher_verification_score(self):
         with connect(':memory:') as c:
             c.executescript("create table actor_beliefs(actor_id,claim_id,stance);insert into actor_beliefs values(1,2,'accepts'),(1,3,'rejects'),(4,2,'accepts')")
