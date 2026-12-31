@@ -23,8 +23,13 @@ def reconcile_partition(c, partition, day, *, advance_due=False):
         if actor_status is None:raise ValueError('Resolved population identity lost its native actor')
         if uid in resolved:raise ValueError('Duplicate background resolution')
         slot=int(uid)-1
-        state.snapshot(uid)  # validate the native UID rather than guessing a slot
-        resolved.add(slot)
+        implicit=uid>state.uid.size
+        if implicit:
+            if not background_uid_reserved(c,partition,uid):
+                raise ValueError('Resolved actor has an unallocated implicit identity')
+        else:
+            state.snapshot(uid)
+            resolved.add(slot)
         deceased=actor_status in ('dead','deceased') or life_status=='deceased'
         expected='dead' if deceased else 'crystallized'
         if status!=expected:
@@ -35,6 +40,10 @@ def reconcile_partition(c, partition, day, *, advance_due=False):
             ('dead' if deceased else 'resolved',actor,partition,uid,'dead' if deceased else 'resolved',actor))
         # Never let the sampled mortality draw kill a promoted living actor.
         # Freeze sampled attributes at resolution; the native actor is authoritative.
+        if implicit:
+            if not deceased and not background_uid_alive(c,partition,uid):
+                raise ValueError('Living native actor has a retired implicit identity')
+            continue
         if deceased and state.alive[slot]:
             state.alive[slot]=False;changed=True
         elif not deceased and not state.alive[slot]:
