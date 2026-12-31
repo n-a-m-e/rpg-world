@@ -436,6 +436,23 @@ def apply_background_identity_demography(c,partition,births,deaths):
     if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
+def unresolved_background_participants(c):
+    """Read unlinked background identity sets without allocating native actors.
+
+    Sampled and implicit UIDs share the same permanent partition namespace.
+    Linked latent identities are not yet execution participants in this view.
+    """
+    if not schema_installed(c,'background_population_partitions'):return []
+    participants=[]
+    for partition, in c.execute("""select id from background_population_partitions
+        where status='active' order by id"""):
+        sampled=unresolved_sampled_identity_intervals(c,partition)
+        implicit=unresolved_implicit_identity_intervals(c,partition) if schema_installed(c,'sched_background_uid_ranges') else []
+        intervals=merge_identity_intervals(sampled+implicit)
+        if intervals:participants.append(('background',partition,tuple(intervals),None))
+    return participants
+
+
 def unresolved_sampled_identity_intervals(c,partition):
     """Read living unlinked sampled identities from Caerness's native state."""
     from engine import background_population as native
