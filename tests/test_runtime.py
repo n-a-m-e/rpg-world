@@ -386,7 +386,7 @@ class CanonicalRuntimeOperations(unittest.TestCase):
             c.execute('begin immediate')
             self.assertIsNone(runtime.next_native_role_day(c,3,5))
             self.assertEqual(runtime.next_native_role_day(c,3,20),6)
-            c.execute('update simulation_profiles set next_review_day=4 where actor=2')
+            c.execute('update simulation_profiles set next_review_day=4 where actor_id=2')
             runtime.synchronize_native_role_reviews(c,4)
             self.assertEqual(runtime.resolve_due_native_roles(c,4,resolve,logger),{'resolved':0})
             self.assertEqual(runtime.resolve_due_native_roles(c,7,resolve,logger),{'resolved':2})
@@ -405,7 +405,7 @@ class CanonicalRuntimeOperations(unittest.TestCase):
             self.assertEqual(digest(c),before)
             c.execute('begin immediate')
             def fail(db,actor,elapsed,*,event_logger):
-                db.execute('update simulation_profiles set next_review_day=1000 where actor=?',(actor,))
+                db.execute('update simulation_profiles set next_review_day=1000 where actor_id=?',(actor,))
                 raise RuntimeError('native resolver failed')
             with self.assertRaisesRegex(RuntimeError,'native resolver failed'):
                 runtime.resolve_due_native_roles(c,7,fail,logger)
