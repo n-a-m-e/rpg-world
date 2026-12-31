@@ -843,6 +843,10 @@ class InstructionOperations:
                 initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
                     c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
                 self.bind_biology(c,actor,model,initial_needs=initial)
+        # The roster is an execution index, not a historical identity registry.
+        c.execute("""delete from sched_roster where actor not in
+            (select id from actors where actor_type='character'
+                and status not in ('dead','deceased','historical'))""")
         if schema_installed(c,'sched_group_identities'):
             c.execute("""delete from sched_roster where actor in
                 (select actor from sched_group_identities where execution_owner='counted' and actor is not null and retired=0)""")
@@ -1432,6 +1436,8 @@ class Scheduler(Loop,InstructionOperations):
             from .population import verify_group_identities
             for cohort, in c.execute('select cohort from sched_population_groups order by cohort'):
                 verify_group_identities(c,cohort)
+        assert not row(c,"""select r.actor from sched_roster r join actors a on a.id=r.actor
+            where a.actor_type<>'character' or a.status in ('dead','deceased','historical') limit 1"""), 'Inactive actor retains execution roster membership'
         counted="exists(select 1 from sched_group_identities g where g.actor=a.id and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else '0'
         if row(c,"select 1 from sched_biology where id='native/unknown'"):
             assert not row(c,f"""select a.id from actors a left join sched_roster r on r.actor=a.id

@@ -2031,6 +2031,14 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(val(c,'select model from sched_actor_biology where actor=3'),'corrected-species')
             self.assertEqual(actor_mind(c,3)['needs'],{k:prior[k] for k in ('hunger','fatigue')})
             self.assertEqual(val(c,'select count(*) from sched_accounts'),0)
+            # Death retires execution membership without erasing historical mind state.
+            prior=actor_mind(c,7)
+            c.execute("update actors set status='deceased' where id=7")
+            scheduler.refresh_roster(c)
+            self.assertIsNone(val(c,'select actor from sched_roster where actor=7'))
+            self.assertEqual(actor_mind(c,7),prior)
+            scheduler.refresh_roster(c)
+            self.assertIsNone(val(c,'select actor from sched_roster where actor=7'))
 
     def test_roster_discovers_native_minds_without_provisioning_economy(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
