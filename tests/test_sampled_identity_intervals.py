@@ -1,15 +1,27 @@
 """Qualification of sampled permanent identity enumeration."""
 import sqlite3
+import sys
 import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
 import numpy as np
 from rpg_world.population import unresolved_sampled_identity_intervals
 
 
 class SampledIdentityIntervalsTest(unittest.TestCase):
+    def setUp(self):
+        native=ModuleType('engine.background_population')
+        native.load_partition=Mock()
+        engine=ModuleType('engine')
+        engine.__path__=[]
+        engine.background_population=native
+        modules=patch.dict(sys.modules,{'engine':engine,'engine.background_population':native})
+        modules.start()
+        self.addCleanup(modules.stop)
+        self.native=native
+
     def test_survival_links_and_read_only_intervals(self):
-        from engine import background_population as native
+        native=self.native
         state=SimpleNamespace(
             uid=np.arange(1,9,dtype=np.int64),
             alive=np.array([True,True,False,True,True,True,False,True]),
@@ -27,7 +39,7 @@ class SampledIdentityIntervalsTest(unittest.TestCase):
             self.assertEqual(list(c.iterdump()),before)
 
     def test_inactive_empty_and_duplicate_membership(self):
-        from engine import background_population as native
+        native=self.native
         state=SimpleNamespace(uid=np.array([1,2]),alive=np.array([True,True]),
                               active_uids=np.array([0,0]))
         with sqlite3.connect(':memory:') as c:
