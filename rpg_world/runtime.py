@@ -314,7 +314,7 @@ def release_native_camera(c):
 def native_decision_candidates(c, actor, tier, day):
     from engine import decisions, decision_runtime
     envelope=decisions.build_actor_context(c,actor,day)
-    candidates=decision_runtime.generate_candidates(c,actor,tier,day,envelope)
+    candidates=decision_runtime.generate_candidates(c,actor,'ACTIVE',day,envelope)
     return envelope,candidates
 
 
@@ -324,6 +324,8 @@ def native_instruction_decision(c, actor, tier, day, original):
     """
     if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
         return original(c,actor,tier,day)
+    # Native behavioural resolution is independent of physiological storage detail.
+    tier='ACTIVE'
     busy=row(c,"""select 1 from sched_activities where actor=? and status='running'
         and kind<>'idle' and started_tick<? and due_tick>=?""",(actor,day*48,day*48))
     modelled=row(c,'select 1 from sched_actor_biology where actor=?',(actor,))
