@@ -1138,6 +1138,18 @@ def universal_execution_participants(c):
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
 
+def verify_universal_execution_participants(c,participants=None):
+    """Validate a participant snapshot against current authoritative owners.
+
+    This checks the existing providers, not independent population completeness.
+    Return the validated snapshot for callers that need to inspect it.
+    """
+    participants=list(universal_execution_participants(c) if participants is None else participants)
+    verify_execution_handles(c,participants)
+    verify_compressed_execution_membership(c,participants)
+    return participants
+
+
 def verify_compressed_execution_membership(c,participants):
     """Compare compressed ownership against native population membership."""
     validate_execution_ownership(participants)
