@@ -601,6 +601,9 @@ def verify_native_identity_links(c):
         from background_population_identity_links l join sched_native_identities i on i.actor=l.actor_id
         where i.origin<>'background' or i.partition_id<>l.partition_id or i.uid<>l.local_uid limit 1"""):
         raise ValueError('Background actor registered under a different permanent identity')
+    for actor,uid in c.execute("select actor,uid from sched_native_identities where origin='latent'"):
+        if native_singleton_latent_origin(c,actor)!=uid:
+            raise ValueError('Native singleton latent identity link changed')
     if row(c,"""select g.actor from sched_group_identities g join sched_native_identities i on i.actor=g.actor
         where i.origin<>'cohort' or i.partition_id<>g.cohort or i.uid<>g.uid limit 1"""):
         raise ValueError('Cohort actor registered under a different permanent identity')
@@ -1188,6 +1191,11 @@ def verify_living_latent_coverage(c,participants):
         where e.latent_kind='person' and e.status in ('latent','partially_crystallized')
         order by e.id,l.partition_id,l.local_uid"""):
         if actor is not None:continue
+        if partition is None and count==1 and owners.get(latent)==('latent',0,latent):
+            if not row(c,"""select 1 from latent_entities where id=? and status='latent'
+                and crystallized_entity_id is null""",(latent,)):
+                raise ValueError(f'Native latent person {latent} has unsupported lineage')
+            continue
         if count!=1 or partition is None or status!='latent':
             raise ValueError(f'Native latent person {latent} lacks supported permanent identity ownership')
         if owners.get(latent)!=('background',partition,uid):
@@ -1276,7 +1284,7 @@ def verify_execution_handles(c,participants):
                 and g.retired=0 and g.execution_owner='counted')"""):
             if actors.get(actor)==(origin,partition,uid):del actors[actor]
     if latent:
-        for origin,partition,intervals,handle in latent_background_participants(c):
+        for origin,partition,intervals,handle in latent_background_participants(c)+native_singleton_latent_participants(c):
             if latent.get(handle)==(origin,partition,intervals[0][0]):del latent[handle]
     if actors or latent:
         raise ValueError('Execution handle does not match authoritative identity owner')
