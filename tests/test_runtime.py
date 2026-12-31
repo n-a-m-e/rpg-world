@@ -2397,5 +2397,37 @@ class SchedulerProbeTest(unittest.TestCase):
         with connect(self.base) as c:
             self.assertEqual(digest(c), self.before)
 
+class ImplicitIdentityAllocationTests(unittest.TestCase):
+    def test_birth_epochs_retirement_and_nonrecycling(self):
+        from rpg_world.population import (GROUP_SCHEMA,reserve_background_uids,
+            apply_background_identity_demography,background_uid_alive,background_uid_reserved)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""create table world_state(id integer primary key,current_day integer);
+                insert into world_state values(1,10);
+                create table background_population_partitions(id integer primary key,sample_size integer);
+                insert into background_population_partitions values(1,32);
+                create table background_population_identity_links(partition_id integer,local_uid integer,status text);
+                """+GROUP_SCHEMA)
+            c.execute('begin immediate')
+            self.assertEqual(reserve_background_uids(c,1,3),(33,35))
+            c.execute('update world_state set current_day=25 where id=1')
+            apply_background_identity_demography(c,1,2,1)
+            self.assertEqual([tuple(r) for r in c.execute(
+                'select first_uid,last_uid,allocated_day,origin from sched_background_uid_ranges order by first_uid')],
+                [(33,35,10,'opening'),(36,37,25,'birth')])
+            self.assertTrue(background_uid_reserved(c,1,33))
+            self.assertFalse(background_uid_alive(c,1,33))
+            self.assertTrue(background_uid_alive(c,1,34))
+            self.assertTrue(background_uid_alive(c,1,37))
+            self.assertFalse(background_uid_reserved(c,1,38))
+            self.assertEqual(reserve_background_uids(c,1,1),(38,38))
+            with self.assertRaises(sqlite3.DatabaseError):
+                c.execute("update sched_background_uid_ranges set allocated_day=27 where first_uid=33")
+            with self.assertRaises(sqlite3.DatabaseError):
+                c.execute("delete from sched_background_uid_ranges where first_uid=33")
+            c.rollback()
+            self.assertEqual(val(c,'select count(*) from sched_background_uid_ranges'),0)
+
+
 if __name__ == "__main__":
     unittest.main()

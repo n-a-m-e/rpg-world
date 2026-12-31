@@ -15,6 +15,86 @@ from rpg_world import runtime
 from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val,row,dump,actor_mind,persist_actor_mind
 
 
+def qualify_implicit_identities(c,scheduler,day):
+    """Real native materialisation, not a simulated identity-provider fixture."""
+    from rpg_world.population import (reserve_background_uids,apply_background_identity_demography,
+        resolve_background,reconcile_partition,background_uid_alive,_implicit_birth_facts)
+    from engine.household_life import mark_actor_deceased
+    source=row(c,"""select p.id,p.seed,p.sample_size from background_population_partitions p
+        join background_population_sources s on s.id=p.source_id
+        where s.location_id is not null and s.population_estimate>p.sample_size+1000
+        order by p.id limit 1""")
+    assert source is not None,'Opening has no sufficiently large local reservoir'
+    partition,seed,sample=source
+    initial=digest(c)
+    def run():
+        c.execute('begin immediate')
+        source_total=val(c,'select sum(population_estimate) from background_population_sources')
+        sample_state=val(c,'select state_sha256 from background_population_partitions where id=?',(partition,))
+        first,last=reserve_background_uids(c,partition,128)
+        assert first==sample+1
+        # Calibration: the native denominator already includes the anonymous
+        # residents (including one newly born identity). Reservation adds none.
+        apply_background_identity_demography(c,partition,1,1)
+        newborn_uid=last+1
+        assert not background_uid_alive(c,partition,first)
+        ages={u:(day-_implicit_birth_facts(seed,u,day,'opening')[0])//365 for u in range(first+1,last+1)}
+        adult=next(u for u,a in ages.items() if 18<=a<60)
+        youth=next(u for u,a in ages.items() if 13<=a<18)
+        instruction=scheduler.instruct_background(c,'implicit-identity-sleep',partition,adult,'sleep',48,priority=99)
+        actor=instruction['actor'];mind=actor_mind(c,actor)
+        assert scheduler.instruct_background(c,'implicit-identity-sleep',partition,adult,'sleep',48,priority=99)['actor']==actor
+        assert resolve_background(c,partition,adult,reason='repeat qualification')==actor
+        assert scheduler.set_background_detail(c,partition,adult,'aggregate')['need_state'] is not None
+        assert scheduler.set_background_detail(c,partition,adult,'detailed')['provider']=='specialist'
+        assert actor_mind(c,actor)==mind
+        teenager=scheduler.set_background_detail(c,partition,youth,'detailed')['actor']
+        newborn=scheduler.set_background_detail(c,partition,newborn_uid,'detailed')['actor']
+        for uid,a,stage in ((adult,actor,'adult'),(youth,teenager,'youth'),(newborn_uid,newborn,'infant')):
+            life=row(c,'select birth_day,demographic_sex,life_stage from actor_life_profiles where actor_id=?',(a,))
+            facts=_implicit_birth_facts(seed,uid,day,'birth' if uid==newborn_uid else 'opening')
+            assert tuple(life)==(*facts,stage),tuple(life)
+            assert tuple(row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(a,)))==('background',partition,uid)
+            assert val(c,'select actor_id from background_population_identity_links where partition_id=? and local_uid=?',(partition,uid))==a
+            assert row(c,'select 1 from sched_roster where actor=?',(a,))
+        assert val(c,'select model from sched_actor_biology where actor=?',(newborn,))=='native/infant'
+        assert val(c,'select current_stage from cultivation_profiles where actor_id=?',(newborn,)) is None
+        # A failed native mutation must leave neither profile nor actor behind.
+        from engine import person_ecology
+        another=next(u for u,a in ages.items() if 18<=a<60 and u!=adult)
+        before=digest(c)
+        with patch.object(person_ecology,'resolve_background_person',side_effect=RuntimeError('injected provider failure')):
+            try:resolve_background(c,partition,another,reason='qualification failure')
+            except RuntimeError:pass
+            else:raise AssertionError('Native failure unexpectedly resolved')
+        assert digest(c)==before
+        assert not row(c,'select 1 from background_person_profiles where partition_id=? and local_uid=?',(partition,another))
+        for uid in (first,newborn_uid+1):
+            before=digest(c)
+            try:resolve_background(c,partition,uid,reason='invalid qualification')
+            except ValueError:pass
+            else:raise AssertionError('Retired or unallocated identity resolved')
+            assert digest(c)==before
+        assert val(c,'select state_sha256 from background_population_partitions where id=?',(partition,))==sample_state
+        assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
+        mark_actor_deceased(c,teenager,reason='qualification native death')
+        reconcile_partition(c,partition,day)
+        assert not background_uid_alive(c,partition,youth)
+        before=digest(c)
+        try:resolve_background(c,partition,youth,reason='reject resurrection')
+        except ValueError:pass
+        else:raise AssertionError('Deceased identity resurrected')
+        assert digest(c)==before
+        assert_database_integrity(c)
+        result=digest(c)
+        c.rollback()
+        assert digest(c)==initial
+        return result
+    first=run()
+    assert run()==first
+    print('PASS implicit permanent identities, infant/youth/adult, instruction, native death, atomicity and replay',first,flush=True)
+
+
 def qualify_universal(sources,opening,destination):
     """Production installation, all opening identities plus new life/species."""
     from rpg_world.state import actor_detail
@@ -55,6 +135,7 @@ def qualify_universal(sources,opening,destination):
             scheduler.set_detail(c,actor,'auto')
         c.commit()
         print('PASS universal opening enrolment and actual reversible physiology',len(natives),flush=True)
+        qualify_implicit_identities(c,scheduler,day)
         start=commit_world_tick(c)
         initial=digest(c)
         def run():

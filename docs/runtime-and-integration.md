@@ -44,6 +44,29 @@ also accepts `--dc DC`. Story and supply support actor-specific views. The
 scheduler uses durable receipts, and retries reuse saved decisions rather than
 rescoring.
 
+## Sparse permanent background identities
+
+Opening residuals and explicit anonymous births can be reserved as immutable
+UID intervals with their allocation day and origin. A causal instruction or
+detail request for an allocated, living UID outside the sample materialises
+only that native profile through Caerness's existing PERSONECO trait draws
+and person/latent resolution ladder. Opening ages use the native age-band
+calibration on a UID-specific random stream; births retain their actual
+allocation day and start without an attained cultivation stage. The sample
+arrays and aggregate source denominator are unchanged by resolution. A failed
+resolution rolls back all intermediate rows. Repeated addresses return the
+same native actor, and a native death makes the identity unavailable forever.
+
+This is an addressed-identity capability, not a complete census or lossless
+simulation of unaddressed residents. Opening allocation still requires a
+reconciled native source denominator and attribution of named residents;
+anonymous birth/death counts must come from the native demographic authority.
+Geographic placement uses Caerness's source-location calibration at resolution;
+sources without a usable location are rejected rather than inventing one.
+Unmaterialised identities do not yet accumulate individual activity, movement,
+relationships or learning. Reinstall the scheduling layer from a native world
+to use the current interval schema; obsolete interval formats are not migrated.
+
 ## Native background deadlines
 
 The pinned Caerness ProcessRegistry schedules active background processes on

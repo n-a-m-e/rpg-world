@@ -5,6 +5,7 @@ to one actor without creating another person. Resolved slots are archival;
 native actor life state alone determines subsequent survival.
 """
 from unittest.mock import patch
+from types import SimpleNamespace
 import json
 from .state import row, val, dump, schema_installed
 
@@ -97,20 +98,21 @@ def reconcile_native_identities(c):
         c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
 
 
-def reserve_background_uids(c,partition,count):
+def reserve_background_uids(c,partition,count,*,origin='opening'):
     """Reserve an append-only interval without materialising profiles or arrays.
 
     Reservation is not demographic creation; callers must reconcile the native
     population denominator and existing tracked people before allocating.
     """
-    if not c.in_transaction or type(count) is not int or count<1:
-        raise ValueError('UID reservation requires a transaction and positive count')
+    if not c.in_transaction or type(count) is not int or count<1 or origin not in ('opening','birth'):
+        raise ValueError('UID reservation requires a transaction, positive count and valid origin')
     sample=val(c,'select sample_size from background_population_partitions where id=?',(partition,))
     if sample is None:raise ValueError('Unknown native identity partition')
     high=val(c,'select coalesce(max(last_uid),0) from sched_background_uid_ranges where partition_id=?',(partition,))
     first=max(sample,high)+1
     last=first+count-1
-    c.execute('insert into sched_background_uid_ranges values(?,?,?)',(partition,first,last))
+    day=val(c,'select current_day from world_state where id=1')
+    c.execute('insert into sched_background_uid_ranges values(?,?,?,?,?)',(partition,first,last,day,origin))
     return first,last
 
 
@@ -220,7 +222,7 @@ def apply_background_identity_demography(c,partition,births,deaths):
         if not remaining:break
     if remaining:raise ValueError('Anonymous deaths exceed living implicit identities')
     for first,last in victims:retire_background_uid_range(c,partition,first,last)
-    if births:reserve_background_uids(c,partition,births)
+    if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
 def background_uid_alive(c,partition,uid):
@@ -279,7 +281,60 @@ def verify_native_identity_links(c):
         raise ValueError('Native cohort identity link changed')
 
 
+def _implicit_birth_facts(seed,uid,allocated_day,origin):
+    """Native age calibration, with an identity-local deterministic random stream."""
+    from engine import background_population as native
+    import numpy as np
+    rng=np.random.default_rng([int(seed)&((1<<64)-1),int(uid),0x504f5042])
+    age=int(native._sample_age_days(rng,1)[0]) if origin=='opening' else 0
+    return allocated_day-age,'female' if int(rng.integers(0,2)) else 'male'
+
+
+def _implicit_background_profile(c,record,uid):
+    """Persist only the addressed profile; reuse native PERSONECO trait draws."""
+    from engine import person_ecology as pe
+    from engine.cultivation import location_in_hearth
+    partition=record['id'];seed=int(record['seed'])
+    allocation=row(c,"""select allocated_day,origin from sched_background_uid_ranges
+        where partition_id=? and first_uid<=? and last_uid>=?""",(partition,uid,uid))
+    if allocation is None:raise ValueError('Implicit background identity is not allocated')
+    birth,sex=_implicit_birth_facts(seed,uid,allocation['allocated_day'],allocation['origin'])
+    source=row(c,'select * from background_population_sources where id=?',(record['source_id'],))
+    if source is None:raise ValueError('Native population source disappeared')
+    location=pe._source_location(c,source,seed,uid)
+    if location is None:raise ValueError('Implicit identity has no native source location')
+    occupation=pe._pick(pe._OCCUPATIONS,seed,uid,'occupation')
+    given=pe._pick(pe._FIRST,seed,uid,'given')
+    family=pe._pick(pe._LAST,seed,uid,'family')
+    core,stage=pe._profile_stage(seed,uid,location_in_hearth(c,location),sex)
+    if allocation['origin']=='birth':stage=None
+    c.execute("""insert into background_person_profiles(
+        partition_id,local_uid,source_id,current_location_id,given_name,family_name,birth_day,
+        demographic_sex,occupation_domain,social_archetype,open_core,current_stage,
+        command_aptitude,economic_aptitude,medical_aptitude,teaching_aptitude,criminal_familiarity,
+        status,seeded_day,metadata_json)
+        values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'background',?,?)""",
+        (partition,uid,source['id'],location,given,family,birth,sex,occupation,f'ordinary_{occupation}',core,stage,
+         *(round(pe._score(seed,uid,key)*100,6) for key in ('command','economic','medical','teaching','criminal')),
+         allocation['allocated_day'],dump({'identity_traits_seeded_by_uid':True,'lazy_profile':True,
+            'allocation_origin':allocation['origin'],'stable_name':f'{given} {family}','population_delta':0})))
+    return row(c,'select * from background_person_profiles where partition_id=? and local_uid=?',(partition,uid))
+
+
 def resolve_background(c,partition,uid,*,reason):
+    """Materialise one permanent identity atomically through native resolution."""
+    if not c.in_transaction:raise ValueError('Background resolution requires a transaction')
+    c.execute('savepoint resolve_background_identity')
+    try:actor=_resolve_background(c,partition,uid,reason=reason)
+    except BaseException:
+        c.execute('rollback to resolve_background_identity')
+        c.execute('release resolve_background_identity')
+        raise
+    c.execute('release resolve_background_identity')
+    return actor
+
+
+def _resolve_background(c,partition,uid,*,reason):
     """Resolve an exact, pre-existing native person; no population increment.
 
     This path is for a causal event or an instruction to an already identified
@@ -294,31 +349,50 @@ def resolve_background(c,partition,uid,*,reason):
     link=row(c,'select status,actor_id,latent_entity_id from background_population_identity_links where partition_id=? and local_uid=?',(partition,uid))
     if link is not None and link['actor_id'] is not None:
         actor=link['actor_id']
-        if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)):
+        if link['status'] in ('dead','retired') or not row(c,"""select 1 from actors a
+            left join actor_life_profiles p on p.actor_id=a.id where a.id=?
+            and a.status not in ('dead','deceased','historical') and coalesce(p.life_status,'living')<>'deceased'""",(actor,)):
             raise ValueError('Background identity is deceased')
         reconcile_native_identities(c)
         verify_native_identity_links(c)
         return actor
-    _,state=native.load_partition(c,partition)
-    if uid>state.uid.size:
+    record,state=native.load_partition(c,partition)
+    implicit=uid>state.uid.size
+    if implicit:
         if not background_uid_alive(c,partition,uid):
             raise ValueError('Implicit background identity is not living and allocated')
-        raise NotImplementedError('Implicit identity requires a persistent native materialisation provider')
-    if not state.snapshot(uid)['alive'] or (profile is not None and profile['status']!='background') or (link and link['status'] in ('dead','retired')):
+        if profile is None:profile=_implicit_background_profile(c,record,uid)
+    elif not state.snapshot(uid)['alive']:
+        raise ValueError('Background identity is not living and available')
+    if (profile is not None and profile['status']!='background') or (link and link['status'] in ('dead','retired')):
         raise ValueError('Background identity is not living and available')
     # Unprofiled sample identities and adolescents use Caerness's other
     # native resolution ladder. PERSONECO01's direct resolver writes an
     # invalid adolescent stage in this pin; latent resolution uses youth.
     age=None if profile is None else (day-int(profile['birth_day']))//365
     latent_id=link['latent_entity_id'] if link else None
+    name=person_ecology._unique_actor_name(c,profile) if profile is not None else None
+    if implicit and row(c,'select 1 from actors where name=?',(name,)):
+        name=f"{profile['given_name']} {profile['family_name']} [background {partition}:{uid}]"
     if latent_id is None and (profile is None or 13<=age<18):
-        latent_id=native.promote_identity_to_latent(c,partition,uid,reason=reason,
-            archetype=None if profile is None else f"resolved_{profile['occupation_domain']}")
+        def promote():
+            return native.promote_identity_to_latent(c,partition,uid,reason=reason,
+                archetype=None if profile is None else f"resolved_{profile['occupation_domain']}")
+        if implicit:
+            # The native promotion kernel reads only one snapshot. Supply the
+            # persistent sparse identity, never resize or replace its reservoir.
+            def snapshot(addressed):
+                if addressed!=uid:raise KeyError(addressed)
+                return {'local_uid':uid,'age_days':day-int(profile['birth_day']),'alive':True,
+                    'demographic_sex':profile['demographic_sex'],'exposure_score':0.0}
+            with patch.object(native,'load_partition',return_value=(record,SimpleNamespace(snapshot=snapshot))):
+                latent_id=promote()
+        else:latent_id=promote()
         if profile is not None:
             # The pre-existing richer profile, not a new random draw, owns
             # these known facts. Project them to the native latent resolver.
             constraints=json.loads(val(c,'select constraints_json from latent_entities where id=?',(latent_id,)))
-            constraints.update(name=person_ecology._unique_actor_name(c,profile),birth_day=profile['birth_day'],
+            constraints.update(name=name,birth_day=profile['birth_day'],
                 demographic_sex=profile['demographic_sex'],open_core=bool(profile['open_core']),stage=profile['current_stage'])
             c.execute('update latent_entities set constraints_json=?,location_id=? where id=?',
                 (dump(constraints),profile['current_location_id'],latent_id))
@@ -331,7 +405,8 @@ def resolve_background(c,partition,uid,*,reason):
         # The upstream resolver accepts a ranked candidate rather than a UID.
         # Supply exactly the validated native profile to the existing mutation
         # path; no copied person generator or alternate identity store.
-        with patch.object(person_ecology,'find_background_candidate',return_value=profile):
+        with patch.object(person_ecology,'find_background_candidate',return_value=profile), \
+                patch.object(person_ecology,'_unique_actor_name',return_value=name):
             actor=person_ecology.resolve_background_person(c,reason=reason,demand_kind='causal_resolution')
         if actor is None:raise ValueError('Native background resolution failed')
     link=row(c,'select actor_id from background_population_identity_links where partition_id=? and local_uid=?',(partition,uid))
@@ -339,6 +414,12 @@ def resolve_background(c,partition,uid,*,reason):
         raise ValueError('Native materialisation did not preserve permanent background identity')
     duplicates=val(c,'select count(*) from background_population_identity_links where actor_id=?',(actor,))
     if duplicates!=1:raise ValueError('Native actor has multiple background identities')
+    # The native household stage vocabulary includes infants; the older
+    # materialisers do not distinguish them from children at creation.
+    from engine import household_life
+    life=row(c,'select birth_day,demographic_sex,life_stage from actor_life_profiles where actor_id=?',(actor,))
+    if life is not None and life['birth_day'] is not None and life['life_stage']!=household_life._stage_for_age(day-life['birth_day']):
+        household_life.set_life_profile(c,actor,birth_day=life['birth_day'],demographic_sex=life['demographic_sex'])
     reconcile_partition(c,partition,day)
     reconcile_native_identities(c)
     return actor
@@ -383,6 +464,8 @@ create table if not exists sched_background_uid_ranges(
     partition_id integer not null references background_population_partitions(id),
     first_uid integer not null check(first_uid>0),
     last_uid integer not null check(last_uid>=first_uid),
+    allocated_day integer not null,
+    origin text not null check(origin in ('opening','birth')),
     primary key(partition_id,first_uid));
 create table if not exists sched_background_retired_ranges(
     partition_id integer not null references background_population_partitions(id),

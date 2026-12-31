@@ -1385,6 +1385,7 @@ class Scheduler(Loop,InstructionOperations):
         if schema_installed(c,'sched_config'):
             if (not schema_installed(c,'sched_native_role_reviews') or not schema_installed(c,'sched_native_execution') or
                     any(r[1]=='due_tick' and r[3] for r in c.execute('pragma table_info(sched_reconsider)')) or
+                    not {'allocated_day','origin'}<={r[1] for r in c.execute('pragma table_info(sched_background_uid_ranges)')} or
                     not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
             self.check(c);return
