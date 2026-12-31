@@ -935,7 +935,8 @@ class Scheduler(Loop,InstructionOperations):
             c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,tick,dump(decision),dump({'outcome':{'status':'completed','inherited':True}})))
             c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
         activity=state.get('activity')
-        if not activity or activity['kind'] not in ('sleep','idle') or activity['due_tick']<=tick:return
+        if not activity or activity['due_tick']<=tick:return
+        if activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):return
         self.transfer_subset_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
 
     def transfer_subset_activity(self,c,cohort,actor,activity):
@@ -946,7 +947,7 @@ class Scheduler(Loop,InstructionOperations):
         start,due,kind,instruction=activity
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
         execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
-        decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start)
+        decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
         if execution is not None:decision['instruction']=execution
         if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
         record=frontier_activity(kind,start,due-start,execution)
@@ -1113,6 +1114,8 @@ class Scheduler(Loop,InstructionOperations):
 
     def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
         """Native actor adapter for specialist activity settlement."""
+        if kind.startswith('eat:') and d.get('collective_cohort') is not None:
+            return self.complete_basic_activity(kind,lambda item:self.consume_inherited_food(c,action,actor,d['collective_cohort'],item,duration))
         if kind not in fresh['scores']:
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
         elif kind=='meal':
@@ -1454,6 +1457,22 @@ class Scheduler(Loop,InstructionOperations):
         food=self.debit_food_possession(c,item,owner,portions) if portions else None
         if food is None:return {'status':'invalidated','reason':'food is no longer held or edible'}
         return {'status':'completed','possession':item,'food':food,'food_consumed':portions}
+
+    def consume_inherited_food(self,c,action,actor,cohort,item,duration):
+        """Finish a transferred meal against its original, still-valid grant."""
+        owner=val(c,"""select g.owner from sched_collective_food_access g
+            join possessions p on p.id=g.item and p.holder_actor_id=g.owner
+            join actors a on a.id=g.owner
+            join cohort_memberships m on m.cohort_id=g.cohort and m.actor_id=?
+            where g.cohort=? and g.item=? and a.current_location_id=?
+            and a.status not in ('dead','deceased','historical')
+            and p.status='held' and p.item_type='food' and p.quantity>=1""",
+            (actor,cohort,item,actor_location(c,actor)))
+        outcome=self.settle_food_possession(c,item,owner,1 if owner is not None else 0)
+        if outcome['status']=='completed':
+            self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
+            outcome['learning']=self.learn(c,action,actor,'food:consumed')
+        return outcome
 
     def consume_possession(self,c,action,actor,item,duration):
         """Eat one portion of held native food without inventing an enterprise."""
