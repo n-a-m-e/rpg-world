@@ -264,6 +264,38 @@ def _native_applied_excess_by_source(c):
         from excess_mortality_ledger where status='applied' group by population_source_id"""))
 
 
+def latent_population_attribution(c):
+    """Read-only geographic candidates and native lineage, not census ownership."""
+    if not schema_installed(c,'latent_entities'):
+        return []
+    sources,parents=_source_geography(c)
+    result=[]
+    for latent,location,cohort,count,status,actor in c.execute("""select id,location_id,
+        cohort_id,count_estimate,status,crystallized_entity_id from latent_entities
+        where latent_kind='person' and status in ('latent','partially_crystallized')
+        order by id"""):
+        links=tuple(tuple(r) for r in c.execute("""select partition_id,local_uid,status,actor_id
+            from background_population_identity_links where latent_entity_id=?
+            order by partition_id,local_uid""",(latent,)))
+        source=_source_at_location(location,sources,parents)
+        if links and cohort is not None:
+            classification='multiple_lineages'
+        elif links:
+            classification='background_linked'
+        elif cohort is not None:
+            classification='cohort_linked'
+        elif status!='latent' or actor is not None:
+            classification='partial_lineage_unresolved'
+        elif source is None:
+            classification='geography_unresolved'
+        else:
+            classification='geographic_candidate'
+        result.append(dict(latent=latent,location=location,cohort=cohort,count=count,
+            status=status,crystallized_entity=actor,source_candidate=source,
+            background_links=links,classification=classification))
+    return result
+
+
 def background_census_report(c,assignments=None):
     """Read-only census projection, retaining the native fractional denominators.
 
