@@ -808,8 +808,10 @@ create index if not exists sched_group_due on sched_population_groups(next_tick,
 create table if not exists sched_group_identities(
     cohort integer not null references sched_population_groups(cohort),
     uid integer not null check(uid>0),
+    reserved_actor_id integer not null unique check(reserved_actor_id>0),
     actor integer unique references actors(id),
     retired integer not null default 0 check(retired in (0,1)),
+    check(actor is null or actor=reserved_actor_id),
     primary key(cohort,uid));
 create table if not exists sched_group_execution_membership(
     cohort integer not null references sched_population_groups(cohort),
@@ -938,12 +940,46 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
 
 
 def allocate_group_identities(c,cohort,count):
-    """Allocate permanent local UIDs in the native cohort namespace."""
+    """Reserve native Caerness IDs at birth, never at observation.
+
+    Caerness's actor-keyed randomness must not depend on extraction order.
+    Reserve a contiguous block in the existing AUTOINCREMENT allocator,
+    without inserting any native actors or changing the population estimate.
+    """
     if not c.in_transaction or type(count) is not int or count<0:
         raise ValueError('Identity allocation requires a transaction and nonnegative count')
-    first=1+val(c,'select coalesce(max(uid),0) from sched_group_identities where cohort=?',(cohort,))
-    c.executemany('insert into sched_group_identities(cohort,uid) values(?,?)',
-        ((cohort,uid) for uid in range(first,first+count)))
+    if not count:return
+    if not row(c,"select 1 from sqlite_master where name='actors' and type='table' and upper(sql) like '%AUTOINCREMENT%'"):
+        raise ValueError('Native actor reservation requires the Caerness AUTOINCREMENT allocator')
+    c.execute('savepoint allocate_group_identities')
+    try:
+        first=1+val(c,'select coalesce(max(uid),0) from sched_group_identities where cohort=?',(cohort,))
+        previous=row(c,"select seq from sqlite_sequence where name='actors'")
+        high=max(previous[0] if previous else 0,val(c,'select coalesce(max(id),0) from actors'),
+            val(c,'select coalesce(max(reserved_actor_id),0) from sched_group_identities'))
+        last=high+count
+        if last>9223372036854775807:raise ValueError('Native actor ID allocation exhausted')
+        if previous is None:c.execute("insert into sqlite_sequence(name,seq) values('actors',?)",(last,))
+        else:c.execute("update sqlite_sequence set seq=? where name='actors'",(last,))
+        c.executemany('insert into sched_group_identities(cohort,uid,reserved_actor_id) values(?,?,?)',
+            ((cohort,first+offset,high+offset+1) for offset in range(count)))
+    except BaseException:
+        c.execute('rollback to allocate_group_identities')
+        c.execute('release allocate_group_identities')
+        raise
+    c.execute('release allocate_group_identities')
+
+
+def verify_group_actor_reservations(c):
+    """No ordinary native allocation may consume an unlinked reservation."""
+    largest=val(c,'select coalesce(max(reserved_actor_id),0) from sched_group_identities')
+    if not largest:return
+    sequence=row(c,"select seq from sqlite_sequence where name='actors'")
+    if sequence is None or sequence[0]<largest:
+        raise ValueError('Native actor allocator lost population reservations')
+    if row(c,"""select g.reserved_actor_id from sched_group_identities g
+        join actors a on a.id=g.reserved_actor_id where g.actor is null limit 1"""):
+        raise ValueError('Reserved population actor ID already allocated')
 
 
 def reconcile_group_identities(c,cohort,births,deaths):
@@ -1531,7 +1567,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,
 
 def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state):
     if type(ordinal) is not int or ordinal<1:raise ValueError('Positive member ordinal required')
-    identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
+    identity=row(c,'select actor,retired,reserved_actor_id from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
     if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
     if identity['actor'] is not None:
         # Permanent native identity, not the mutable social cohort role, is
@@ -1553,8 +1589,11 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
         raise ValueError('Unsupported counted execution state would be lost during enrolment')
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
-    actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
-        values(?,'character',?,?,?,'active')""",(name,model,view['location_id'],view['location_id'])).lastrowid
+    actor=identity['reserved_actor_id']
+    if row(c,'select 1 from actors where id=?',(actor,)):
+        raise ValueError('Reserved population actor ID already allocated')
+    c.execute("""insert into actors(id,name,actor_type,subtype,home_location_id,current_location_id,status)
+        values(?,?,'character',?,?,?,'active')""",(actor,name,model,view['location_id'],view['location_id']))
     from engine.continuity import add_cohort_member
     add_cohort_member(c,cohort,actor,role=f'resolved:{ordinal}',joined_day=tick//48)
     c.execute('update sched_group_identities set actor=? where cohort=? and uid=?',(actor,cohort,ordinal))

@@ -1452,7 +1452,7 @@ class Scheduler(Loop,InstructionOperations):
                     not schema_installed(c,'sched_background_census') or not schema_installed(c,'sched_named_opening_sources') or
                     not schema_installed(c,'sched_native_life_receipts') or not schema_installed(c,'sched_native_life_cursor') or
                     not schema_installed(c,'sched_census_source_opening') or
-                    any(r[1]=='execution_owner' for r in c.execute('pragma table_info(sched_group_identities)')) or
+                    'reserved_actor_id' not in {r[1] for r in c.execute('pragma table_info(sched_group_identities)')} or
                     not {'life_event_highwater','movement_highwater'}<={r[1] for r in c.execute('pragma table_info(sched_background_census)')} or
                     not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
@@ -1493,7 +1493,8 @@ class Scheduler(Loop,InstructionOperations):
         from .population import verify_native_identity_links
         verify_native_identity_links(c)
         if schema_installed(c,'sched_group_identities'):
-            from .population import verify_group_identities,load_identified_group_execution
+            from .population import verify_group_identities,load_identified_group_execution,verify_group_actor_reservations
+            verify_group_actor_reservations(c)
             for cohort, in c.execute('select cohort from sched_population_groups order by cohort'):
                 verify_group_identities(c,cohort)
                 # Prove no linked native identity remains in a counted interval

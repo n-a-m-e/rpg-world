@@ -793,6 +793,36 @@ def qualify(sources,opening,destination):
                     opening_uids=[tuple(r) for r in c.execute('select uid,retired from sched_group_identities where cohort=? order by uid',(group,))]
                     assert opening_uids==[(uid,0) for uid in range(1,12)]
                     assert val(c,'select actor from sched_group_identities where cohort=? and uid=1',(group,)) is None
+                    reserved=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
+                    assert list(reserved)==list(range(1,12))
+                    assert list(reserved.values())==list(range(reserved[1],reserved[1]+11))
+                    assert not row(c,"""select 1 from actors a join sched_group_identities g
+                        on g.reserved_actor_id=a.id where g.cohort=?""",(group,))
+                    if model=='wolf':
+                        from engine.decision_runtime import _rng
+                        from rpg_world.population import verify_group_actor_reservations
+                        opening=digest(c)
+                        c.execute('savepoint reservation_replay')
+                        def reveal(order):
+                            # A normal Caerness insert between reservation
+                            # and extraction must not take any reserved key.
+                            unrelated=c.execute("""insert into actors(name,actor_type,subtype,current_location_id,status)
+                                values('Reservation qualification native','character','qualification_wolf',?,'active')""",(location,)).lastrowid
+                            assert unrelated>max(reserved.values()),(unrelated,reserved)
+                            results={}
+                            for uid in order:
+                                actor=resolve_group_member(scheduler,c,group,uid)
+                                assert actor==reserved[uid],(uid,actor,reserved)
+                                results[uid]=(actor,_rng(c,actor,day).random())
+                            verify_group_actor_reservations(c)
+                            return unrelated,results
+                        expected=reveal((1,11))
+                        c.execute('rollback to reservation_replay')
+                        assert digest(c)==opening
+                        assert reveal((11,1))==expected
+                        c.execute('rollback to reservation_replay')
+                        c.execute('release reservation_replay')
+                        assert digest(c)==opening
 
                     from rpg_world.population import load_identified_group_execution,extract_identified_execution_member
                     # Calibrate an evolved opening state using the production kernel,
@@ -839,6 +869,7 @@ def qualify(sources,opening,destination):
                         autonomous_kind=projected.get('activity',{}).get('kind','idle')
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
+                    assert actor==reserved[1]
                     assert actor_mind(c,actor)['needs']==selected_state['needs']
                     if model=='wolf':
                         from rpg_world.characters import new_activity_mind

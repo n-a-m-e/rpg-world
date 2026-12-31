@@ -1332,7 +1332,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table explore_clock(tick integer);insert into explore_clock values(10);
                 create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
                 insert into cohort_memberships values(7,1,'member'),(7,3,'member');
-                insert into sched_group_identities(cohort,uid,actor) values(7,1,1),(7,2,null);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,1,1),(7,2,2,null);
             """)
             c.execute('begin immediate')
             target={'cohort':7}
@@ -1369,7 +1369,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active');
                 create table explore_clock(tick integer);insert into explore_clock values(10);
-                insert into sched_group_identities(cohort,uid) values(7,1),(7,2);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id) values(7,1,1),(7,2,2);
             """)
             c.execute('begin immediate')
             group={'cohort':7}
@@ -1446,6 +1446,45 @@ class SchedulerMigrationTest(unittest.TestCase):
         activity,phases,urgent=json.loads(expected[0])
         self.assertEqual(activity['kind'],'sleep')
         self.assertEqual(phases,['running']*8+['completed'])
+
+    def test_group_actor_reservation_is_independent_of_extraction_order(self):
+        from rpg_world.population import GROUP_SCHEMA,allocate_group_identities,verify_group_actor_reservations
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(GROUP_SCHEMA+"""
+                create table actors(id integer primary key autoincrement,name text unique);
+                insert into actors(name) values('existing native');
+            """)
+            c.execute('begin')
+            opening=digest(c)
+            c.execute('savepoint replay')
+            def exercise(order):
+                allocate_group_identities(c,7,3)
+                reserved=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=7'))
+                self.assertEqual(reserved,{1:2,2:3,3:4})
+                self.assertEqual(val(c,'select count(*) from actors'),1)
+                self.assertEqual(c.execute("insert into actors(name) values('ordinary native')").lastrowid,5)
+                verify_group_actor_reservations(c)
+                c.execute('savepoint invalid')
+                c.execute("insert into actors(id,name) values(2,'collision')")
+                with self.assertRaisesRegex(ValueError,'already allocated'):
+                    verify_group_actor_reservations(c)
+                c.execute('rollback to invalid')
+                c.execute('release invalid')
+                for uid in order:
+                    actor=reserved[uid]
+                    c.execute('insert into actors(id,name) values(?,?)',(actor,f'member:{uid}'))
+                    c.execute('update sched_group_identities set actor=? where cohort=7 and uid=?',(actor,uid))
+                allocate_group_identities(c,7,2)
+                self.assertEqual(dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=7')),
+                    {1:2,2:3,3:4,4:6,5:7})
+                c.execute('update sched_group_identities set retired=1 where cohort=7 and uid=4')
+                self.assertEqual(c.execute("insert into actors(name) values('next native')").lastrowid,8)
+                verify_group_actor_reservations(c)
+                return digest(c)
+            expected=exercise((1,2,3))
+            c.execute('rollback to replay')
+            self.assertEqual(digest(c),opening)
+            self.assertEqual(exercise((3,1,2)),expected)
 
     def test_population_mind_and_duration_are_representation_independent(self):
         from rpg_world.characters import new_activity_mind
@@ -1579,7 +1618,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('begin')
             with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
                 def recover(needs):needs['hunger']=max(0,needs['hunger']-40)
-                c.executemany('insert into sched_group_identities(cohort,uid) values(7,?)',[(uid,) for uid in range(1,101)])
+                c.executemany('insert into sched_group_identities(cohort,uid,reserved_actor_id) values(7,?,?)',[(uid,1000+uid) for uid in range(1,101)])
                 initial=[([(1,100)],{'needs':{'hunger':80}})]
                 store_identified_group_execution(c,7,initial,0)
                 c.execute('savepoint feeding')
@@ -1762,7 +1801,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active');
                 create table cohorts(id integer primary key);
                 insert into cohorts values(7);
-                insert into sched_group_identities(cohort,uid,actor) values(7,1,1),(7,2,2),(7,3,3);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,1,1),(7,2,2,2),(7,3,3,3);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(12);
                 insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,cancelled_tick)
@@ -1844,7 +1883,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     values(7,'fixture',48,48,0,0);
                 insert into sched_group_execution_membership(cohort,payload,first_uid,last_uid,observed_tick) values(7,'{"needs":{"fatigue":80},"activity":{"kind":"sleep","started_tick":0,"due_tick":2}}',1,100,0);
             """)
-            c.executemany('insert into sched_group_identities(cohort,uid) values(7,?)',[(uid,) for uid in range(1,101)])
+            c.executemany('insert into sched_group_identities(cohort,uid,reserved_actor_id) values(7,?,?)',[(uid,1000+uid) for uid in range(1,101)])
             def awake(mind,hours):mind['needs']['fatigue']+=hours*4
             def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
             def fatigue():
@@ -1885,7 +1924,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into sched_biology_capabilities values('fixture','sleep');
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
                     values(7,'fixture',48,88,0,0);
-                insert into sched_group_identities(cohort,uid) values(7,1),(7,2);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id) values(7,1,101),(7,2,102);
                 insert into sched_instructions(id,actor,choice,kind,priority,issued_tick,activates_tick)
                     values('individual',7,'idle','once',4,0,0);
                 insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,window_start,window_end)
@@ -1988,7 +2027,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into possessions values(5,'ration',2,95,'held','food');
                 insert into sched_biology values('fixture',1,1,1,70);
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,96,0,0);
-                insert into sched_group_identities(cohort,uid,actor) values(7,1,null),(7,2,81),(7,3,null);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,80,null),(7,2,81,81),(7,3,82,null);
                 insert into sched_native_identities values(81,'cohort',7,2);
                 insert into sched_collective_food_access(cohort,item,owner) values(7,5,95);
                 insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status) values('meal',81,'eat:5',40,48,4,'running');
@@ -2379,7 +2418,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into actors values(1,'character','active'),(2,'character','active');
                 create table explore_clock(tick integer);insert into explore_clock values(40);
                 create table explore_minds(actor integer primary key,payload text);
-                insert into sched_group_identities(cohort,uid,actor) values(7,1,1);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,1,1);
             """)
             for actor in (1,2):
                 c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':{'hunger':20},'traits':{'identity':actor}})))
