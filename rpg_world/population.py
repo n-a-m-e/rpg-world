@@ -524,12 +524,12 @@ def advance_groups(c,tick):
         deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
         if deaths>n:raise ValueError('Population mortality exceeds living identities')
         subsets=None
-        if schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
+        if schema_installed(c,'sched_group_execution_membership'):
             states,frontier=load_execution_subsets(c,cohort)
-            if frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
+            if states and frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
             identified,identity_tick=load_identified_group_execution(c,cohort)
-            if identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
+            if identified and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
             victims={uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and retired=0 order by uid limit ?",(cohort,deaths))}
             subsets=[]
             for intervals,state in identified:
