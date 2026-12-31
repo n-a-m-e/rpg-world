@@ -257,7 +257,11 @@ def unified_fixture(c):
     from rpg_world.runtime import Scheduler, SCHEMA
     c.executescript("""
     create table calendar(day);insert into calendar values(3);
-    create table actors(id integer primary key,current_location_id,status text not null default 'active');insert into actors(id,current_location_id) values(142,7),(645,7);
+    create table actors(id integer primary key,current_location_id,status text not null default 'active',actor_type text not null default 'character');insert into actors(id,current_location_id) values(142,7),(645,7);
+    create table player_state(id integer primary key,player_actor_id integer,current_location_id integer);
+    insert into player_state values(1,142,7);
+    create table simulation_profiles(actor_id integer primary key,next_review_day integer not null,last_review_day integer not null,wake_threshold integer not null default 3);
+    insert into simulation_profiles(actor_id,next_review_day,last_review_day) values(142,30,3),(645,30,3);
     create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,144);
     create table explore_position(actor integer primary key);
     create table explore_minds(actor integer primary key,payload text not null);
@@ -287,9 +291,13 @@ def unified_fixture(c):
     loaded=[]
     scheduler=Scheduler.__new__(Scheduler)
     def advance_native(c,n):
+        assert c.execute('select player_actor_id,current_location_id from player_state').fetchone()==(None,None)
         c.execute('update calendar set day=day+?',(n,))
         return []
-    scheduler.sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],advance_connection=advance_native)
+    def unexpected_review(*args):
+        raise AssertionError('Clock fixture has no due native reviews or events')
+    scheduler.sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],advance_connection=advance_native,
+                    decide_actor=unexpected_review,_wake_actor_if_needed=unexpected_review)
     def awake(character,hours):
         character['needs']['hunger']+=hours
     scheduler.api=N(NAc=Memory,apply_awake_need_drift=awake)
@@ -321,6 +329,7 @@ class UnifiedClockTest(unittest.TestCase):
             self.assertEqual(result['observation'],dict(day=2,tick=96,payload={'645':{'where':'5'}}))
             self.assertEqual(result['locations'],[7,7])
             self.assertEqual(scheduler.sim.current_day(c),4)
+            self.assertEqual(c.execute('select player_actor_id,current_location_id from player_state').fetchone(),(None,None))
             self.assertEqual(c.execute('select tick,day,native_events from sched_clock_events').fetchall(),[(192,4,0)])
             self.assertEqual(c.execute('select observed_tick from sched_roster').fetchall(),[(192,),(192,)])
             self.assertEqual([actor_memory_record(c,a) for a in (142,645)],memories)
