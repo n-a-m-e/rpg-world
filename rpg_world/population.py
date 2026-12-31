@@ -447,7 +447,7 @@ def allocate_group_identities(c,cohort,count):
 def reconcile_group_identities(c,cohort,births,deaths):
     """Retire existing unresolved identities before allocating newborns."""
     victims=c.execute("""select uid from sched_group_identities
-        where cohort=? and actor is null and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
+        where cohort=? and execution_owner='counted' and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
     if len(victims)!=deaths:raise ValueError('Insufficient living unresolved identities')
     c.executemany('update sched_group_identities set retired=1 where cohort=? and uid=?',
         ((cohort,uid) for uid, in victims))
@@ -457,7 +457,7 @@ def reconcile_group_identities(c,cohort,births,deaths):
 def verify_group_identities(c,cohort):
     view=group_view(c,cohort)
     living=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
-    unresolved=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null',(cohort,))
+    unresolved=val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and execution_owner='counted'",(cohort,))
     if living!=view['population_estimate'] or unresolved!=view['anonymous']:
         raise ValueError('Permanent identity census mismatch')
 
@@ -475,7 +475,7 @@ def group_view(c,cohort):
         join sched_actor_detail d on d.actor=m.actor_id
         where m.cohort_id=? and m.membership_status='member' and d.mode='aggregate'""",(cohort,)) if schema_installed(c,'sched_actor_detail') else 0
     return dict(group)|{'resolved':members,'identified_aggregate':aggregate,'identified_detailed':members-aggregate,
-        'anonymous':group['population_estimate']-members}
+        'anonymous':val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and execution_owner='counted'",(cohort,))}
 
 
 def reconcile_group_deaths(c,day):
@@ -518,7 +518,7 @@ def advance_groups(c,tick):
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
             identified,identity_tick=load_identified_group_execution(c,cohort)
             if identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
-            victims={uid for uid, in c.execute('select uid from sched_group_identities where cohort=? and actor is null and retired=0 order by uid limit ?',(cohort,deaths))}
+            victims={uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and execution_owner='counted' and retired=0 order by uid limit ?",(cohort,deaths))}
             subsets=[]
             for intervals,state in identified:
                 for uid in sorted(victims):
@@ -694,7 +694,7 @@ def store_identified_group_execution(c,cohort,subsets,tick):
     subsets=merge_identified_execution_subsets(subsets)
     intervals=merge_identity_intervals([interval for members,_ in subsets for interval in members])
     expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
-        'select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid',(cohort,))])
+        "select uid from sched_group_identities where cohort=? and retired=0 and execution_owner='counted' order by uid",(cohort,))])
     if intervals!=expected:raise ValueError('Execution membership differs from permanent identity census')
     c.execute('savepoint identified_execution')
     try:
@@ -715,7 +715,7 @@ def load_identified_group_execution(c,cohort):
     subsets=merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows])
     actual=merge_identity_intervals([interval for members,_ in subsets for interval in members])
     expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
-        'select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid',(cohort,))])
+        "select uid from sched_group_identities where cohort=? and retired=0 and execution_owner='counted' order by uid",(cohort,))])
     if actual!=expected:raise ValueError('Execution membership differs from permanent identity census')
     return subsets,next(iter(ticks),None)
 
