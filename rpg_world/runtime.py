@@ -1011,6 +1011,8 @@ class Scheduler(Loop,InstructionOperations):
     def check(self,c):
         integrity(c);tick=self.clock(c)
         validate_detail_storage(c)
+        from .population import verify_native_identity_links
+        verify_native_identity_links(c)
         if row(c,"select 1 from sched_biology where id='native/unknown'"):
             assert not row(c,"""select a.id from actors a left join sched_roster r on r.actor=a.id
                 left join sched_actor_biology b on b.actor=a.id left join explore_minds m on m.actor=a.id
