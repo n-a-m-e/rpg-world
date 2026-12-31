@@ -88,6 +88,28 @@ def reconcile_native_identities(c):
         c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
 
 
+def reserve_background_uids(c,partition,count):
+    """Reserve an append-only interval without materialising profiles or arrays.
+
+    Reservation is not demographic creation; callers must reconcile the native
+    population denominator and existing tracked people before allocating.
+    """
+    if not c.in_transaction or type(count) is not int or count<1:
+        raise ValueError('UID reservation requires a transaction and positive count')
+    sample=val(c,'select sample_size from background_population_partitions where id=?',(partition,))
+    if sample is None:raise ValueError('Unknown native identity partition')
+    high=val(c,'select coalesce(max(last_uid),0) from sched_background_uid_ranges where partition_id=?',(partition,))
+    first=max(sample,high)+1
+    last=first+count-1
+    c.execute('insert into sched_background_uid_ranges values(?,?,?)',(partition,first,last))
+    return first,last
+
+
+def background_uid_reserved(c,partition,uid):
+    """Distinguish allocated implicit UIDs from unallocated integers."""
+    return bool(row(c,'select 1 from sched_background_uid_ranges where partition_id=? and first_uid<=? and last_uid>=?',(partition,uid,uid)))
+
+
 def background_identity_coverage(c):
     """Report native reservoir coverage without double-counting resolved actors.
 
@@ -213,6 +235,11 @@ create table if not exists sched_native_identities(
     partition_id integer not null,
     uid integer not null check(uid>0),
     unique(origin,partition_id,uid));
+create table if not exists sched_background_uid_ranges(
+    partition_id integer not null references background_population_partitions(id),
+    first_uid integer not null check(first_uid>0),
+    last_uid integer not null check(last_uid>=first_uid),
+    primary key(partition_id,first_uid));
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
