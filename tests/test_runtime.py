@@ -1326,12 +1326,13 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler=runtime.InstructionOperations()
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
-            c.executescript(runtime.SCHEMA+"""
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
-                insert into actors values(1,'character','active'),(2,'character','active');
+                insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active');
                 create table explore_clock(tick integer);insert into explore_clock values(10);
                 create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
-                insert into cohort_memberships values(7,1,'member');
+                insert into cohort_memberships values(7,1,'member'),(7,3,'member');
+                insert into sched_group_identities(cohort,uid,actor) values(7,1,1),(7,2,null);
             """)
             c.execute('begin immediate')
             target={'cohort':7}
@@ -1341,7 +1342,8 @@ class SchedulerMigrationTest(unittest.TestCase):
                 scheduler.instruct(c,'personal',2,'idle',8,priority=4)
                 self.assertEqual(val(c,'select count(*) from sched_collective_members'),1)
                 c.execute('update explore_clock set tick=12')
-                c.execute('insert into cohort_memberships values(7,2,\'member\')')
+                c.execute("update cohort_memberships set membership_status='former' where actor_id=1")
+                c.execute('update sched_group_identities set actor=2 where cohort=7 and uid=2')
                 c.execute('savepoint promotion')
                 scheduler.refresh_collective_instructions(c)
                 inherited=val(c,"select execution from sched_collective_members where actor=2")
@@ -1350,6 +1352,11 @@ class SchedulerMigrationTest(unittest.TestCase):
                 c.execute('rollback to promotion')
                 scheduler.refresh_collective_instructions(c)
                 self.assertEqual(val(c,"select execution from sched_collective_members where actor=2"),inherited)
+                self.assertEqual(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1][1],'sleep')
+                self.assertEqual(val(c,'select count(*) from sched_collective_members where actor=3'),0)
+                c.execute('update sched_group_identities set retired=1 where cohort=7 and uid=1')
+                scheduler.refresh_collective_instructions(c)
+                self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
                 scheduler.cancel_instruction(c,'pack',target)
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
@@ -1358,11 +1365,11 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler=runtime.InstructionOperations()
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
-            c.executescript(runtime.SCHEMA+"""
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active');
                 create table explore_clock(tick integer);insert into explore_clock values(10);
-                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+                insert into sched_group_identities(cohort,uid) values(7,1),(7,2);
             """)
             c.execute('begin immediate')
             group={'cohort':7}
@@ -1390,7 +1397,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 c.execute('savepoint promotion')
                 before=digest(c)
                 def promote():
-                    c.executemany("insert into cohort_memberships values(7,?,'member')",[(1,),(2,)])
+                    c.execute("update sched_group_identities set actor=uid where cohort=7")
                     scheduler.refresh_collective_instructions(c)
                     for actor in (1,2):
                         _,request=runtime.instruction_selection(c,actor,10,candidates)
@@ -1408,7 +1415,7 @@ class SchedulerMigrationTest(unittest.TestCase):
     def test_collective_stay_retry_preserves_original_area(self):
         scheduler=runtime.InstructionOperations()
         with sqlite3.connect(':memory:') as c:
-            c.executescript(runtime.SCHEMA+"""
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 create table explore_clock(tick integer);insert into explore_clock values(10);
                 create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
@@ -1683,13 +1690,12 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
-            c.executescript(runtime.SCHEMA+"""
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active');
                 create table cohorts(id integer primary key);
                 insert into cohorts values(7);
-                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
-                insert into cohort_memberships values(7,1,'member'),(7,2,'member'),(7,3,'member');
+                insert into sched_group_identities(cohort,uid,actor) values(7,1,1),(7,2,2),(7,3,3);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(12);
                 insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,cancelled_tick)
@@ -1915,7 +1921,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into possessions values(5,'ration',2,95,'held','food');
                 insert into sched_biology values('fixture',1,1,1,70);
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,96,0,0);
-                insert into sched_group_identities(cohort,uid,actor,execution_owner) values(7,1,null,'counted'),(7,2,81,'individual'),(7,3,null,'counted');
+                insert into sched_group_identities(cohort,uid,actor) values(7,1,null),(7,2,81),(7,3,null);
                 insert into sched_native_identities values(81,'cohort',7,2);
                 insert into sched_collective_food_access(cohort,item,owner) values(7,5,95);
                 insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status) values('meal',81,'eat:5',40,48,4,'running');
@@ -1943,7 +1949,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(execute(),expected)
             c.execute('rollback to before_food')
             c.execute('savepoint all_counted')
-            c.execute("update sched_group_identities set actor=null,execution_owner='counted' where cohort=7 and uid=2")
+            c.execute("update sched_group_identities set actor=null where cohort=7 and uid=2")
             c.execute('delete from sched_native_identities where actor=81')
             c.execute('delete from cohort_memberships where actor_id=81')
             c.execute("delete from sched_activities where action='meal'")
@@ -2297,7 +2303,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             scheduler.refresh_roster(c)
             self.assertEqual(val(c,'select count(*) from sched_roster'),3)
 
-    def test_counted_owner_is_excluded_from_individual_physiology_and_roster(self):
+    def test_linked_population_actor_shares_native_physiology_in_both_detail_modes(self):
         from rpg_world.population import GROUP_SCHEMA
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
@@ -2311,19 +2317,24 @@ class SchedulerMigrationTest(unittest.TestCase):
             for actor in (1,2):
                 c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':{'hunger':20},'traits':{'identity':actor}})))
             scheduler.refresh_roster(c)
-            self.assertEqual(c.execute('select actor from sched_roster').fetchall(),[(2,)])
+            self.assertEqual(c.execute('select actor from sched_roster order by actor').fetchall(),[(1,),(2,)])
+            scheduler.set_detail(c,1,'aggregate')
+            scheduler.set_detail(c,2,'detailed')
             def drift(mind,hours):mind['needs']['hunger']+=hours*2
             awake=Mock(side_effect=drift)
             advance_actor_minds(c,2,awake)
             self.assertEqual(awake.call_count,1)
-            self.assertEqual(actor_mind(c,1)['needs']['hunger'],20)
+            self.assertEqual(actor_mind(c,1)['needs']['hunger'],22)
             self.assertEqual(actor_mind(c,2)['needs']['hunger'],22)
-            c.execute("update sched_group_identities set execution_owner='individual' where cohort=7 and uid=1")
+            scheduler.set_detail(c,1,'detailed')
+            scheduler.set_detail(c,2,'aggregate')
             scheduler.refresh_roster(c)
             self.assertEqual(c.execute('select actor from sched_roster order by actor').fetchall(),[(1,),(2,)])
             advance_actor_minds(c,2,awake)
-            self.assertEqual(actor_mind(c,1)['needs']['hunger'],22)
-            self.assertEqual(actor_mind(c,2)['needs']['hunger'],24)
+            self.assertEqual(awake.call_count,2)
+            for actor in (1,2):
+                self.assertEqual(actor_mind(c,actor),{'needs':{'hunger':24},'traits':{'identity':actor}})
+            self.assertEqual(val(c,'select actor from sched_group_identities where cohort=7 and uid=1'),1)
 
     def test_stay_constraint_uses_native_location_hierarchy_and_interrupts(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)

@@ -792,7 +792,7 @@ def qualify(sources,opening,destination):
                     assert (opening_group['population_estimate'],opening_group['resolved'],opening_group['anonymous'])==(11,0,11)
                     opening_uids=[tuple(r) for r in c.execute('select uid,retired from sched_group_identities where cohort=? order by uid',(group,))]
                     assert opening_uids==[(uid,0) for uid in range(1,12)]
-                    assert tuple(row(c,'select actor,execution_owner from sched_group_identities where cohort=? and uid=1',(group,)))==(None,'counted')
+                    assert val(c,'select actor from sched_group_identities where cohort=? and uid=1',(group,)) is None
 
                     from rpg_world.population import load_identified_group_execution,extract_identified_execution_member
                     # Calibrate an evolved opening state using the production kernel,
@@ -812,6 +812,21 @@ def qualify(sources,opening,destination):
                     selected_state,expected_survivors=extract_identified_execution_member(opening_subsets,1)
                     assert selected_state['needs']!=initial_needs
                     assert digest(c)==before_state_read
+                    if model=='wolf':
+                        # Failed specialist handoff must undo every native row,
+                        # identity link, roster entry and counted-state change.
+                        c.execute('savepoint rejected_handoff')
+                        broken=runtime.frontier_activity('verify:invalid',tick,4,start_location=location)
+                        store_identified_group_execution(c,group,
+                            [(members,dict(state,activity=broken)) for members,state in opening_subsets],opening_tick)
+                        before_rejected=digest(c)
+                        try:resolve_group_member(scheduler,c,group,1)
+                        except ValueError as exc:assert 'opening decision' in str(exc),str(exc)
+                        else:raise AssertionError('Incomplete opening decision was silently accepted')
+                        assert digest(c)==before_rejected
+                        c.execute('rollback to rejected_handoff')
+                        c.execute('release rejected_handoff')
+                        assert digest(c)==before_state_read
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
                     assert actor_mind(c,actor)['needs']==selected_state['needs']
@@ -822,10 +837,20 @@ def qualify(sources,opening,destination):
                     before_resolution_repeat=digest(c)
                     assert resolve_group_member(scheduler,c,group,1)==actor
                     assert digest(c)==before_resolution_repeat
+                    # Native social membership can change without changing
+                    # the permanent identity or creating another actor.
+                    c.execute('savepoint role_change')
+                    c.execute("update cohort_memberships set role='former-resolved' where cohort_id=? and actor_id=?",(group,actor))
+                    after_role=digest(c)
+                    assert resolve_group_member(scheduler,c,group,1)==actor
+                    assert digest(c)==after_role
+                    c.execute('rollback to role_change')
+                    c.execute('release role_change')
+                    assert digest(c)==before_resolution_repeat
                     settled_group=group_view(c,group)
                     assert (settled_group['population_estimate'],settled_group['resolved'],settled_group['anonymous'])==(11,1,10)
                     assert [tuple(r) for r in c.execute('select uid,retired from sched_group_identities where cohort=? order by uid',(group,))]==opening_uids
-                    assert tuple(row(c,'select actor,execution_owner from sched_group_identities where cohort=? and uid=1',(group,)))==(actor,'individual')
+                    assert val(c,'select actor from sched_group_identities where cohort=? and uid=1',(group,))==actor
                     assert tuple(row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(actor,)))==('cohort',group,1)
                     assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
                     verify_group_identities(c,group)
@@ -875,7 +900,9 @@ def qualify(sources,opening,destination):
                         assert digest(c)==before_death
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
                 creatures[model]=actor
-                opening_fatigue[model]=actor_mind(c,actor)['needs']['fatigue']
+                # The human is enrolled at the opening frontier, not when its
+                # native actor row is inserted. Group openings already have state.
+                opening_fatigue[model]=(initial_needs if model=='human' else selected_state['needs'])['fatigue']
             c.commit()
             for offset in range(8):
                 c.execute('begin immediate')

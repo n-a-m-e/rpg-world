@@ -889,16 +889,10 @@ class InstructionOperations:
         c.execute("""delete from sched_roster where actor not in
             (select id from actors where actor_type='character'
                 and status not in ('dead','deceased','historical'))""")
-        if schema_installed(c,'sched_group_identities'):
-            c.execute("""delete from sched_roster where actor in
-                (select actor from sched_group_identities where execution_owner='counted' and actor is not null and retired=0)""")
-        counted_filter="""and not exists(select 1 from sched_group_identities i
-            where i.actor=m.actor and i.execution_owner='counted' and i.retired=0)""" if schema_installed(c,'sched_group_identities') else ''
-        c.execute(f"""insert into sched_roster(actor,observed_tick)
+        c.execute("""insert into sched_roster(actor,observed_tick)
             select m.actor,? from explore_minds m join actors a on a.id=m.actor
             where a.actor_type='character' and a.status not in ('dead','deceased','historical')
             and not exists(select 1 from sched_roster r where r.actor=m.actor)
-            {counted_filter}
             order by m.actor""",(tick,))
 
     def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,sleep_threshold=10,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive'),
@@ -983,9 +977,9 @@ class InstructionOperations:
         view=group_view(c,cohort)
         c.execute('savepoint collective_detail')
         try:
-            members=[a for a, in c.execute("""select m.actor_id from cohort_memberships m
-                join actors a on a.id=m.actor_id where m.cohort_id=? and m.membership_status='member'
-                and a.status not in ('dead','deceased','historical') order by m.actor_id""",(cohort,))]
+            members=[a for a, in c.execute("""select m.actor from sched_group_identities m
+                join actors a on a.id=m.actor where m.cohort=? and m.retired=0
+                and a.status not in ('dead','deceased','historical') order by m.uid""",(cohort,))]
             results=[self.set_detail(c,actor,policy) for actor in members]
             result=dict(target={'cohort':cohort},policy=policy,anonymous=view['anonymous'],members=results)
         except BaseException:
@@ -1082,8 +1076,8 @@ class InstructionOperations:
         tick=val(c,'select tick from explore_clock')
         if not historical and (cancelled is not None or interrupted is not None or (expiry is not None and expiry<=tick)):
             return None
-        if not row(c,"""select 1 from cohort_memberships m join actors a on a.id=m.actor_id
-            where m.cohort_id=? and m.actor_id=? and m.membership_status='member'
+        if not row(c,"""select 1 from sched_group_identities m join actors a on a.id=m.actor
+            where m.cohort=? and m.actor=? and m.retired=0
             and a.actor_type='character' and a.status not in ('dead','deceased','historical')""",(group,actor)):
             raise ValueError('Instruction projection requires a living collective member')
         if kind=='stay' and not within_location(c,actor_location(c,actor),location):return None
@@ -1105,18 +1099,20 @@ class InstructionOperations:
         """Project requests onto identified members without resolving anonymous ones."""
         if not schema_installed(c,'sched_instructions') or not row(c,'select 1 from sched_instructions where cohort is not null limit 1'):return
         tick=val(c,'select tick from explore_clock')
-        # Membership departure terminates inherited execution, not direct requests.
+        # Retiring a permanent population identity ends inherited execution.
+        # Social membership is a separate native relationship, not a census.
         c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
             and id in (select x.execution from sched_collective_members x
                 join sched_instructions i on i.id=x.instruction
-                where not exists(select 1 from cohort_memberships m where m.cohort_id=i.cohort
-                    and m.actor_id=x.actor and m.membership_status='member'))""",(tick,))
-        for id,actor in c.execute("""select i.id,m.actor_id from sched_instructions i
-            join cohort_memberships m on m.cohort_id=i.cohort join actors a on a.id=m.actor_id
+                where not exists(select 1 from sched_group_identities m join actors a on a.id=m.actor
+                    where m.cohort=i.cohort and m.actor=x.actor and m.retired=0
+                    and a.status not in ('dead','deceased','historical')))""",(tick,))
+        for id,actor in c.execute("""select i.id,m.actor from sched_instructions i
+            join sched_group_identities m on m.cohort=i.cohort join actors a on a.id=m.actor
             where i.cancelled_tick is null and i.interrupted_tick is null and (i.expires_tick is null or i.expires_tick>?)
-            and m.membership_status='member' and a.actor_type='character' and a.status not in ('dead','deceased','historical')
-            and not exists(select 1 from sched_collective_members x where x.instruction=i.id and x.actor=m.actor_id)
-            order by i.issued_tick,i.id,m.actor_id""",(tick,)).fetchall():
+            and m.retired=0 and a.actor_type='character' and a.status not in ('dead','deceased','historical')
+            and not exists(select 1 from sched_collective_members x where x.instruction=i.id and x.actor=m.actor)
+            order by i.issued_tick,i.id,m.uid""",(tick,)).fetchall():
             self.project_collective_instruction(c,id,actor)
         synchronize_native_goals(c,tick)
 
@@ -1341,7 +1337,7 @@ class Scheduler(Loop,InstructionOperations):
             from .population import reconcile_group_deaths
             reconcile_group_deaths(c,self.clock(c)//48)
             members=c.execute("""select uid from sched_group_identities
-                where cohort=? and retired=0 and execution_owner='counted'
+                where cohort=? and retired=0 and actor is null
                 order by uid""",(cohort,)).fetchall()
             actors=[];inheritance=[]
             # Validate the immutable opening frontier once, before native extraction.
@@ -1355,9 +1351,9 @@ class Scheduler(Loop,InstructionOperations):
                 state=opening[index][2] if index<len(opening) and opening[index][0]<=uid<=opening[index][1] else None
                 if state is None:raise ValueError('Missing permanent identity execution state')
                 actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
-                owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
-                if owner is None or owner[0]!='individual':
-                    raise ValueError('Native execution fallback did not transfer identity')
+                linked=row(c,'select actor from sched_group_identities where cohort=? and uid=?',(cohort,uid))
+                if linked is None or linked[0]!=actor:
+                    raise ValueError('Native execution fallback did not preserve identity link')
                 actors.append(actor)
             store_identified_group_execution(c,cohort,[],self.clock(c))
             self.refresh_roster(c)
@@ -1456,6 +1452,7 @@ class Scheduler(Loop,InstructionOperations):
                     not schema_installed(c,'sched_background_census') or not schema_installed(c,'sched_named_opening_sources') or
                     not schema_installed(c,'sched_native_life_receipts') or not schema_installed(c,'sched_native_life_cursor') or
                     not schema_installed(c,'sched_census_source_opening') or
+                    any(r[1]=='execution_owner' for r in c.execute('pragma table_info(sched_group_identities)')) or
                     not {'life_event_highwater','movement_highwater'}<={r[1] for r in c.execute('pragma table_info(sched_background_census)')} or
                     not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
@@ -1496,18 +1493,20 @@ class Scheduler(Loop,InstructionOperations):
         from .population import verify_native_identity_links
         verify_native_identity_links(c)
         if schema_installed(c,'sched_group_identities'):
-            from .population import verify_group_identities
+            from .population import verify_group_identities,load_identified_group_execution
             for cohort, in c.execute('select cohort from sched_population_groups order by cohort'):
                 verify_group_identities(c,cohort)
+                # Prove no linked native identity remains in a counted interval
+                # and no unlinked living identity has lost its execution state.
+                subsets,frontier=load_identified_group_execution(c,cohort)
+                if subsets and frontier!=tick:raise ValueError('Population execution frontier mismatch')
         assert not row(c,"""select r.actor from sched_roster r join actors a on a.id=r.actor
             where a.actor_type<>'character' or a.status in ('dead','deceased','historical') limit 1"""), 'Inactive actor retains execution roster membership'
-        counted="exists(select 1 from sched_group_identities g where g.actor=a.id and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else '0'
         if row(c,"select 1 from sched_biology where id='native/unknown'"):
-            assert not row(c,f"""select a.id from actors a left join sched_roster r on r.actor=a.id
+            assert not row(c,"""select a.id from actors a left join sched_roster r on r.actor=a.id
                 left join sched_actor_biology b on b.actor=a.id left join explore_minds m on m.actor=a.id
                 where a.actor_type='character' and a.status not in ('dead','deceased','historical')
-                and ((r.actor is null and not {counted}) or (r.actor is not null and {counted})
-                    or b.actor is null or m.actor is null) limit 1"""), 'Living character has missing or duplicate execution ownership'
+                and (r.actor is null or b.actor is null or m.actor is null) limit 1"""), 'Living character missing native execution'
         assert not row(c,"""select i.id from sched_instructions i
             left join sched_native_execution x on x.decision=i.consumed_decision
             left join decisions d on d.id=i.consumed_decision where i.consumed_decision is not null
@@ -1802,10 +1801,9 @@ class Scheduler(Loop,InstructionOperations):
             has_identities=schema_installed(c,'sched_native_identities')
             identity_join='left join sched_native_identities i on i.actor=x.actor' if has_identities else ''
             identity_columns='i.origin,i.partition_id,i.uid' if has_identities else 'null,null,null'
-            ownership_filter="and not exists(select 1 from sched_group_identities g where g.actor=x.actor and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else ''
             actors=c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
                     a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql},{identity_columns}
-                    from sched_activities x join actors a on a.id=x.actor {identity_join} where x.status='running' {ownership_filter}
+                    from sched_activities x join actors a on a.id=x.actor {identity_join} where x.status='running'
                     and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
                          or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
             for entry in actors:
@@ -1912,13 +1910,12 @@ class Scheduler(Loop,InstructionOperations):
         travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
         urgent_food=urgent_food_access(c)
         wake_idle_food_access(c,urgent_food)
-        ownership_filter="and not exists(select 1 from sched_group_identities g where g.actor=x.actor and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else ''
         running=c.execute(f"""select x.action,x.actor,x.started_tick,x.kind,
                 {travel_sql},coalesce(cast(n.number_text as real),json_extract(m.payload,'$.needs.hunger'),0),
                 a.status not in ('dead','deceased','historical')
                 from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
-                where x.status='running' {ownership_filter} order by x.actor""").fetchall()
+                where x.status='running' order by x.actor""").fetchall()
         # Interruptions, starts and completions share permanent identity order.
         identities={actor:(origin,partition,uid) for actor,origin,partition,uid in c.execute(
             'select actor,origin,partition_id,uid from sched_native_identities')} if schema_installed(c,'sched_native_identities') else {}

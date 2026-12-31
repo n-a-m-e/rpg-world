@@ -810,8 +810,6 @@ create table if not exists sched_group_identities(
     uid integer not null check(uid>0),
     actor integer unique references actors(id),
     retired integer not null default 0 check(retired in (0,1)),
-    execution_owner text not null default 'counted' check(execution_owner in ('counted','individual')),
-    check(execution_owner='counted' or actor is not null),
     primary key(cohort,uid));
 create table if not exists sched_group_execution_membership(
     cohort integer not null references sched_population_groups(cohort),
@@ -968,8 +966,7 @@ def reconcile_group_identities(c,cohort,births,deaths):
 def verify_group_identities(c,cohort):
     view=group_view(c,cohort)
     living=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
-    unresolved=val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and execution_owner='counted'",(cohort,))
-    if living!=view['population_estimate'] or unresolved!=view['anonymous']:
+    if living!=view['population_estimate'] or view['resolved']+view['anonymous']!=living:
         raise ValueError('Permanent identity census mismatch')
 
 
@@ -986,27 +983,23 @@ def group_view(c,cohort):
         join sched_actor_detail d on d.actor=m.actor
         where m.cohort=? and m.retired=0 and d.mode='aggregate'""",(cohort,)) if schema_installed(c,'sched_actor_detail') else 0
     return dict(group)|{'resolved':members,'identified_aggregate':aggregate,'identified_detailed':members-aggregate,
-        'anonymous':val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and execution_owner='counted'",(cohort,))}
+        'anonymous':val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null",(cohort,))}
 
 
 def reconcile_group_deaths(c,day):
-    """Account native deaths once, including linked counted identities."""
-    dead=c.execute("""select i.cohort,i.uid,i.actor,i.execution_owner
+    """Account native deaths once. Linked identities always use native execution."""
+    dead=c.execute("""select i.cohort,i.uid,i.actor
         from sched_group_identities i join actors a on a.id=i.actor
         left join actor_life_profiles p on p.actor_id=a.id
         where i.retired=0 and (a.status in ('dead','deceased') or p.life_status='deceased')
         order by i.cohort,i.uid""").fetchall()
-    for cohort,uid,actor,owner in dead:
-        if owner=='counted':
-            identified,tick=load_identified_group_execution(c,cohort)
-            _,remaining=extract_identified_execution_member(identified,uid)
+    for cohort,uid,actor in dead:
         c.execute('update sched_group_identities set retired=1 where cohort=? and uid=?',(cohort,uid))
         c.execute("""update cohort_memberships set membership_status='former',left_day=?
             where cohort_id=? and actor_id=? and membership_status='member'""",(day,cohort,actor))
         c.execute("""update cohorts set population_estimate=population_estimate-1,
             status=case when population_estimate=1 then 'dissolved' else status end
             where id=?""",(cohort,))
-        if owner=='counted':store_identified_group_execution(c,cohort,remaining,tick)
 
 
 def advance_groups(c,tick):
@@ -1157,7 +1150,7 @@ def store_identified_group_execution(c,cohort,subsets,tick):
     subsets=merge_identified_execution_subsets(subsets)
     intervals=merge_identity_intervals([interval for members,_ in subsets for interval in members])
     expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
-        "select uid from sched_group_identities where cohort=? and retired=0 and execution_owner='counted' order by uid",(cohort,))])
+        "select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid",(cohort,))])
     if intervals!=expected:raise ValueError('Execution membership differs from permanent identity census')
     c.execute('savepoint identified_execution')
     try:
@@ -1178,7 +1171,7 @@ def load_identified_group_execution(c,cohort):
     subsets=merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows])
     actual=merge_identity_intervals([interval for members,_ in subsets for interval in members])
     expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
-        "select uid from sched_group_identities where cohort=? and retired=0 and execution_owner='counted' order by uid",(cohort,))])
+        "select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid",(cohort,))])
     if actual!=expected:raise ValueError('Execution membership differs from permanent identity census')
     return subsets,next(iter(ticks),None)
 
@@ -1237,31 +1230,19 @@ def verify_living_latent_coverage(c,participants):
 
 
 def verify_living_actor_coverage(c,participants):
-    """Check native living actors independently of roster membership.
+    """Every living native actor has its permanent singleton execution handle.
 
-    Counted-owned materialised actors must appear in their cohort intervals,
-    not as individual execution handles.
+    Compressed physiological detail does not change the handle. Counted
+    intervals are reserved for identities without a native actor.
     """
-    from bisect import bisect_right
     validate_execution_ownership(participants)
     individual={p.handle:(p.origin,p.partition,p.intervals[0][0])
                 for p in participants if p.representation=='actor'}
-    counted={}
-    for p in participants:
-        if p.representation=='counted':
-            counted.setdefault(p.partition,[]).extend(p.intervals)
-    counted={key:merge_identity_intervals(intervals) for key,intervals in counted.items()}
-    starts={key:[lo for lo,_ in intervals] for key,intervals in counted.items()}
-    for actor,origin,partition,uid,cohort,group_uid in c.execute("""select a.id,i.origin,i.partition_id,i.uid,g.cohort,g.uid
+    for actor,origin,partition,uid in c.execute("""select a.id,i.origin,i.partition_id,i.uid
         from actors a left join sched_native_identities i on i.actor=a.id
-        left join sched_group_identities g on g.actor=a.id and g.retired=0 and g.execution_owner='counted'
         where a.actor_type='character' and a.status not in ('dead','deceased','historical')
         order by a.id"""):
-        if cohort is not None:
-            index=bisect_right(starts.get(cohort,[]),group_uid)-1
-            if (origin,partition,uid)!=('cohort',cohort,group_uid) or index<0 or group_uid>counted[cohort][index][1] or actor in individual:
-                raise ValueError(f'Living counted actor {actor} missing exclusive execution ownership')
-        elif origin is None or individual.get(actor)!=(origin,partition,uid):
+        if origin is None or individual.get(actor)!=(origin,partition,uid):
             raise ValueError(f'Living actor {actor} missing execution ownership')
 
 
@@ -1313,9 +1294,7 @@ def verify_execution_handles(c,participants):
         for actor,origin,partition,uid in c.execute("""select i.actor,i.origin,i.partition_id,i.uid
             from sched_native_identities i join sched_roster r on r.actor=i.actor
             join actors a on a.id=i.actor where a.actor_type='character'
-            and a.status not in ('dead','deceased','historical')
-            and not exists(select 1 from sched_group_identities g where g.actor=i.actor
-                and g.retired=0 and g.execution_owner='counted')"""):
+            and a.status not in ('dead','deceased','historical')"""):
             if actors.get(actor)==(origin,partition,uid):del actors[actor]
     if latent:
         for origin,partition,intervals,handle in latent_background_participants(c)+native_singleton_latent_participants(c):
@@ -1365,11 +1344,10 @@ def execution_participants(c):
         from sched_native_identities i join sched_roster r on r.actor=i.actor
         join actors a on a.id=i.actor
         where a.status not in ('dead','deceased','historical')
-        and not exists(select 1 from sched_group_identities g where g.actor=i.actor
-            and g.retired=0 and g.execution_owner='counted')
         order by i.origin,i.partition_id,i.uid"""):
         participants.append((origin,partition,((uid,uid),),actor))
-    for cohort, in c.execute("""select distinct cohort from sched_group_execution_membership
+    for cohort, in c.execute("""select cohort from sched_group_execution_membership
+        union select cohort from sched_group_identities where retired=0 and actor is null
         order by cohort"""):
         subsets,_=load_identified_group_execution(c,cohort)
         for intervals,_ in subsets:
@@ -1531,56 +1509,61 @@ def advance_group_needs(c,before,after,awake,sleep):
 
 
 def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,opening_state=None):
-    """Reveal one anonymous member, then retain its native actor identity.
+    """Link an unregistered permanent identity to its native actor atomically.
 
-    UIDs are allocated at population creation or birth, never at resolution.
-    Counted execution states still require explicit identity membership. This function does not grant food,
-    knowledge, abilities, or an independent clock.
+    Batch enrolment owns the outer savepoint and immutable opening membership.
+    A direct request must not leave a partial actor if inheritance fails.
     """
     if not c.in_transaction:raise ValueError('Group resolution requires a transaction')
+    if (deferred_inheritance is None)!=(opening_state is None):
+        raise ValueError('Batch resolution requires opening state and deferred inheritance')
+    if deferred_inheritance is not None:
+        return _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state)
+    c.execute('savepoint resolve_group_member')
+    try:
+        actor=_resolve_group_member(scheduler,c,cohort,ordinal,None,None)
+    except BaseException:
+        c.execute('rollback to resolve_group_member')
+        c.execute('release resolve_group_member')
+        raise
+    c.execute('release resolve_group_member')
+    return actor
+
+
+def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state):
     if type(ordinal) is not int or ordinal<1:raise ValueError('Positive member ordinal required')
-    view=group_view(c,cohort)
-    role=f'resolved:{ordinal}'
-    old=row(c,'select actor_id from cohort_memberships where cohort_id=? and role=? order by actor_id',(cohort,role))
-    if old:
-        identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
-        if identity is None or identity['actor']!=old[0]:raise ValueError('Cohort identity link mismatch')
-        if identity['retired'] or not row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(old[0],)):
-            raise ValueError('Group identity is deceased')
-        return old[0]
+    identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
+    if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
+    if identity['actor'] is not None:
+        # Permanent native identity, not the mutable social cohort role, is
+        # the execution handle. Repeated observation must not allocate again.
+        if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(identity['actor'],)):
+            raise ValueError('Group identity is deceased or inactive')
+        return identity['actor']
     tick=val(c,'select tick from explore_clock')
     if opening_state is None:reconcile_group_deaths(c,tick//48)
     view=group_view(c,cohort)
     if view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
-    identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
-    if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
-    if identity['actor'] is not None:return identity['actor']
-    partition=None
     if opening_state is not None:
-        if deferred_inheritance is None:raise ValueError('Opening state requires batch resolution')
-        partition=(json.loads(dump(opening_state)),None)
-    elif schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
+        selected,survivors=json.loads(dump(opening_state)),None
+    else:
         identified,identity_tick=load_identified_group_execution(c,cohort)
         if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
-        partition=extract_identified_execution_member(identified,ordinal)
+        selected,survivors=extract_identified_execution_member(identified,ordinal)
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
         values(?,'character',?,?,?,'active')""",(name,model,view['location_id'],view['location_id'])).lastrowid
     from engine.continuity import add_cohort_member
-    add_cohort_member(c,cohort,actor,role=role,joined_day=tick//48)
-    c.execute("update sched_group_identities set actor=?,execution_owner='individual' where cohort=? and uid=?",(actor,cohort,ordinal))
+    add_cohort_member(c,cohort,actor,role=f'resolved:{ordinal}',joined_day=tick//48)
+    c.execute('update sched_group_identities set actor=? where cohort=? and uid=?',(actor,cohort,ordinal))
     verify_group_identities(c,cohort)
     # Batch resolution registers all permanent origins during the final roster refresh.
     if deferred_inheritance is None:reconcile_native_identities(c)
-    initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-    if partition is not None:
-        selected,survivors=partition
-        initial=selected['needs']
-        if survivors is not None:store_identified_group_execution(c,cohort,survivors,tick)
-    scheduler.bind_biology(c,actor,model,initial_needs=initial,aggregate=opening_state is not None)
-    if deferred_inheritance is None:scheduler.refresh_roster(c)
-    if partition is not None:
-        if deferred_inheritance is None:scheduler.inherit_subset_execution(c,cohort,actor,selected)
-        else:deferred_inheritance.append((cohort,actor,selected))
+    if survivors is not None:store_identified_group_execution(c,cohort,survivors,tick)
+    scheduler.bind_biology(c,actor,model,initial_needs=selected['needs'],aggregate=opening_state is not None)
+    if deferred_inheritance is None:
+        scheduler.refresh_roster(c)
+        scheduler.inherit_subset_execution(c,cohort,actor,selected)
+    else:deferred_inheritance.append((cohort,actor,selected))
     return actor

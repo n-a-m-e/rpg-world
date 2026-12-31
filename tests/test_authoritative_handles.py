@@ -12,7 +12,6 @@ class AuthoritativeHandlesTest(unittest.TestCase):
                 create table sched_native_identities(actor,origin,partition_id,uid);
                 create table sched_roster(actor);
                 create table actors(id,actor_type,status);
-                create table sched_group_identities(actor,retired,execution_owner);
                 insert into sched_native_identities values(7,'native',0,9);
                 insert into sched_roster values(7);
                 insert into actors values(7,'character','active');

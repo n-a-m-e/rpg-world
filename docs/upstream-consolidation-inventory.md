@@ -1,5 +1,7 @@
 # Upstream reuse and consolidation inventory
 
+**Current architecture note:** The implementation history below includes the former mutable execution-owner flag and linked-counted branches. These are superseded by permanent native actor linkage: a linked identity always uses the native execution path, and only unlinked identities occupy counted intervals. See [Universal population execution](universal-population-execution.md) for the current contract.
+
 Baseline: [2203191](https://github.com/n-a-m-e/rpg-world/commit/2203191b6295f29ee4dd807624c5e6a11e3d9a7a). Pinned Caerness: [b1185903](https://github.com/ferreiracade-dotcom/Caerness/tree/b1185903d6a23cbe1ba49bb5755d1a42a762582a). Source review uses the exact revisions (not changing default branches). No upstream sources are vendored.
 
 This is a **source-indexed consolidation inventory**, not a claim that every candidate is behaviourally equivalent. All active Python implementation modules and schema declarations were indexed, the pinned Caerness engine file tree and sources were retrieved, and priority APIs were compared. Rows grouped by shared ownership describe candidate dispositions; each replacement needs a targeted full behaviour/call-site comparison and real pinned-native tests. A classification is not permission to delete a unique feature. Report unverified candidates as such.

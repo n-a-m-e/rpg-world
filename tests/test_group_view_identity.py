@@ -12,13 +12,13 @@ class GroupViewIdentityTest(unittest.TestCase):
             c.executescript("""
                 create table cohorts(id integer primary key,name,location_id,population_estimate,status);
                 create table sched_population_groups(cohort integer primary key,model,next_tick);
-                create table sched_group_identities(cohort,uid,actor,retired,execution_owner);
+                create table sched_group_identities(cohort,uid,actor,retired);
                 create table cohort_memberships(cohort_id,actor_id,membership_status);
                 create table sched_actor_detail(actor,mode);
                 insert into cohorts values (1,'Population',1,3,'active');
                 insert into sched_population_groups values (1,'native/adult',48);
                 insert into sched_group_identities values
-                    (1,1,10,0,'individual'),(1,2,11,0,'counted'),(1,3,null,0,'counted');
+                    (1,1,10,0),(1,2,11,0),(1,3,null,0);
                 insert into sched_actor_detail values (10,'detailed'),(11,'aggregate');
                 insert into cohort_memberships values (1,10,'member'),(1,11,'member');
             """)
@@ -27,7 +27,7 @@ class GroupViewIdentityTest(unittest.TestCase):
             self.assertEqual(opening['resolved'],2)
             self.assertEqual(opening['identified_aggregate'],1)
             self.assertEqual(opening['identified_detailed'],1)
-            self.assertEqual(opening['anonymous'],2)
+            self.assertEqual(opening['anonymous'],1)
             c.execute("update cohort_memberships set membership_status='former' where actor_id=10")
             self.assertEqual(group_view(c,1),opening)
             c.executemany("insert into cohort_memberships values (1,?,'member')",[(20,),(21,),(22,)])
@@ -51,8 +51,8 @@ class GroupViewIdentityTest(unittest.TestCase):
             # Calibrate settled retirement state, including native census decrement.
             for uid,expected in (
                 (1,dict(opening,population_estimate=2,resolved=1,identified_detailed=0)),
-                (2,dict(opening,population_estimate=2,resolved=1,identified_aggregate=0,anonymous=1)),
-                (3,dict(opening,population_estimate=2,anonymous=1)),
+                (2,dict(opening,population_estimate=2,resolved=1,identified_aggregate=0)),
+                (3,dict(opening,population_estimate=2,anonymous=0)),
             ):
                 c.execute('savepoint retirement')
                 c.execute('update sched_group_identities set retired=1 where cohort=1 and uid=?',(uid,))
@@ -63,18 +63,16 @@ class GroupViewIdentityTest(unittest.TestCase):
                 c.execute('release retirement')
                 self.assertEqual(list(c.iterdump()),before)
 
-            # Ownership and materialisation are independent dimensions.
-            c.execute('savepoint ownership_transfer')
-            c.execute("update sched_group_identities set execution_owner='individual' where cohort=1 and uid=2")
-            self.assertEqual(group_view(c,1),dict(opening,anonymous=1))
+            # Once linked, a permanent identity remains native even in aggregate detail.
+            c.execute('savepoint identity_link')
             self.assertEqual(tuple(c.execute('select uid,actor,retired from sched_group_identities where cohort=1 and uid=2').fetchone()),(2,11,0))
             self.assertEqual(c.execute('select mode from sched_actor_detail where actor=11').fetchone()[0],'aggregate')
-            c.execute("update sched_group_identities set actor=12,execution_owner='individual' where cohort=1 and uid=3")
+            c.execute("update sched_group_identities set actor=12 where cohort=1 and uid=3")
             c.execute("insert into sched_actor_detail values (12,'detailed')")
             self.assertEqual(group_view(c,1),dict(opening,resolved=3,identified_detailed=2,anonymous=0))
-            self.assertEqual([tuple(r) for r in c.execute('select uid,actor,retired,execution_owner from sched_group_identities order by uid')],[
-                (1,10,0,'individual'),(2,11,0,'individual'),(3,12,0,'individual')])
-            c.execute('rollback to ownership_transfer')
-            c.execute('release ownership_transfer')
+            self.assertEqual([tuple(r) for r in c.execute('select uid,actor,retired from sched_group_identities order by uid')],[
+                (1,10,0),(2,11,0),(3,12,0)])
+            c.execute('rollback to identity_link')
+            c.execute('release identity_link')
             self.assertEqual(list(c.iterdump()),before)
             self.assertEqual(group_view(c,1),opening)
