@@ -1134,7 +1134,23 @@ def universal_execution_participants(c):
     participants.extend(
         ExecutionParticipant(origin,partition,intervals,'latent',latent)
         for origin,partition,intervals,latent in latent_background_participants(c))
+    validate_execution_ownership(participants)
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
+
+
+def validate_execution_ownership(participants):
+    """Reject duplicate permanent membership without expanding UID intervals."""
+    namespaces={}
+    for participant in participants:
+        if not participant.intervals:
+            raise ValueError('Empty execution participant membership')
+        namespaces.setdefault((participant.origin,participant.partition),[]).extend(participant.intervals)
+    for namespace,intervals in sorted(namespaces.items()):
+        try:
+            merge_identity_intervals(intervals)
+        except ValueError as exc:
+            raise ValueError(f'Invalid execution ownership in {namespace}: {exc}') from exc
+
 
 
 def execution_participants(c):
