@@ -1900,6 +1900,10 @@ class Scheduler(Loop,InstructionOperations):
         assert self.sim.current_day(c)==old//48
         synchronize_native_goals(c,old)
         enforce_stay_constraints(c,old)
+        # Native processes may create minds as well as actors. Capture opening
+        # membership before any native mutation so closing-boundary arrivals
+        # never receive physiology for elapsed time before their resolution.
+        opening_minds={actor for actor, in c.execute('select actor from explore_minds')}
         # Every crossing invokes the native full-world day scheduler once. No shadow calendar.
         for day in range(old//48+1,new//48+1):
             if row(c,'select 1 from explore_position'):raise ValueError('Midnight while interior movement active; split activity at boundary')
@@ -1915,6 +1919,7 @@ class Scheduler(Loop,InstructionOperations):
             where actor is not null and status='running' and kind='sleep' and started_tick<=? and due_tick>=? order by actor""",(old,new))}
         rates={a:(awake,sleep) for a,awake,sleep in c.execute('select a.actor,b.awake_scale,b.sleep_scale from sched_actor_biology a join sched_biology b on b.id=a.model order by a.actor')}
         dead={a for a, in c.execute("select id from actors where status in ('dead','deceased','historical') order by id")}
+        dead.update(actor for actor, in c.execute('select actor from explore_minds') if actor not in opening_minds)
         # Disposable frontier-local kernel results shared by every representation.
         awake_kernel,sleep_kernel=frontier_physiology_kernels(self.api.apply_awake_need_drift,self.sleep)
         wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
