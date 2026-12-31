@@ -958,6 +958,14 @@ class Scheduler(Loop,InstructionOperations):
                 order by uid""",(cohort,)).fetchall()
             actors=[]
             for uid, in members:
+                # Do not silently discard an activity that the native handoff cannot inherit.
+                from .population import load_identified_group_execution
+                states,_=load_identified_group_execution(c,cohort)
+                state=next((state for intervals,state in states if any(lo<=uid<=hi for lo,hi in intervals)),None)
+                if state is None:raise ValueError('Missing permanent identity execution state')
+                activity=state.get('activity')
+                if activity and activity['due_tick']>self.clock(c) and activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
+                    raise ValueError('Cannot expand unsupported running activity')
                 actor=resolve_group_member(self,c,cohort,uid)
                 owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
                 if owner is None or owner[0]!='individual':
