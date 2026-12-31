@@ -1138,6 +1138,33 @@ def universal_execution_participants(c):
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
 
+def verify_execution_handles(c,participants):
+    """Check individual handles against existing authoritative identity owners."""
+    validate_execution_ownership(participants)
+    actors={p.handle:(p.origin,p.partition,p.intervals[0][0])
+            for p in participants if p.representation=='actor'}
+    latent={p.handle:(p.origin,p.partition,p.intervals[0][0])
+            for p in participants if p.representation=='latent'}
+    if len(actors)!=sum(p.representation=='actor' for p in participants):
+        raise ValueError('Duplicate actor execution handle')
+    if len(latent)!=sum(p.representation=='latent' for p in participants):
+        raise ValueError('Duplicate latent execution handle')
+    if actors:
+        verify_native_identity_links(c)
+        for actor,origin,partition,uid in c.execute("""select i.actor,i.origin,i.partition_id,i.uid
+            from sched_native_identities i join sched_roster r on r.actor=i.actor
+            join actors a on a.id=i.actor where a.actor_type='character'
+            and a.status not in ('dead','deceased','historical')
+            and not exists(select 1 from sched_group_identities g where g.actor=i.actor
+                and g.retired=0 and g.execution_owner='counted')"""):
+            if actors.get(actor)==(origin,partition,uid):del actors[actor]
+    if latent:
+        for origin,partition,intervals,handle in latent_background_participants(c):
+            if latent.get(handle)==(origin,partition,intervals[0][0]):del latent[handle]
+    if actors or latent:
+        raise ValueError('Execution handle does not match authoritative identity owner')
+
+
 def validate_execution_ownership(participants):
     """Reject duplicate permanent membership without expanding UID intervals."""
     namespaces={}
