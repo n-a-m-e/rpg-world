@@ -425,8 +425,9 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
     if row(c,'select 1 from sched_biology_needs where model=? and initial_value is null',(model,)):
         raise ValueError('Group biology requires explicit initial needs')
     day,tick=val(c,'select current_day from world_state where id=1'),val(c,'select tick from explore_clock')
-    cohort=c.execute("""insert into cohorts(name,cohort_type,location_id,start_day,population_estimate,status)
-        values(?,'ecological_population',?,?,?,'active')""",(name,location,day,population)).lastrowid
+    from engine.continuity import create_cohort
+    cohort=create_cohort(c,name,'ecological_population',location_id=location,
+                         start_day=day,population_estimate=population,status='active')
     c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
@@ -923,8 +924,8 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
         values(?,'character',?,?,?,'active')""",(name,model,view['location_id'],view['location_id'])).lastrowid
-    c.execute("""insert into cohort_memberships(cohort_id,actor_id,role,joined_day,membership_status)
-        values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
+    from engine.continuity import add_cohort_member
+    add_cohort_member(c,cohort,actor,role=role,joined_day=tick//48)
     c.execute("update sched_group_identities set actor=?,execution_owner='individual' where cohort=? and uid=?",(actor,cohort,ordinal))
     verify_group_identities(c,cohort)
     reconcile_native_identities(c)

@@ -395,6 +395,12 @@ def qualify(sources,opening,destination):
                     actor=instruction['actor']
                     assert scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)==instruction
                     assert resolve_group_member(scheduler,c,group,1)==actor
+                    assert tuple(row(c,"""select cohort_type,location_id,start_day,population_estimate,
+                        shared_context_json,status,is_canon from cohorts where id=?""",(group,)))==(
+                            'ecological_population',location,day,11,'{}','active',0)
+                    assert [tuple(r) for r in c.execute("""select actor_id,role,joined_day,left_day,membership_status,significance
+                        from cohort_memberships where cohort_id=? order by actor_id""",(group,))]==[
+                            (actor,'resolved:1',day,None,'member',.5)]
                     before=digest(c)
                     assert scheduler.native_view(c,actor)['self_state']['id']==actor
                     assert scheduler.native_choices(c,actor)['actions']==[]
