@@ -1124,6 +1124,11 @@ class Scheduler(Loop,InstructionOperations):
         if cache is not None and len(cache)<4096:cache[key]=dict(scores)
         return scores
 
+    def select_activity(self,c,target,tick,decision,*,receipts=None):
+        """Apply the same instruction and priority policy to every participant."""
+        allowed,request=instruction_selection(c,target,tick,decision['scores'],subset_receipts=receipts)
+        return choose_frontier_activity(decision,allowed,request)
+
     def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold):
         """Use the common activity scoring and instruction selection for a subset."""
         if state.get('activity') is not None:return state
@@ -1136,9 +1141,9 @@ class Scheduler(Loop,InstructionOperations):
             actions.extend(self.food_activity_candidates(needs,
                 (f['item'] for f in self.collective_food_candidates(c,cohort))))
         scores=self.score_activity_candidates(c,mind,actions,threshold)
-        allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores,subset_receipts=state.get('completed_instructions',[]))
         instruction=None;mode=None
-        kind,request,_=choose_frontier_activity(dict(needs=needs,scores=scores),allowed,request)
+        kind,request,_=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
+            receipts=state.get('completed_instructions',[]))
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:return state
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
@@ -1681,8 +1686,7 @@ class Scheduler(Loop,InstructionOperations):
             self.instruct(c,f'step:{action}',actor,choice,1)
             d['requested_choice']=choice
         if 'scores' in d:
-            allowed,request=instruction_selection(c,actor,tick,d['scores'])
-            selected,request,urgent=choose_frontier_activity(d,allowed,request)
+            selected,request,urgent=self.select_activity(c,actor,tick,d)
             if urgent:d['interruption']='urgent feasible food action'
             elif request:
                 id,selected,kind=request
