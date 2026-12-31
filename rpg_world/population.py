@@ -368,6 +368,13 @@ create table if not exists sched_group_identities(
     actor integer unique references actors(id),
     retired integer not null default 0 check(retired in (0,1)),
     primary key(cohort,uid));
+create table if not exists sched_group_execution_membership(
+    cohort integer not null references sched_population_groups(cohort),
+    payload text not null,
+    first_uid integer not null check(first_uid>0),
+    last_uid integer not null check(last_uid>=first_uid),
+    observed_tick integer not null,
+    primary key(cohort,first_uid));
 create table if not exists sched_native_identities(
     actor integer primary key references actors(id),
     origin text not null check(origin in ('native','background','cohort')),
@@ -684,6 +691,33 @@ def merge_identity_intervals(intervals):
             result[-1]=(result[-1][0],last)
         else:result.append((first,last))
     return result
+
+
+def store_identified_group_execution(c,cohort,subsets,tick):
+    """Persist exact membership, validating against the living anonymous census."""
+    if not c.in_transaction:raise ValueError('Execution membership requires a transaction')
+    subsets=merge_identified_execution_subsets(subsets)
+    intervals=merge_identity_intervals([interval for members,_ in subsets for interval in members])
+    expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
+        'select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid',(cohort,))])
+    if intervals!=expected:raise ValueError('Execution membership differs from permanent identity census')
+    c.execute('savepoint identified_execution')
+    try:
+        c.execute('delete from sched_group_execution_membership where cohort=?',(cohort,))
+        c.executemany('insert into sched_group_execution_membership values(?,?,?,?,?)',
+            [(cohort,dump(state),first,last,tick) for members,state in subsets for first,last in members])
+    except BaseException:
+        c.execute('rollback to identified_execution')
+        c.execute('release identified_execution')
+        raise
+    c.execute('release identified_execution')
+
+
+def load_identified_group_execution(c,cohort):
+    rows=c.execute('select payload,first_uid,last_uid,observed_tick from sched_group_execution_membership where cohort=? order by first_uid',(cohort,)).fetchall()
+    ticks={r[3] for r in rows}
+    if len(ticks)>1:raise ValueError('Execution membership has inconsistent frontiers')
+    return merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows]),next(iter(ticks),None)
 
 
 def merge_identified_execution_subsets(subsets):
