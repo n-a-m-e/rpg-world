@@ -115,6 +115,11 @@ def qualify_implicit_identities(c,scheduler,day):
         assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
         mark_actor_deceased(c,teenager,reason='qualification native death')
         reconcile_partition(c,partition,day)
+        from rpg_world.population import reconcile_native_identities
+        reconcile_native_identities(c)
+        death=row(c,"""select r.source,r.actor from sched_native_life_receipts r join life_events e on e.id=r.event
+            where r.actor=? and r.kind='death' and e.event_kind='death'""",(teenager,))
+        assert tuple(death)==(val(c,'select source_id from background_population_partitions where id=?',(partition,)),teenager)
         assert not background_uid_alive(c,partition,youth)
         before=digest(c)
         try:resolve_background(c,partition,youth,reason='reject resurrection')
@@ -203,6 +208,11 @@ def qualify_universal(sources,opening,destination):
             runtime.InstructionOperations().instruct(c,'universal-ogre-sleep',monster,'sleep',48,priority=99)
             assert actor_detail(c,baby)['provider']=='specialist'
             assert val(c,'select model from sched_actor_biology where actor=?',(baby,))=='native/infant'
+            from rpg_world.population import _source_geography,_source_at_location
+            birth_event=row(c,"select id,location_id from life_events where actor_id=? and event_kind='birth' order by id",(baby,))
+            receipt=row(c,"select event,source,anchor_location from sched_native_life_receipts where actor=? and kind='birth'",(baby,))
+            assert birth_event is not None and receipt is not None
+            assert tuple(receipt)==(birth_event[0],_source_at_location(birth_event[1],*_source_geography(c)),birth_event[1])
             assert val(c,'select model from sched_actor_biology where actor=?',(pet,))=='universal-wolf'
             assert val(c,'select model from sched_actor_biology where actor=?',(monster,))=='universal-ogre'
             # A Caerness population identity uses the same enrolment and

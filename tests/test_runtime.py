@@ -2444,8 +2444,14 @@ class OpeningCensusTests(unittest.TestCase):
                 (3,'character','active',1,1),(4,'character','active',3,3),(5,'character','historical',null,null);
             create table households(id integer primary key,location_id integer);
             insert into households values(1,2);
-            create table actor_life_profiles(actor_id integer,current_household_id integer);
-            insert into actor_life_profiles values(4,1);
+            create table actor_life_profiles(actor_id integer,current_household_id integer,birth_day integer,life_status text);
+            insert into actor_life_profiles values(4,1,-10000,'living');
+            create table life_events(id integer primary key,day integer,event_kind text,actor_id integer,location_id integer);
+            insert into life_events values(1,-10000,'birth',4,2);
+            create table background_population_yearly_balances(source_id integer,period_day integer,births real,deaths real);
+            create table background_population_movements(id integer primary key,from_source_id integer,to_source_id integer,population real);
+            create table excess_mortality_ledger(id integer primary key,population_source_id integer,applied_population_deaths real,status text);
+            insert into excess_mortality_ledger values(1,null,0,'unresolved');
             create table background_population_sources(id integer primary key,location_id integer,population_estimate real);
             insert into background_population_sources values(10,1,12.5),(20,3,8.5),(30,null,6);
             create table background_population_partitions(id integer primary key,source_id integer,sample_size integer);
@@ -2507,6 +2513,74 @@ class OpeningCensusTests(unittest.TestCase):
         self.c.execute('begin immediate')
         self.assertEqual(reserve_opening_background_identities(self.c,assignments={2:20}),result)
         self.c.rollback()
+
+
+    def test_native_birth_and_death_receipts_are_attributed_once(self):
+        from rpg_world.population import (background_census_report,reserve_opening_background_identities,
+            reconcile_native_identities,verify_background_identity_coverage)
+        c=self.c;before=digest(c)
+        c.execute('begin immediate')
+        reserve_opening_background_identities(c,assignments={2:20})
+        self.assertEqual(val(c,'select last_event from sched_native_life_cursor'),1)
+        self.assertEqual(val(c,'select count(*) from sched_native_life_receipts'),0)
+        # Model the exact records produced by native register_birth. The
+        # child's current location deliberately differs from its birth event.
+        c.execute('update world_state set current_day=5 where id=1')
+        c.execute("insert into actors values(6,'character','active',3,3)")
+        c.execute("insert into actor_life_profiles values(6,null,5,'living')")
+        c.execute("insert into life_events values(2,5,'birth',6,4)")
+        reconcile_native_identities(c)
+        self.assertEqual(tuple(c.execute('select event,actor,kind,source,anchor_location from sched_native_life_receipts').fetchone()),
+            (2,6,'birth',10,4))
+        report=background_census_report(c)
+        self.assertIn(dict(actor=6,source=10,anchor_location=4,basis='birth_event'),report['attributed'])
+        self.assertEqual(report['unattributed'],[])
+        self.assertEqual((report['sources'][0]['named_birth_events'],report['sources'][0]['provisional_residual']),(1,-1))
+        self.assertEqual(report['world_population'],27)
+        # Retrying the native event or registry must never allocate another person.
+        c.execute("insert into life_events values(3,5,'birth',6,4)")
+        reconcile_native_identities(c);reconcile_native_identities(c)
+        self.assertEqual(val(c,'select count(*) from sched_native_life_receipts'),1)
+        self.assertEqual(val(c,'select last_event from sched_native_life_cursor'),3)
+        c.execute("update actors set status='deceased' where id=6")
+        c.execute("update actor_life_profiles set life_status='deceased' where actor_id=6")
+        c.execute("insert into life_events values(4,5,'death',6,3)")
+        reconcile_native_identities(c)
+        self.assertEqual(tuple(c.execute("select event,actor,kind,source,anchor_location from sched_native_life_receipts where kind='death'").fetchone()),
+            (4,6,'death',10,3))
+        report=background_census_report(c)
+        self.assertEqual((report['sources'][0]['named_birth_events'],report['sources'][0]['named_death_events']), (1,1))
+        self.assertEqual([s['provisional_residual'] for s in verify_background_identity_coverage(c)],[0,0,0])
+        # Native expected counts are deliberately not mistaken for extra births
+        # or deaths after the individually recorded lifecycle events.
+        c.execute('insert into background_population_yearly_balances values(10,365,2.5,1.25)')
+        c.execute('insert into background_population_movements values(1,10,20,1.5)')
+        c.execute("update excess_mortality_ledger set population_source_id=10,applied_population_deaths=.75,status='applied' where id=1")
+        report=background_census_report(c);s=report['sources'][0]
+        self.assertEqual((s['native_expected_annual_births'],s['native_expected_annual_deaths'],
+            s['native_aggregate_movement_net'],s['native_applied_excess_deaths']),(2.5,1.25,-1.5,.75))
+        self.assertEqual(s['allocated_implicit_births'],0)
+        self.assertEqual(report['world_population'],27)
+        # A birth without a native source is still an actual permanent person.
+        c.execute("insert into actors values(7,'character','active',1,1)")
+        c.execute("insert into actor_life_profiles values(7,null,5,'living')")
+        c.execute("insert into life_events values(5,5,'birth',7,5)")
+        reconcile_native_identities(c)
+        report=background_census_report(c)
+        self.assertEqual(report['unattributed'],[7])
+        self.assertEqual(report['unattributed_life_events'],[dict(event=5,actor=7,kind='birth',anchor_location=5)])
+        # One malformed native event must roll back the whole receipt batch,
+        # preserving its cursor for a corrected retry.
+        c.execute("insert into actors values(8,'character','active',1,1),(9,'character','active',1,1)")
+        c.execute("insert into actor_life_profiles values(8,null,5,'living'),(9,null,4,'living')")
+        c.execute("insert into life_events values(6,5,'birth',8,1),(7,5,'birth',9,1)")
+        with self.assertRaisesRegex(ValueError,'contradicts permanent birth date'):
+            reconcile_native_identities(c)
+        self.assertEqual(val(c,'select last_event from sched_native_life_cursor'),5)
+        self.assertEqual(val(c,'select count(*) from sched_native_life_receipts where event>5'),0)
+        self.assertEqual(background_census_report(c)['unprocessed_life_events'],2)
+        c.rollback()
+        self.assertEqual(digest(c),before)
 
 
 if __name__ == "__main__":

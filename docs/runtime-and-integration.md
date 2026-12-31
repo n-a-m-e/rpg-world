@@ -75,11 +75,24 @@ It rejects incomplete source evidence, over-counts, prior reservations and
 duplicate allocation. It does not change native headcounts. Both commands
 operate on the shared scheduler schema; run them at native world opening,
 before adding custom populations or advancing. Temporary travel does not
-rewrite the opening attribution. New named identities and later aggregate
-population drift remain visible as unresolved rather than silently assigning
-births or deaths. Anonymous birth/death counts must come from the native
-demographic authority; the fractional annual and movement ledgers do not yet
-provide individual lifecycle receipts.
+rewrite the opening attribution. The native identity registry also consumes new
+Caerness `life_events` birth/death rows in event-ID order, retaining one immutable
+receipt per identity and event kind. A real newborn inherits source attribution
+from its native birth-event location and is counted as a named resident, not
+another anonymous UID. Death uses its established opening or birth affiliation
+(or native background origin); physical travel is not a migration. Unresolved
+event geography remains visible. Sampled mortality continues to be recorded by
+Caerness's existing identity links, without adding a second death.
+
+The census retains its opening source baselines and reports actual named
+birth/death receipts, materialised background deaths, sampled deaths,
+implicit birth allocation, represented living identities and population drift
+separately from native annual expected births/deaths, aggregate movement and
+excess-mortality ledger values. Native expected counts are not automatically
+converted into anonymous birth/death receipts: the pinned upstream annual
+and movement ledgers do not establish exact individual lifecycle events.
+No headcount is changed by recording an individual receipt. Source-level
+migration attribution and discrete demographic reconciliation remain open.
 
 This is an addressed-identity and opening census capability, not lossless
 simulation of unaddressed residents.

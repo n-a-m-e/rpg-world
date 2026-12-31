@@ -96,6 +96,89 @@ def reconcile_native_identities(c):
         if len(links)+len(group)>1:raise ValueError('Actor has multiple permanent origins')
         origin,partition,uid=('background',*links[0]) if links else (('cohort',*group[0]) if group else ('native',0,actor))
         c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
+    reconcile_native_life_receipts(c)
+
+
+def _source_geography(c):
+    sources={}
+    for sid,location in c.execute('select id,location_id from background_population_sources order by id'):
+        if location is not None:sources.setdefault(location,[]).append(sid)
+    return sources,dict(c.execute('select id,parent_location_id from locations order by id'))
+
+
+def _source_at_location(location,sources,parents):
+    seen=set()
+    while location is not None and location not in seen:
+        seen.add(location)
+        matches=sources.get(location,())
+        if matches:return matches[0] if len(matches)==1 else None
+        location=parents.get(location)
+    return None
+
+
+def _native_event_highwater(c,table):
+    # Fixed internal native table names; no caller-supplied SQL.
+    if table not in ('life_events','background_population_movements'):
+        raise ValueError('Unknown native demographic ledger')
+    return val(c,f'select coalesce(max(id),0) from {table}') if schema_installed(c,table) else 0
+
+
+def reconcile_native_life_receipts(c):
+    """Consume real native life events once; never mutate aggregate headcounts.
+
+    A birth is a newly identified person, not a new anonymous UID. Its native
+    event location establishes source attribution even before census activation.
+    Death retains the permanent origin and prior source affiliation. Anonymous
+    sampled deaths remain in Caerness's identity link table.
+    """
+    if not schema_installed(c,'sched_native_life_cursor') or not schema_installed(c,'life_events'):return
+    high=_native_event_highwater(c,'life_events')
+    cursor=row(c,'select last_event from sched_native_life_cursor where id=1')
+    if cursor is None:
+        if not c.in_transaction:raise ValueError('Native life cursor initialization requires a transaction')
+        # Installation starts from the actual native history, not a replay of
+        # previously accounted opening births and deaths.
+        c.execute('insert into sched_native_life_cursor values(1,?)',(high,))
+        return
+    if high<=cursor[0]:return
+    if not c.in_transaction:raise ValueError('Native life receipt reconciliation requires a transaction')
+    c.execute('savepoint native_life_receipts')
+    try:_consume_native_life_receipts(c,cursor[0],high)
+    except BaseException:
+        c.execute('rollback to native_life_receipts')
+        c.execute('release native_life_receipts')
+        raise
+    c.execute('release native_life_receipts')
+
+
+def _consume_native_life_receipts(c,after,high):
+    sources,parents=_source_geography(c) if schema_installed(c,'background_population_sources') else ({},{})
+    for event,day,kind,actor,location,origin,partition,birth,status,life_status in c.execute("""select e.id,e.day,e.event_kind,e.actor_id,e.location_id,
+        i.origin,i.partition_id,l.birth_day,a.status,l.life_status
+        from life_events e join sched_native_identities i on i.actor=e.actor_id
+        join actors a on a.id=e.actor_id left join actor_life_profiles l on l.actor_id=a.id
+        where e.id>? and e.id<=? and e.event_kind in ('birth','death') order by e.id""",(after,high)).fetchall():
+        prior=row(c,"""select e.day,r.anchor_location from sched_native_life_receipts r
+            join life_events e on e.id=r.event where r.actor=? and r.kind=?""",(actor,kind))
+        if prior is not None:
+            if kind=='birth' and tuple(prior)!=(day,location):raise ValueError('Conflicting duplicate native birth event')
+            continue
+        if kind=='birth' and birth!=day:raise ValueError('Native birth event contradicts permanent birth date')
+        if kind=='death' and status not in ('dead','deceased','historical') and life_status!='deceased':
+            raise ValueError('Native death event contradicts living actor')
+        source=None
+        if origin=='background':
+            source=val(c,'select source_id from background_population_partitions where id=?',(partition,))
+        elif origin=='native':
+            if kind=='birth':
+                source=_source_at_location(location,sources,parents)
+            else:
+                attribution=row(c,'select source from sched_named_opening_sources where actor=?',(actor,))
+                if attribution is None:
+                    attribution=row(c,"select source from sched_native_life_receipts where actor=? and kind='birth'",(actor,))
+                if attribution is not None:source=attribution[0]
+        c.execute('insert into sched_native_life_receipts values(?,?,?,?,?)',(event,actor,kind,source,location))
+    c.execute('update sched_native_life_cursor set last_event=? where id=1',(high,))
 
 
 def reserve_background_uids(c,partition,count,*,origin='opening'):
@@ -118,16 +201,15 @@ def reserve_background_uids(c,partition,count,*,origin='opening'):
 
 def _named_opening_sources(c,assignments):
     """Attribute existing native residents without treating travel as migration."""
-    sources={}
-    for sid,location in c.execute('select id,location_id from background_population_sources order by id'):
-        if location is not None:sources.setdefault(location,[]).append(sid)
-    parents=dict(c.execute('select id,parent_location_id from locations order by id'))
+    sources,parents=_source_geography(c)
     source_ids={sid for sid, in c.execute('select id from background_population_sources')}
     if not isinstance(assignments,dict) or any(type(a) is not int or type(s) is not int or s not in source_ids
             for a,s in assignments.items()):
         raise ValueError('Explicit census assignment requires a native actor and population source')
     existing={a:(s,l,b) for a,s,l,b in c.execute('select actor,source,anchor_location,basis from sched_named_opening_sources')}
     allocated=bool(row(c,'select 1 from sched_background_census'))
+    births={a:(s,l,'birth_event') for a,s,l in c.execute("""select actor,source,anchor_location
+        from sched_native_life_receipts where kind='birth' and source is not null order by actor""")}
     if allocated and assignments:raise ValueError('Opening census attribution is immutable')
     joins=''
     residence='a.home_location_id'
@@ -143,24 +225,25 @@ def _named_opening_sources(c,assignments):
         if actor in existing:
             sid,anchor,basis=existing[actor]
         elif allocated:
-            unresolved.append(actor);continue
+            if actor not in births:
+                unresolved.append(actor);continue
+            sid,anchor,basis=births[actor]
         elif actor in assignments:
             sid,anchor,basis=assignments[actor],home if home is not None else current,'explicit'
         else:
             anchor=home if home is not None else current
-            location=anchor;seen=set();sid=None
-            while location is not None and location not in seen:
-                seen.add(location)
-                matches=sources.get(location,())
-                if matches:
-                    if len(matches)==1:sid=matches[0]
-                    break
-                location=parents.get(location)
+            sid=_source_at_location(anchor,sources,parents)
             if sid is None:
                 unresolved.append(actor);continue
             basis='residence' if home is not None else 'current_location'
         attributed.append(dict(actor=actor,source=sid,anchor_location=anchor,basis=basis))
     return attributed,unresolved
+
+
+def _native_applied_excess_by_source(c):
+    if not schema_installed(c,'excess_mortality_ledger'):return {}
+    return dict(c.execute("""select population_source_id,sum(applied_population_deaths)
+        from excess_mortality_ledger where status='applied' group by population_source_id"""))
 
 
 def background_census_report(c,assignments=None):
@@ -175,7 +258,7 @@ def background_census_report(c,assignments=None):
         return dict(state='unavailable',world_population=0,sources=[],attributed=[],unattributed=[],unregistered=[])
     if not schema_installed(c,'sched_background_census'):
         raise ValueError('Current scheduling schema required for census')
-    allocated=row(c,'select opening_day,world_population from sched_background_census where id=1')
+    allocated=row(c,'select opening_day,world_population,life_event_highwater,movement_highwater from sched_background_census where id=1')
     attributed,unresolved=_named_opening_sources(c,{} if assignments is None else assignments)
     unregistered=[a for a, in c.execute("""select a.id from actors a
         left join sched_native_identities i on i.actor=a.id
@@ -191,6 +274,28 @@ def background_census_report(c,assignments=None):
     if not 0<=remainder<=sum(e['population']>floors[e['source_id']] for e in entries):
         raise ValueError('Native world denominator cannot be projected to integral identities')
     for e in fractions[:remainder]:floors[e['source_id']]+=1
+    cursor=row(c,'select last_event from sched_native_life_cursor where id=1')
+    pending=val(c,"""select count(*) from life_events where id>? and event_kind in ('birth','death')""",
+        (cursor[0],)) if cursor and schema_installed(c,'life_events') else 0
+    cutoff=allocated[2] if allocated else 0
+    life_counts={(s,k,o):n for s,k,o,n in c.execute("""select r.source,r.kind,i.origin,count(*)
+        from sched_native_life_receipts r join sched_native_identities i on i.actor=r.actor
+        where r.event>? group by r.source,r.kind,i.origin""",(cutoff,))}
+    unresolved_events=[dict(r) for r in c.execute("""select r.event,r.actor,r.kind,r.anchor_location
+        from sched_native_life_receipts r join sched_native_identities i on i.actor=r.actor
+        where r.event>? and r.source is null and i.origin<>'cohort' order by r.event""",(cutoff,))]
+    opening={s:(pop,retired,excess) for s,pop,retired,excess in c.execute("""select source,identity_population,
+        retired_sample_slots,applied_excess_deaths from sched_census_source_opening""")}
+    annual={};moved={};excess=_native_applied_excess_by_source(c)
+    unresolved_excess=val(c,"select count(*) from excess_mortality_ledger where status='unresolved'") if schema_installed(c,'excess_mortality_ledger') else 0
+    if allocated:
+        if schema_installed(c,'background_population_yearly_balances'):
+            annual={s:(b,d) for s,b,d in c.execute("""select source_id,sum(births),sum(deaths)
+                from background_population_yearly_balances where period_day>? group by source_id""",(allocated[0],))}
+        if schema_installed(c,'background_population_movements'):
+            for src,dst,amount in c.execute("""select from_source_id,to_source_id,population
+                from background_population_movements where id>? order by id""",(allocated[3],)):
+                moved[src]=moved.get(src,0)-amount;moved[dst]=moved.get(dst,0)+amount
     result=[]
     for entry in entries:
         source=entry['source_id'];partition=entry['partition_id']
@@ -204,11 +309,25 @@ def background_census_report(c,assignments=None):
                 and l.local_uid between d.first_uid and d.last_uid)""",(partition,))
         count=floors[source];residents=named.get(source,0)
         residual=count-entry['allocated_slots']+entry['retired_slots']-reserved+retired-residents
+        initial=opening.get(source)
+        implicit_births=val(c,"""select coalesce(sum(last_uid-first_uid+1),0) from sched_background_uid_ranges
+            where partition_id=? and origin='birth'""",(partition,))
+        expected_births,expected_deaths=annual.get(source,(0,0))
         result.append({**entry,'identity_population':count,'reserved_slots':reserved,'retired_implicit_slots':retired,
-            'unlinked_local_actors':residents,'provisional_residual':residual})
+            'unlinked_local_actors':residents,'represented_living':count-residual,'provisional_residual':residual,
+            'opening_identity_population':initial[0] if initial else None,
+            'named_birth_events':life_counts.get((source,'birth','native'),0),
+            'named_death_events':life_counts.get((source,'death','native'),0),
+            'materialised_background_death_events':life_counts.get((source,'death','background'),0),
+            'sampled_deaths_since_opening':entry['retired_slots']-initial[1] if initial else None,
+            'allocated_implicit_births':implicit_births,
+            'native_expected_annual_births':expected_births,'native_expected_annual_deaths':expected_deaths,
+            'native_aggregate_movement_net':moved.get(source,0),
+            'native_applied_excess_deaths':excess.get(source,0)-initial[2] if initial else None})
     return dict(state='opening_allocated' if allocated else 'unallocated',world_population=world,
         opening_day=allocated[0] if allocated else None,opening_world_population=allocated[1] if allocated else None,
-        sources=result,attributed=attributed,unattributed=unresolved,unregistered=unregistered)
+        sources=result,attributed=attributed,unattributed=unresolved,unregistered=unregistered,
+        unattributed_life_events=unresolved_events,unprocessed_life_events=pending,unresolved_excess_mortality_claims=unresolved_excess)
 
 
 def plan_background_identity_coverage(c):
@@ -221,6 +340,8 @@ def verify_background_identity_coverage(c):
     if report['state']!='opening_allocated':raise ValueError('Opening population census is not allocated')
     if report['unregistered']:raise ValueError(f"Native characters lack permanent identity registration: {report['unregistered']}")
     if report['unattributed']:raise ValueError(f"Native characters lack opening source attribution: {report['unattributed']}")
+    if report['unprocessed_life_events']:raise ValueError('Native life events await identity reconciliation')
+    if report['unattributed_life_events']:raise ValueError('Native life events lack population source attribution')
     for entry in report['sources']:
         if entry['partition_id'] is None or entry['provisional_residual']!=0:
             raise ValueError(f"Population source {entry['source_id']} has inconsistent permanent identity coverage: {entry['provisional_residual']}")
@@ -248,9 +369,13 @@ def reserve_opening_background_identities(c,*,assignments=None):
         for a in report['attributed']:
             c.execute('insert into sched_named_opening_sources values(?,?,?,?)',
                 (a['actor'],a['source'],a['anchor_location'],a['basis']))
-        c.execute('insert into sched_background_census values(1,?,?)',
-            (val(c,'select current_day from world_state where id=1'),report['world_population']))
+        c.execute('insert into sched_background_census values(1,?,?,?,?)',
+            (val(c,'select current_day from world_state where id=1'),report['world_population'],
+             _native_event_highwater(c,'life_events'),_native_event_highwater(c,'background_population_movements')))
+        excess=_native_applied_excess_by_source(c)
         for p in plan:
+            c.execute('insert into sched_census_source_opening values(?,?,?,?)',
+                (p['source_id'],p['identity_population'],p['retired_slots'],excess.get(p['source_id'],0)))
             if p['provisional_residual']:
                 reserve_background_uids(c,p['partition_id'],p['provisional_residual'])
         verify_background_identity_coverage(c)
@@ -549,7 +674,36 @@ create table if not exists sched_native_identities(
 create table if not exists sched_background_census(
     id integer primary key check(id=1),
     opening_day integer not null,
-    world_population integer not null check(world_population>=0));
+    world_population integer not null check(world_population>=0),
+    life_event_highwater integer not null check(life_event_highwater>=0),
+    movement_highwater integer not null check(movement_highwater>=0));
+create table if not exists sched_census_source_opening(
+    source integer primary key references background_population_sources(id),
+    identity_population integer not null check(identity_population>=0),
+    retired_sample_slots integer not null check(retired_sample_slots>=0),
+    applied_excess_deaths real not null check(applied_excess_deaths>=0));
+create table if not exists sched_native_life_cursor(
+    id integer primary key check(id=1),
+    last_event integer not null check(last_event>=0));
+create table if not exists sched_native_life_receipts(
+    event integer primary key references life_events(id),
+    actor integer not null references sched_native_identities(actor),
+    kind text not null check(kind in ('birth','death')),
+    source integer references background_population_sources(id),
+    anchor_location integer references locations(id),
+    unique(actor,kind));
+create trigger if not exists sched_native_life_receipt_immutable
+before update on sched_native_life_receipts
+begin select raise(abort,'Native life receipt cannot change'); end;
+create trigger if not exists sched_native_life_receipt_no_delete
+before delete on sched_native_life_receipts
+begin select raise(abort,'Native life receipt cannot be deleted'); end;
+create trigger if not exists sched_census_source_opening_immutable
+before update on sched_census_source_opening
+begin select raise(abort,'Opening source baseline cannot change'); end;
+create trigger if not exists sched_census_source_opening_no_delete
+before delete on sched_census_source_opening
+begin select raise(abort,'Opening source baseline cannot be deleted'); end;
 create table if not exists sched_named_opening_sources(
     actor integer primary key references sched_native_identities(actor),
     source integer not null references background_population_sources(id),

@@ -1387,6 +1387,9 @@ class Scheduler(Loop,InstructionOperations):
                     any(r[1]=='due_tick' and r[3] for r in c.execute('pragma table_info(sched_reconsider)')) or
                     not {'allocated_day','origin'}<={r[1] for r in c.execute('pragma table_info(sched_background_uid_ranges)')} or
                     not schema_installed(c,'sched_background_census') or not schema_installed(c,'sched_named_opening_sources') or
+                    not schema_installed(c,'sched_native_life_receipts') or not schema_installed(c,'sched_native_life_cursor') or
+                    not schema_installed(c,'sched_census_source_opening') or
+                    not {'life_event_highwater','movement_highwater'}<={r[1] for r in c.execute('pragma table_info(sched_background_census)')} or
                     not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
             self.check(c);return
