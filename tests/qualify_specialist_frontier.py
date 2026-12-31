@@ -743,10 +743,27 @@ def qualify(sources,opening,destination):
                     group=create_group(c,f'Qualification {model}',location,model,11,cadence_ticks=4,
                         birth_ppm=100000 if model=='ogre' else 0,death_ppm=0)
                     groups[model]=group
+                    from rpg_world.population import verify_group_identities
+                    opening_group=group_view(c,group)
+                    assert (opening_group['population_estimate'],opening_group['resolved'],opening_group['anonymous'])==(11,0,11)
+                    opening_uids=[tuple(r) for r in c.execute('select uid,retired from sched_group_identities where cohort=? order by uid',(group,))]
+                    assert opening_uids==[(uid,0) for uid in range(1,12)]
+                    assert tuple(row(c,'select actor,execution_owner from sched_group_identities where cohort=? and uid=1',(group,)))==(None,'counted')
+
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
                     assert scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)==instruction
+                    before_resolution_repeat=digest(c)
                     assert resolve_group_member(scheduler,c,group,1)==actor
+                    assert digest(c)==before_resolution_repeat
+                    settled_group=group_view(c,group)
+                    assert (settled_group['population_estimate'],settled_group['resolved'],settled_group['anonymous'])==(11,1,10)
+                    assert [tuple(r) for r in c.execute('select uid,retired from sched_group_identities where cohort=? order by uid',(group,))]==opening_uids
+                    assert tuple(row(c,'select actor,execution_owner from sched_group_identities where cohort=? and uid=1',(group,)))==(actor,'individual')
+                    assert tuple(row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(actor,)))==('cohort',group,1)
+                    assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
+                    verify_group_identities(c,group)
+
                     assert tuple(row(c,"""select cohort_type,location_id,start_day,population_estimate,
                         shared_context_json,status,is_canon from cohorts where id=?""",(group,)))==(
                             'ecological_population',location,day,11,'{}','active',0)
