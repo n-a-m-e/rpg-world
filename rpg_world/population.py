@@ -278,11 +278,13 @@ def latent_population_attribution(c):
             from background_population_identity_links where latent_entity_id=?
             order by partition_id,local_uid""",(latent,)))
         source=_source_at_location(location,sources,parents)
-        if links and cohort is not None:
+        execution_cohort=(cohort is not None and schema_installed(c,'sched_population_groups')
+            and c.execute('select 1 from sched_population_groups where cohort=?',(cohort,)).fetchone() is not None)
+        if links and execution_cohort:
             classification='multiple_lineages'
         elif links:
             classification='background_linked'
-        elif cohort is not None:
+        elif execution_cohort:
             classification='cohort_linked'
         elif status!='latent' or actor is not None:
             classification='partial_lineage_unresolved'
@@ -292,7 +294,7 @@ def latent_population_attribution(c):
             classification='geographic_candidate'
         result.append(dict(latent=latent,location=location,cohort=cohort,count=count,
             status=status,crystallized_entity=actor,source_candidate=source,
-            background_links=links,classification=classification))
+            background_links=links,execution_cohort=execution_cohort,classification=classification))
     return result
 
 

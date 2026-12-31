@@ -15,6 +15,8 @@ class LatentPopulationAttributionTest(unittest.TestCase):
                     count_estimate,status,crystallized_entity_id,latent_kind);
                 create table background_population_identity_links(partition_id,local_uid,
                     status,actor_id,latent_entity_id);
+                create table sched_population_groups(cohort integer primary key);
+                insert into sched_population_groups values (7);
                 insert into locations values (1,null),(2,1),(3,null),(4,null);
                 insert into background_population_sources values (10,1),(20,4),(21,4);
                 insert into latent_entities values
@@ -50,4 +52,29 @@ class LatentPopulationAttributionTest(unittest.TestCase):
             for _ in range(3):
                 self.assertEqual(latent_population_attribution(c),result)
                 self.assertEqual(list(c.iterdump()),before)
+            self.assertEqual(list(c.iterdump()),before)
+
+    def test_social_cohort_is_not_execution_ownership(self):
+        with sqlite3.connect(':memory:') as c:
+            c.executescript("""
+                create table locations(id integer primary key,parent_location_id);
+                create table background_population_sources(id integer primary key,location_id);
+                create table latent_entities(id integer primary key,location_id,cohort_id,
+                    count_estimate,status,crystallized_entity_id,latent_kind);
+                create table background_population_identity_links(partition_id,local_uid,
+                    status,actor_id,latent_entity_id);
+                create table sched_population_groups(cohort integer primary key);
+                insert into locations values (1,null);
+                insert into background_population_sources values (10,1);
+                insert into latent_entities values
+                    (1,1,8,1,'latent',null,'person'),
+                    (2,1,8,1,'latent',null,'person');
+                insert into background_population_identity_links values (11,101,'latent',null,2);
+            """)
+            before=list(c.iterdump())
+            result=latent_population_attribution(c)
+            self.assertEqual([r['classification'] for r in result],
+                ['geographic_candidate','background_linked'])
+            self.assertEqual([r['cohort'] for r in result],[8,8])
+            self.assertEqual([r['execution_cohort'] for r in result],[False,False])
             self.assertEqual(list(c.iterdump()),before)
