@@ -376,7 +376,14 @@ def advance_native_with_instructions(simulation,c,day):
         return native_instruction_decision(db,actor,tier,date,original)
     travelling=c.execute("""select id,subject_id,current_location_id from travel_plans
         where subject_kind='actor' and status='active' order by id""").fetchall() if schema_installed(c,'travel_plans') else []
-    with patch.object(simulation,'decide_actor',new=select):
+    native_wake=simulation._wake_actor_if_needed
+    def wake(db,actor,severity,date):
+        if not row(db,"select 1 from actors where id=? and actor_type='character'",(actor,)):
+            return native_wake(db,actor,severity,date)
+        # Preserve the native severity threshold without tier-dependent promotion.
+        db.execute("""update simulation_profiles set next_review_day=min(next_review_day,?)
+            where actor_id=? and wake_threshold<=?""",(date+1,actor,severity))
+    with patch.object(simulation,'decide_actor',new=select), patch.object(simulation,'_wake_actor_if_needed',new=wake):
         events=advance_native_day(simulation,c,day)
     for plan,actor,location in travelling:
         current=row(c,'select status,current_location_id from travel_plans where id=?',(plan,))
