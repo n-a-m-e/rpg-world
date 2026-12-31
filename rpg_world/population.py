@@ -643,7 +643,12 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     view=group_view(c,cohort)
     role=f'resolved:{ordinal}'
     old=row(c,'select actor_id from cohort_memberships where cohort_id=? and role=? order by actor_id',(cohort,role))
-    if old:return old[0]
+    if old:
+        identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
+        if identity is None or identity['actor']!=old[0]:raise ValueError('Cohort identity link mismatch')
+        if identity['retired'] or not row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(old[0],)):
+            raise ValueError('Group identity is deceased')
+        return old[0]
     tick=val(c,'select tick from explore_clock')
     reconcile_group_deaths(c,tick//48)
     view=group_view(c,cohort)
