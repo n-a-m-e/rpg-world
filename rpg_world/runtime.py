@@ -1297,9 +1297,10 @@ class Scheduler(Loop,InstructionOperations):
             has_identities=schema_installed(c,'sched_native_identities')
             identity_join='left join sched_native_identities i on i.actor=x.actor' if has_identities else ''
             identity_columns='i.origin,i.partition_id,i.uid' if has_identities else 'null,null,null'
+            ownership_filter="and not exists(select 1 from sched_group_identities g where g.actor=x.actor and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else ''
             actors=c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
                     a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql},{identity_columns}
-                    from sched_activities x join actors a on a.id=x.actor {identity_join} where x.status='running'
+                    from sched_activities x join actors a on a.id=x.actor {identity_join} where x.status='running' {ownership_filter}
                     and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
                          or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
             for entry in actors:
@@ -1372,12 +1373,13 @@ class Scheduler(Loop,InstructionOperations):
         self.prepare_frontier(c)
         travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
         urgent_food=urgent_food_access(c)
+        ownership_filter="and not exists(select 1 from sched_group_identities g where g.actor=x.actor and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else ''
         running=c.execute(f"""select x.action,x.actor,x.started_tick,x.kind,
                 {travel_sql},coalesce(cast(n.number_text as real),json_extract(m.payload,'$.needs.hunger'),0),
                 a.status not in ('dead','deceased','historical')
                 from sched_activities x join actors a on a.id=x.actor join explore_minds m on m.actor=x.actor
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
-                where x.status='running' order by x.actor""").fetchall()
+                where x.status='running' {ownership_filter} order by x.actor""").fetchall()
         for participant in running:self.interrupt_frontier_actor(c,tick,participant,urgent_food)
         universal=row(c,"select 1 from sched_biology where id='native/unknown'") is not None
         # A no-action decision schedules its next bounded attention event; new
