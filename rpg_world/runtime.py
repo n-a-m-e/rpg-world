@@ -11,6 +11,7 @@ from .characters import (CharacterOperations, advance_actor_minds, read_actor_me
                          observed_outcome_snapshot,read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
+from .actor_composition import ACTOR_COMPOSITION_SCHEMA, validate_actor_composition
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
 from .state import release_native_camera, branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
@@ -1550,7 +1551,7 @@ class Scheduler(Loop,InstructionOperations):
             if schema_installed(c,'explore_clock'):
                 integrity(c)
                 assert self.clock(c)//48==self.sim.current_day(c)
-        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA+GROUP_SCHEMA,verify_parent)
+        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA+GROUP_SCHEMA+ACTOR_COMPOSITION_SCHEMA,verify_parent)
         if not row(c,'select 1 from explore_clock'):
             # A pristine native world needs no artificial exploration scenario.
             tick=self.sim.current_day(c)*48
@@ -1579,6 +1580,7 @@ class Scheduler(Loop,InstructionOperations):
     def check(self,c):
         integrity(c);tick=self.clock(c)
         validate_detail_storage(c)
+        validate_actor_composition(c)
         from .population import verify_native_identity_links
         verify_native_identity_links(c)
         if schema_installed(c,'sched_group_identities'):
