@@ -627,5 +627,24 @@ class SupplyMigrationTest(unittest.TestCase):
                     with connect(path) as c:
                         self.assertEqual(digest(c), before)
 
+class SharedFrontierForwardingTest(unittest.TestCase):
+    def test_supply_and_news_forward_shared_activity_settlement(self):
+        from rpg_world.supply import SupplyScheduler
+        from rpg_world.story import StoryScheduler
+        c = object()
+        for layer in (SupplyScheduler, information.NewsScheduler):
+            for settle in (False, True):
+                with self.subTest(layer=layer.__name__, settle=settle):
+                    scheduler = object.__new__(layer)
+                    scheduler.installed_news = lambda db: False
+                    scheduler.supply_installed = lambda db: True
+                    collected = []
+                    scheduler.collect_supply = collected.append
+                    with patch.object(StoryScheduler, 'advance', autospec=True) as parent:
+                        scheduler.advance(c, 1, sleep_actor=3, skip_actor=5, settle_actors=settle)
+                        parent.assert_called_once_with(scheduler, c, 1, 3, 5, settle_actors=settle)
+                    self.assertEqual(collected, [c])
+
+
 if __name__ == "__main__":
     unittest.main()

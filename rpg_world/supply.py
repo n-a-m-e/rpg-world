@@ -217,8 +217,8 @@ class RegionalSupplyOperations:
             c.execute('update supply_tracker set payload=? where id=1',(dump(payload),))
             c.execute('insert into supply_need_days values(?,?,?,?,?)',(day,dump({'actors':recs,'persistent':persistent,'partial_day':day==sc['installed_tick']//48}),t.poverty_days.get(A.FOOD,0),sum(1 for s in t.states.values() if s.active and s.subject in npcs),dump(payload)))
             c.execute('update supply_config set last_closed_day=? where id=1',(day,))
-    def advance(self,c,n,sleep_actor=None,skip_actor=None):
-        super().advance(c,n,sleep_actor,skip_actor)
+    def advance(self,c,n,sleep_actor=None,skip_actor=None,*,settle_actors=False):
+        super().advance(c,n,sleep_actor,skip_actor,settle_actors=settle_actors)
         if self.supply_installed(c):self.collect_supply(c)
     def prepare_frontier(self,c):
         self.collect_supply(c);self.procure(c);super().prepare_frontier(c)
