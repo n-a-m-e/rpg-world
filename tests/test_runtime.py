@@ -2040,6 +2040,43 @@ class SchedulerMigrationTest(unittest.TestCase):
             scheduler.refresh_roster(c)
             self.assertIsNone(val(c,'select actor from sched_roster where actor=7'))
 
+    def test_native_boundary_arrival_physiology_and_transaction_replay(self):
+        scheduler=Mock()
+        scheduler.clock.return_value=47
+        scheduler.sim.current_day.return_value=0
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,status text);
+                insert into actors values(1,'active');
+                create table explore_clock(tick integer);
+                insert into explore_clock values(47);
+                create table explore_position(actor integer);
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(1,'{}');
+            """)
+            def native(sim,conn,day):
+                conn.execute("insert into actors values(2,'active')")
+                conn.execute("insert into explore_minds values(2,'{}')")
+                return []
+            with contextlib.ExitStack() as stack:
+                for name in ('synchronize_native_goals','enforce_stay_constraints',
+                             'install_world_clock','wake_character_reviews','advance_groups',
+                             'advance_group_needs'):
+                    stack.enter_context(patch.object(runtime,name))
+                stack.enter_context(patch('rpg_world.population.reconcile_population'))
+                stack.enter_context(patch.object(runtime,'advance_native_with_instructions',side_effect=native))
+                stack.enter_context(patch.object(runtime,'frontier_physiology_kernels',return_value=(Mock(),Mock())))
+                drift=stack.enter_context(patch.object(runtime,'advance_actor_minds',return_value=[]))
+                results=[]
+                for _ in range(2):
+                    c.execute('begin')
+                    runtime.Scheduler.advance(scheduler,c,1)
+                    self.assertEqual(drift.call_args.kwargs['skip_actors'],{2})
+                    results.append(tuple(c.iterdump()))
+                    c.rollback()
+                    self.assertEqual(val(c,'select count(*) from explore_minds'),1)
+                self.assertEqual(results[0],results[1])
+
     def test_roster_discovers_native_minds_without_provisioning_economy(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
