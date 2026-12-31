@@ -939,7 +939,7 @@ class Scheduler(Loop,InstructionOperations):
         self.transfer_subset_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
 
     def transfer_subset_activity(self,c,cohort,actor,activity):
-        """Transfer an already elapsed anonymous sleep without replaying its effects."""
+        """Transfer a running activity without replaying elapsed physiology."""
         if not schema_installed(c,'sched_activities'):return
         tick=self.clock(c)
         if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):return
@@ -948,9 +948,11 @@ class Scheduler(Loop,InstructionOperations):
         execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
         decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start)
         if execution is not None:decision['instruction']=execution
-        c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(decision)))
+        if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
+        record=frontier_activity(kind,start,due-start,execution)
+        c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,start,dump(decision)))
         c.execute("""insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status)
-            values(?,?,?,?,?,?,'running')""",(action,actor,kind,tick,due,actor_location(c,actor)))
+            values(?,?,?,?,?,?,'running')""",(action,actor,record['kind'],record['started_tick'],record['due_tick'],actor_location(c,actor)))
         if execution is not None:
             c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
 
