@@ -1363,6 +1363,12 @@ class Scheduler(Loop,InstructionOperations):
         c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
         self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
             tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
+        # Idle polling is not a meaningful event. Other settled activities wake
+        # the native decision scheduler at its next supported daily boundary.
+        if alive and kind!='idle' and schema_installed(c,'simulation_profiles'):
+            review_day=now//48+1
+            c.execute("""update simulation_profiles set next_review_day=min(next_review_day,?)
+                where actor_id=?""",(review_day,actor))
 
     def settle_activity_frontier(self,c,now,*,include_actors=True):
         from .population import load_identified_group_execution,store_identified_group_execution,transform_identified_execution_subsets
