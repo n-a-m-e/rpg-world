@@ -1105,6 +1105,12 @@ class Scheduler(Loop,InstructionOperations):
         return [dict(name=name,action_type=kind,satisfies=dict(recovery))
             for name,kind,recovery in BASIC_ACTIVITY_CANDIDATES[can_sleep]]
 
+    def food_activity_candidates(self,needs,items):
+        """Build identical eating candidates from authorized native possessions."""
+        if needs.get('hunger',0)<15:return []
+        return [dict(name=f'eat:{item}',action_type='eat',
+            satisfies={'hunger':self.recovery['consume'][1]}) for item in items]
+
     def score_activity_candidates(self,c,mind,actions,threshold):
         tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
         # Cache only the pure scoring stage, never instruction selection,
@@ -1127,8 +1133,8 @@ class Scheduler(Loop,InstructionOperations):
         if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
             actions=[a for a in actions if a['name']!='sleep']
         if needs.get('hunger',0)>=15 and row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('eat','*')",(model,)):
-            actions.extend(dict(name=f"eat:{f['item']}",action_type='eat',
-                satisfies={'hunger':self.recovery['consume'][1]}) for f in self.collective_food_candidates(c,cohort))
+            actions.extend(self.food_activity_candidates(needs,
+                (f['item'] for f in self.collective_food_candidates(c,cohort))))
         scores=self.score_activity_candidates(c,mind,actions,threshold)
         allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores,subset_receipts=state.get('completed_instructions',[]))
         instruction=None;mode=None
@@ -1464,9 +1470,8 @@ class Scheduler(Loop,InstructionOperations):
         acc=self.accounts(c) if row(c,'select 1 from sched_accounts where actor=?',(actor,)) else {};meal=self.meal_view(c,actor,acc)
         if meal and ch['needs'].get('hunger',0)>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
         if ch['needs'].get('hunger',0)>=15:
-            for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
-                    and item_type='food' and quantity>=1 order by id""",(actor,)):
-                actions.append(dict(name=f'eat:{item}',action_type='eat',satisfies={'hunger':self.recovery['consume'][1]}))
+            actions.extend(self.food_activity_candidates(ch['needs'],(item for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
+                    and item_type='food' and quantity>=1 order by id""",(actor,)))))
             # Native stock is the authority; private enterprise inventory can
             # feed its owner, never another actor without a native transaction.
             # An explicitly bound account already has its own meal provider.
