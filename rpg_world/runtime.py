@@ -210,6 +210,24 @@ def frontier_completion_status(kind,start,due,now,*,alive=True,location_unchange
     return 'settle'
 
 
+def activity_receipt_status(outcome):
+    return outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
+
+
+def record_subset_receipt(state,activity,tick,outcome):
+    """Keep actual per-identity facts; counts never enter an individual's receipt."""
+    result=copy.deepcopy(outcome)
+    result['duration']=tick-activity['started_tick']
+    state.setdefault('activity_receipts',[]).append(dict(
+        activity=copy.deepcopy(activity),finished_tick=tick,outcome=result,needs=copy.deepcopy(state['needs'])))
+    return state
+
+
+def completed_subset_instructions(state):
+    return {r['activity']['instruction'] for r in state.get('activity_receipts',[])
+            if r['activity'].get('instruction_kind')=='once' and activity_earns_receipt(r['outcome']['status'])}
+
+
 def frontier_physiology_kernels(awake,sleep):
     """Share pure physiological results for one frontier only."""
     cache={}
@@ -1375,31 +1393,47 @@ class Scheduler(Loop,InstructionOperations):
     def inherit_subset_execution(self,c,cohort,actor,state,*,refresh=True):
         if refresh:self.refresh_collective_instructions(c)
         tick=self.clock(c)
-        for instruction in state.get('completed_instructions',[]):
-            if not row(c,"select 1 from sched_instructions where id=? and cohort=? and kind='once'",(instruction,cohort)):
-                raise ValueError('Invalid completed collective instruction')
-            execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True)
-            action='subset-receipt:'+dump([instruction,actor])
-            decision=dict(instruction=execution,collective_origin=instruction,inherited=True)
-            if row(c,"select 1 from sched_instructions where id=? and (consumed_action is not null or consumed_decision is not null)",(execution,)):
-                raise ValueError('Inherited collective receipt conflicts with existing execution')
-            c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(decision)))
-            self.complete_action(c,action,{'outcome':{'status':'completed','inherited':True}})
+        previous=-1
+        for receipt in state.get('activity_receipts',[]):
+            activity=receipt['activity']
+            finished=receipt['finished_tick']
+            start,due=activity['started_tick'],activity['due_tick']
+            outcome=receipt['outcome']
+            status=activity_receipt_status(outcome)
+            if not previous<=start<=finished<=tick or (status!='interrupted' and finished<due):
+                raise ValueError('Invalid historical activity interval')
+            if outcome.get('duration')!=finished-start:
+                raise ValueError('Invalid historical activity duration')
+            if status=='completed' and not activity_earns_receipt(outcome['status']):
+                raise ValueError('Unknown historical activity outcome')
+            action=self.persist_subset_activity(c,cohort,actor,activity)
+            c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,finished,action))
+            # Restore verified history, not present-day story projections or effects.
+            self.complete_action(c,action,dict(id=action,actor=actor,selected=activity['kind'],
+                tick_before=start,tick_after=finished,native_day=finished//48,outcome=outcome,needs=receipt['needs']))
+            previous=finished
         activity=state.get('activity')
         if not activity:return
+        if activity['started_tick']<previous:
+            raise ValueError('Running activity overlaps historical activity')
         if activity['due_tick']<=tick:
             raise ValueError('Settle due subset activity before ownership transfer')
         self.transfer_subset_activity(c,cohort,actor,activity)
 
     def transfer_subset_activity(self,c,cohort,actor,activity):
         """Transfer a running activity without replaying elapsed physiology."""
+        tick=self.clock(c)
+        if not activity['started_tick']<=tick<activity['due_tick']:
+            raise ValueError('Activity handoff outside running interval')
+        return self.persist_subset_activity(c,cohort,actor,activity)
+
+    def persist_subset_activity(self,c,cohort,actor,activity):
+        """Write original opening facts for running and historical activities."""
         if not schema_installed(c,'sched_activities'):
             raise ValueError('Activity ownership transfer requires activity schema')
-        tick=self.clock(c)
         if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):
             raise ValueError('Activity ownership transfer conflicts with running actor activity')
         start,due,kind,instruction=(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction'))
-        if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
         if not supported_frontier_activity(kind):raise ValueError('Unsupported running activity')
         if 'start_location' not in activity:raise ValueError('Activity handoff requires opening location')
         decision=json.loads(dump(activity.get('decision',{})))
@@ -1414,14 +1448,18 @@ class Scheduler(Loop,InstructionOperations):
             except (KeyError,TypeError) as exc:
                 raise ValueError('Specialist activity handoff requires complete opening decision') from exc
             if duration!=due-start:raise ValueError('Specialist activity handoff duration mismatch')
-        action=f'cohort-handoff:{cohort}:{start}:{actor}'
+        action=f'frontier:{start}:{actor}'
         execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True) if instruction is not None else None
         decision.update(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
         decision.pop('instruction',None)
-        if execution is not None:decision['instruction']=execution
+        if execution is not None:
+            decision['instruction']=execution
+            if row(c,"select 1 from sched_instructions where id=? and (consumed_action is not null or consumed_decision is not null)",(execution,)):
+                raise ValueError('Inherited collective receipt conflicts with existing execution')
         record=frontier_activity(kind,start,due-start,execution,start_location=activity['start_location'])
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,start,dump(decision)))
         self.persist_frontier_activity(c,action,actor,record)
+        return action
 
     def persist_frontier_activity(self,c,action,actor,activity):
         """Persist the same activity record for new actions and inherited actions."""
@@ -1620,7 +1658,7 @@ class Scheduler(Loop,InstructionOperations):
         scores=self.score_activity_candidates(c,mind,actions,threshold)
         instruction=None;mode=None
         kind,request,_=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
-            receipts=state.get('completed_instructions',[]))
+            receipts=completed_subset_instructions(state))
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:return state
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
@@ -1681,28 +1719,40 @@ class Scheduler(Loop,InstructionOperations):
         if specialist is None:raise ValueError(f'Activity requires native actor settlement: {kind}')
         return specialist()
 
+    def subset_activity_phase(self,c,cohort,tick,activity):
+        """Apply the native completion gate to an unlinked member's native location."""
+        if activity is None:return 'running'
+        if 'start_location' not in activity:raise ValueError('Activity requires opening location')
+        location,status=row(c,'select location_id,status from cohorts where id=?',(cohort,))
+        return frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick,
+            alive=status=='active',location_unchanged=location==activity['start_location'])
+
     def finish_subset_activity(self,c,cohort,tick,count,state):
-        """Complete one contiguous identity span using the shared activity handlers."""
+        """Settle one contiguous identity span without inventing member receipts."""
         activity=state.get('activity')
-        if activity is None or frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)=='running':
-            return [(count,state)]
-        completed=state.pop('activity')
+        phase=self.subset_activity_phase(c,cohort,tick,activity)
+        if phase=='running':return [(count,state)]
+        state.pop('activity')
+        if phase=='interrupted':
+            return [(count,record_subset_receipt(state,activity,tick,
+                {'status':'interrupted','reason':'death, native travel or native location changed'}))]
         def consume(item):
             food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
             portions=min(count,food['portions']) if food else 0
             return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
-        outcome=self.settle_activity_effect(completed['kind'],consume)
+        outcome=self.settle_activity_effect(activity['kind'],consume)
         portions=outcome.get('food_consumed',0)
         remainder=[]
         if portions:
             if portions<count:
-                remainder=[(count-portions,json.loads(dump(state)))]
+                remainder=[(count-portions,record_subset_receipt(copy.deepcopy(state),activity,tick,
+                    {'status':'invalidated','reason':'food is no longer held or edible'}))]
                 count=portions
             state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
-        if activity_earns_receipt(outcome['status']) and completed.get('instruction_kind')=='once':
-            state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
-        # Lowest permanent identities receive scarce portions first.
-        return [(count,state)]+remainder
+            outcome['food_consumed']=1
+        # Lowest permanent identities receive scarce portions first. Every
+        # member gets its own outcome and actual closing needs, not a batch count.
+        return [(count,record_subset_receipt(state,activity,tick,outcome))]+remainder
 
     def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold,*,interval=None):
         from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets
@@ -1719,8 +1769,9 @@ class Scheduler(Loop,InstructionOperations):
                     food_feasible=lambda:bool(self.collective_food_candidates(c,cohort)))
                 if reason:
                     # Elapsed physiology is already persisted. No completion
-                    # receipt or meal debit is earned by an interrupted action.
+                    # success or meal debit is earned by an interrupted action.
                     state.pop('activity')
+                    record_subset_receipt(state,activity,tick,{'status':'interrupted','reason':reason})
             updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
             return updated
         if interval is None:
@@ -1787,7 +1838,7 @@ class Scheduler(Loop,InstructionOperations):
             outcome=self.settle_activity_effect(kind,consume,specialist)
             if self.clock(c)!=now:
                 raise ValueError('Activity settlement must not advance the shared world clock')
-        status=outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
+        status=activity_receipt_status(outcome)
         outcome['duration']=now-start
         c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
         self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
@@ -1824,7 +1875,7 @@ class Scheduler(Loop,InstructionOperations):
                 for intervals,state in states:
                     activity=state.get('activity')
                     for first,last in intervals:
-                        if activity is not None and activity['due_tick']<=now:
+                        if self.subset_activity_phase(c,cohort,now,activity)!='running':
                             pending.append((('cohort',cohort,first,''),'subset',(cohort,first,last,state)))
                             due=True
                         else:groups[cohort].append(([(first,last)],state))

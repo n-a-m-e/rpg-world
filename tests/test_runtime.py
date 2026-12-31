@@ -1719,7 +1719,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 def execute():
                     scheduler.transfer_subset_activity(c,7,1,runtime.frontier_activity('sleep',10,8,'pack',start_location=5))
                     self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(10,18,'sleep','running'))
-                    self.assertEqual(val(c,"select tick_before from sched_actions where id='cohort-handoff:7:10:1'"),10)
+                    self.assertEqual(val(c,"select tick_before from sched_actions where id='frontier:10:1'"),10)
                     self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
                     self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
                     return digest(c)
@@ -1729,13 +1729,25 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(execute(),expected)
                 c.execute("update sched_activities set status='completed',finished_tick=18 where actor=1")
                 c.execute("update explore_clock set tick=18")
-                scheduler.complete_action(c,'cohort-handoff:7:10:1',{'outcome':{'status':'completed'}})
-                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-handoff:7:10:1')
-                c.execute("update sched_instructions set consumed_action=null where id='member'")
+                scheduler.complete_action(c,'frontier:10:1',{'outcome':{'status':'completed'}})
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'frontier:10:1')
+                c.execute('rollback to handoff')
+                c.execute('update explore_clock set tick=20')
+                history=runtime.record_subset_receipt({'needs':{'fatigue':80}},
+                    runtime.frontier_activity('sleep',2,8,'pack','once',start_location=4),5,{'status':'interrupted','reason':'native location changed'})
+                history['needs']={'fatigue':70}
+                runtime.record_subset_receipt(history,runtime.frontier_activity('idle',5,2,start_location=5),7,{'status':'completed'})
+                history['needs']={'fatigue':4}
+                runtime.record_subset_receipt(history,
+                    runtime.frontier_activity('sleep',10,8,'pack','once',start_location=5),18,{'status':'completed'})
                 with patch.object(scheduler,'refresh_collective_instructions'):
-                    scheduler.inherit_subset_execution(c,7,1,{'completed_instructions':['pack']})
-                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'subset-receipt:["pack",1]')
-                self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),1)
+                    scheduler.inherit_subset_execution(c,7,1,history)
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'frontier:10:1')
+                self.assertEqual([tuple(r) for r in c.execute('select started_tick,due_tick,finished_tick,status,start_location from sched_activities order by started_tick')],
+                    [(2,10,5,'interrupted',4),(5,7,7,'completed',5),(10,18,18,'completed',5)])
+                result=json.loads(val(c,"select result from sched_actions where id='frontier:10:1'"))
+                self.assertEqual((result['tick_before'],result['tick_after'],result['needs']),(10,18,{'fatigue':4}))
+                self.assertEqual(result['outcome'],{'status':'completed','duration':8})
                 c.execute('rollback to handoff')
                 scheduler.transfer_subset_activity(c,7,1,runtime.frontier_activity('sleep',10,8,start_location=5))
                 self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
@@ -1780,8 +1792,8 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(tuple(c.execute("select started_tick,due_tick,start_location from sched_activities where actor=2").fetchone()),(10,14,5))
                 c.execute('update explore_clock set tick=14')
                 # The same native completion adapter settles inherited actions.
-                scheduler.settle_frontier_actor(c,('cohort-handoff:7:10:1',1,kind,10,14,5,5,True,False),14)
-                scheduler.settle_frontier_actor(c,('cohort-handoff:7:10:2',2,kind,10,14,5,6,True,False),14)
+                scheduler.settle_frontier_actor(c,('frontier:10:1',1,kind,10,14,5,5,True,False),14)
+                scheduler.settle_frontier_actor(c,('frontier:10:2',2,kind,10,14,5,6,True,False),14)
                 self.assertEqual(val(c,"select dc from verified_effects where actor=1"),17)
                 self.assertEqual(val(c,"select status from sched_activities where actor=2"),'interrupted')
                 self.assertEqual(val(c,"select count(*) from verified_effects"),1)
@@ -1816,23 +1828,25 @@ class SchedulerMigrationTest(unittest.TestCase):
                     # No expired request should be projected to an uninvolved member.
                     scheduler.refresh_collective_instructions(c)
                     self.assertEqual(val(c,'select count(*) from sched_collective_members'),0)
-                    scheduler.inherit_subset_execution(c,7,1,{'completed_instructions':['finished'],
-                        'activity':runtime.frontier_activity('sleep',10,8,'running','once')})
-                    scheduler.inherit_subset_execution(c,7,2,{'activity':runtime.frontier_activity('sleep',10,8,'cancelled','once')})
+                    history=runtime.record_subset_receipt({'needs':{}},
+                        runtime.frontier_activity('idle',2,2,'finished','once',start_location=5),4,{'status':'completed'})
+                    history['activity']=runtime.frontier_activity('sleep',10,8,'running','once',start_location=5)
+                    scheduler.inherit_subset_execution(c,7,1,history)
+                    scheduler.inherit_subset_execution(c,7,2,{'activity':runtime.frontier_activity('sleep',10,8,'cancelled','once',start_location=5)})
                     def projected(id,actor):
                         return c.execute("""select i.* from sched_instructions i join sched_collective_members m on m.execution=i.id
                             where m.instruction=? and m.actor=?""",(id,actor)).fetchone()
                     finished=projected('finished',1);running=projected('running',1);cancelled=projected('cancelled',2)
                     self.assertEqual((finished['issued_tick'],finished['activates_tick'],finished['expires_tick']),(1,2,8))
-                    self.assertEqual(finished['consumed_action'],'subset-receipt:["finished",1]')
+                    self.assertEqual(finished['consumed_action'],'frontier:2:1')
                     self.assertEqual((running['issued_tick'],running['activates_tick'],running['expires_tick']),(3,4,11))
                     self.assertEqual(cancelled['cancelled_tick'],11)
                     self.assertTrue(runtime.instruction_cancelled(c,cancelled['id'],12))
                     self.assertFalse(runtime.instruction_cancelled(c,running['id'],12))
                     self.assertEqual(val(c,'select count(*) from sched_collective_members where actor=3'),0)
-                    action='cohort-handoff:7:10:1'
+                    action='frontier:10:1'
                     self.assertEqual(json.loads(val(c,'select decision from sched_actions where id=?',(action,)))['instruction'],running['id'])
-                    self.assertEqual(tuple(c.execute("select started_tick,due_tick from sched_activities where actor=1").fetchone()),(10,18))
+                    self.assertEqual(tuple(c.execute("select started_tick,due_tick from sched_activities where actor=1 and status='running'").fetchone()),(10,18))
                     self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
                     c.execute("update sched_activities set status='completed',finished_tick=18 where action=?",(action,))
                     scheduler.complete_action(c,action,{'outcome':{'status':'completed'}})
@@ -1915,11 +1929,11 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key);
-                create table cohorts(id integer primary key,location_id integer);
+                create table cohorts(id integer primary key,location_id integer,status text);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
                 insert into actors values(7);
-                insert into cohorts values(7,5);
+                insert into cohorts values(7,5,'active');
                 insert into sched_biology values('fixture',1,1,1,70);
                 insert into sched_biology_capabilities values('fixture','sleep');
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
@@ -1951,7 +1965,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertNotIn('activity',state(2))
                 scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
                 self.assertEqual(state(1),first)
-                self.assertNotIn('completed_instructions',state(1))
+                self.assertNotIn('activity_receipts',state(1))
                 self.assertEqual(runtime.instruction_selection(c,{'actor':7},41,candidates)[1][0],'individual')
                 subsets,_=load_identified_group_execution(c,7)
                 def awake(mind,hours):mind['needs']['fatigue']+=4*hours
@@ -1961,10 +1975,10 @@ class SchedulerMigrationTest(unittest.TestCase):
                 store_identified_group_execution(c,7,advanced,48)
                 c.execute('update explore_clock set tick=48')
                 scheduler.settle_activity_frontier(c,48,include_actors=False)
-                self.assertEqual(state(1)['completed_instructions'],['collective'])
+                self.assertEqual(runtime.completed_subset_instructions(state(1)),{'collective'})
                 self.assertNotIn('activity',state(1))
-                self.assertNotIn('completed_instructions',state(2))
-                self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=state(1)['completed_instructions'])[1])
+                self.assertNotIn('activity_receipts',state(2))
+                self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=runtime.completed_subset_instructions(state(1)))[1])
                 self.assertEqual(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=[])[1][0],'collective')
                 scheduler.schedule_subset_activities(c,7,48,'fixture',1,70)
                 self.assertNotIn('activity',state(1))
@@ -2034,7 +2048,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             """)
             c.execute('insert into explore_minds values(?,?)',(81,dump({'needs':{'hunger':80}})))
             c.execute('insert into sched_actions values(?,?,?,?,null)',('meal',81,40,dump(dict(collective_cohort=7))))
-            state={'needs':{'hunger':80},'activity':runtime.frontier_activity('eat:5',40,8,'collective','once')}
+            state={'needs':{'hunger':80},'activity':runtime.frontier_activity('eat:5',40,8,'collective','once',start_location=4)}
             store_identified_group_execution(c,7,[([(1,1),(3,3)],state)],48)
             c.execute('savepoint before_food')
             def execute():
@@ -2043,11 +2057,11 @@ class SchedulerMigrationTest(unittest.TestCase):
                 states={uid:st for intervals,st in subsets for first,last in intervals for uid in range(first,last+1)}
                 self.assertEqual(tick,48)
                 self.assertEqual(states[1]['needs']['hunger'],40)
-                self.assertEqual(states[1]['completed_instructions'],['collective'])
+                self.assertEqual(runtime.completed_subset_instructions(states[1]),{'collective'})
                 self.assertEqual(actor_mind(c,81)['needs']['hunger'],40)
                 self.assertEqual(val(c,"select status from sched_activities where action='meal'"),'completed')
                 self.assertEqual(states[3]['needs']['hunger'],80)
-                self.assertNotIn('completed_instructions',states[3])
+                self.assertEqual(runtime.completed_subset_instructions(states[3]),set())
                 self.assertEqual(val(c,'select quantity from possessions where id=5'),0)
                 return digest(c)
             expected=execute()
@@ -2065,15 +2079,38 @@ class SchedulerMigrationTest(unittest.TestCase):
             states={uid:st for intervals,st in subsets for first,last in intervals for uid in range(first,last+1)}
             self.assertEqual(tick,48)
             self.assertEqual([states[i]['needs']['hunger'] for i in (1,2,3)],[40,40,80])
-            self.assertEqual([states[i].get('completed_instructions',[]) for i in (1,2,3)],[['collective'],['collective'],[]])
+            self.assertEqual([runtime.completed_subset_instructions(states[i]) for i in (1,2,3)],[{'collective'},{'collective'},set()])
             self.assertEqual(val(c,'select quantity from possessions where id=5'),0)
             c.execute('rollback to all_counted')
             c.execute('release all_counted')
             c.execute('update possessions set quantity=1 where id=5')
             outcomes=scheduler.finish_subset_activity(c,7,48,2,json.loads(dump(state)))
             self.assertEqual([(n,s['needs']['hunger']) for n,s in outcomes],[(1,40),(1,80)])
-            self.assertEqual(outcomes[0][1]['completed_instructions'],['collective'])
-            self.assertNotIn('completed_instructions',outcomes[1][1])
+            self.assertEqual(runtime.completed_subset_instructions(outcomes[0][1]),{'collective'})
+            self.assertEqual(runtime.completed_subset_instructions(outcomes[1][1]),set())
+            self.assertEqual(outcomes[0][1]['activity_receipts'][0]['outcome']['food_consumed'],1)
+            self.assertEqual(outcomes[1][1]['activity_receipts'][0]['outcome']['status'],'invalidated')
+            c.execute('rollback to before_food')
+            # A move interrupts immediately, even when the original due tick is
+            # still in the future. At completion time it still cannot debit food.
+            for tick in (44,48):
+                c.execute('savepoint moved')
+                c.execute('update cohorts set location_id=6 where id=7')
+                c.execute('update explore_clock set tick=?',(tick,))
+                store_identified_group_execution(c,7,[([(1,1),(3,3)],state)],tick)
+                scheduler.settle_activity_frontier(c,tick,include_actors=False)
+                subsets,_=load_identified_group_execution(c,7)
+                self.assertEqual(len(subsets),1)
+                st=subsets[0][1]
+                self.assertNotIn('activity',st)
+                self.assertEqual(st['needs']['hunger'],80)
+                self.assertEqual(val(c,'select quantity from possessions where id=5'),2)
+                self.assertFalse(runtime.completed_subset_instructions(st))
+                receipt=st['activity_receipts'][0]
+                self.assertEqual((receipt['finished_tick'],receipt['outcome']['status'],receipt['outcome']['duration']),
+                    (tick,'interrupted',tick-40))
+                c.execute('rollback to moved')
+                c.execute('release moved')
 
     def test_character_instruction_replay_and_expiry(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
