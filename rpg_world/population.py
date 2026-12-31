@@ -434,6 +434,7 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     allocate_group_identities(c,cohort,population)
     store_execution_subsets(c,cohort,[(population,{'needs':initial})],tick)
+    store_identified_group_execution(c,cohort,[([(1,population)],{'needs':initial})],tick)
     return cohort
 
 
