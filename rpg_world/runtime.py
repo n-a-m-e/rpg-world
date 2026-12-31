@@ -1449,18 +1449,8 @@ class Scheduler(Loop,InstructionOperations):
         # Use the same permanent identity ordering as activity settlement.
         identities=dict((actor,(origin,partition,uid)) for actor,origin,partition,uid in c.execute(
             'select actor,origin,partition_id,uid from sched_native_identities')) if schema_installed(c,'sched_native_identities') else {}
-        participants=[(identities.get(actor,('native',0,actor)), 'actor', actor) for actor, in free]
-        from .population import load_identified_group_execution
-        for p in collective:
-            states,_=load_identified_group_execution(c,p[0])
-            for intervals,_ in states:
-                for first,last in intervals:
-                    participants.append((('cohort',p[0],first),'subset',(p,(first,last))))
-        for _,kind,participant in sorted(participants,key=lambda entry:entry[0]):
-            if kind=='actor':self.schedule_frontier_actor(c,tick,participant,universal)
-            else:
-                p,interval=participant
-                self.schedule_subset_activities(c,p[0],tick,*p[1:],interval=interval)
+        for actor, in sorted(free,key=lambda entry:identities.get(entry[0],('native',0,entry[0]))):
+            self.schedule_frontier_actor(c,tick,actor,universal)
 
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
