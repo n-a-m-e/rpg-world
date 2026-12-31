@@ -1216,7 +1216,7 @@ class Scheduler(Loop,InstructionOperations):
         # Lowest permanent identities receive scarce portions first.
         return [(count,state)]+remainder
 
-    def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold):
+    def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold,*,interval=None):
         from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets
         states,frontier=load_identified_group_execution(c,cohort)
         if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
@@ -1235,7 +1235,19 @@ class Scheduler(Loop,InstructionOperations):
                     state.pop('activity')
             updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
             return updated
-        updated=transform_identified_execution_subsets(states,transition)
+        if interval is None:
+            updated=transform_identified_execution_subsets(states,transition)
+        else:
+            first,last=interval
+            updated=[]
+            for intervals,state in states:
+                for lo,hi in intervals:
+                    left,right=max(lo,first),min(hi,last)
+                    if left>right:
+                        updated.append(([(lo,hi)],state));continue
+                    if lo<left:updated.append(([(lo,left-1)],state))
+                    updated.extend(transform_identified_execution_subsets([([(left,right)],state)],transition))
+                    if right<hi:updated.append(([(right+1,hi)],state))
         store_identified_group_execution(c,cohort,updated,tick)
         return any(state.get('activity') is not None for _,state in updated)
 
@@ -1394,10 +1406,17 @@ class Scheduler(Loop,InstructionOperations):
         identities=dict((actor,(origin,partition,uid)) for actor,origin,partition,uid in c.execute(
             'select actor,origin,partition_id,uid from sched_native_identities')) if schema_installed(c,'sched_native_identities') else {}
         participants=[(identities.get(actor,('native',0,actor)), 'actor', actor) for actor, in free]
-        participants.extend((('cohort',p[0],0),'subset',p) for p in collective)
+        from .population import load_identified_group_execution
+        for p in collective:
+            states,_=load_identified_group_execution(c,p[0])
+            for intervals,_ in states:
+                for first,last in intervals:
+                    participants.append((('cohort',p[0],first),'subset',(p,(first,last))))
         for _,kind,participant in sorted(participants,key=lambda entry:entry[0]):
             if kind=='actor':self.schedule_frontier_actor(c,tick,participant,universal)
-            else:self.schedule_subset_activities(c,participant[0],tick,*participant[1:])
+            else:
+                p,interval=participant
+                self.schedule_subset_activities(c,p[0],tick,*p[1:],interval=interval)
 
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
