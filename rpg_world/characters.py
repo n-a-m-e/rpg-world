@@ -525,6 +525,13 @@ def project_need_quantities(needs,hours,kernel,*,configured=True):
     return {k:v for k,v in projection['needs'].items() if k in needs} if configured else projection['needs']
 
 
+def need_reconsider_crossed(before,after,threshold):
+    """The same physiological wake events for every execution representation."""
+    gates=(('hunger',FOOD_NEED_GATE),('hunger',100),('fatigue',sleep_need_gate(threshold)),
+        ('family_responsibility',FAMILY_NEED_GATE),('social',SOCIAL_NEED_GATE))
+    return any(before.get(k,0)<limit<=after.get(k,0) for k,limit in gates)
+
+
 def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None,skip_actors=()):
     """Apply the same pinned physiological kernels to individual or shared state.
 
@@ -546,10 +553,7 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     thresholds=dict(c.execute('select a.actor,b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model')) if schema_installed(c,'sched_actor_biology') else {}
     def crossed(before,after,actors):
         for actor in actors:
-            if actor not in thresholds:continue
-            gates=(('hunger',FOOD_NEED_GATE),('hunger',100),('fatigue',sleep_need_gate(thresholds[actor])),
-                ('family_responsibility',FAMILY_NEED_GATE),('social',SOCIAL_NEED_GATE))
-            if any(before.get(k,0)<limit<=after.get(k,0) for k,limit in gates):wake.append(actor)
+            if actor in thresholds and need_reconsider_crossed(before,after,thresholds[actor]):wake.append(actor)
     integrated={}
     def integrate(character,sleeping,configured,scale):
         # Exact physiological inputs share a result regardless of detail mode.

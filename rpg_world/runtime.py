@@ -756,26 +756,32 @@ def urgent_food_access(c):
     return result
 
 
-def idle_waits_for_event(c,actor,decision,food_access):
-    """Only defer indefinitely when a new candidate requires a known event.
-
-    Existing scored actions can change their ranking with time or memories.
-    Actor-scoped, ungated providers (work, survey and verification) are
-    conservatively polling until they have finer-grained eligibility events.
-    New provider enrolment invalidates the waiting actor's deadline.
-    """
-    model=row(c,'select b.model,m.sleep_threshold from sched_actor_biology b join sched_biology m on m.id=b.model where b.actor=?',(actor,))
-    if model is None:return False
-    caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model[0],))}
+def idle_waits_for_need_event(decision,caps,threshold,food_available):
+    """Shared proof that no currently feasible choice requires bounded polling."""
     if not caps.issubset({'idle','native','travel','sleep','eat','eat-stock','meal','family','social','news','market','aid','verify','survey','work'}):
         return False
     if 'needs' not in decision or 'scores' not in decision:return False
     needs=decision['needs']
     if any(k not in ('idle','sleep','travel:cancel') for k in decision['scores']):return False
-    if 'sleep' in caps and needs.get('fatigue',0)>=sleep_need_gate(model[1]):return False
+    if 'sleep' in caps and needs.get('fatigue',0)>=sleep_need_gate(threshold):return False
     if 'family' in caps and needs.get('family_responsibility',0)>=FAMILY_NEED_GATE:return False
     if caps.intersection({'social','news'}) and needs.get('social',0)>=SOCIAL_NEED_GATE:return False
-    if needs.get('hunger',0)>=FOOD_NEED_GATE and actor in food_access:return False
+    if needs.get('hunger',0)>=FOOD_NEED_GATE and food_available:return False
+    return True
+
+
+def idle_reconsider_deadline(tick,wait_for_event):
+    """Exactly the same bounded attention policy in either storage partition."""
+    return None if wait_for_event else tick+4
+
+
+def idle_waits_for_event(c,actor,decision,food_access):
+    """Only defer indefinitely when a new candidate requires a known event."""
+    model=row(c,'select b.model,m.sleep_threshold from sched_actor_biology b join sched_biology m on m.id=b.model where b.actor=?',(actor,))
+    if model is None:return False
+    caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model[0],))}
+    if not idle_waits_for_need_event(decision,caps,model[1],actor in food_access):return False
+    # Actor-scoped ungated providers still require bounded attention.
     for cap,table in (('verify','explore_objectives'),('survey','explore_visits'),('work','work_sites')):
         if cap in caps and schema_installed(c,table) and row(c,f'select 1 from {table} where actor=? limit 1',(actor,)):
             return False
@@ -1420,6 +1426,11 @@ class Scheduler(Loop,InstructionOperations):
                 tick_before=start,tick_after=finished,native_day=finished//48,outcome=outcome,needs=receipt['needs']))
             previous=finished
         activity=state.get('activity')
+        if 'reconsider_due_tick' in state:
+            due=state['reconsider_due_tick']
+            if activity is not None or (due is not None and (type(due) is not int or due<0)):
+                raise ValueError('Invalid inherited idle reconsideration')
+            c.execute('insert into sched_reconsider values(?,?)',(actor,due))
         if not activity:return
         if activity['started_tick']<previous:
             raise ValueError('Running activity overlaps historical activity')
@@ -1457,7 +1468,7 @@ class Scheduler(Loop,InstructionOperations):
             if duration!=due-start:raise ValueError('Specialist activity handoff duration mismatch')
         action=f'frontier:{start}:{actor}'
         execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True) if instruction is not None else None
-        if kind=='sleep' and 'actor' in decision and decision['actor'] is None:
+        if kind in ('sleep','idle') and 'actor' in decision and decision['actor'] is None:
             # Qualified shared opening decisions have precisely the singleton
             # facts, without any identity-specific field in the shared payload.
             decision['actor']=actor
@@ -1657,7 +1668,7 @@ class Scheduler(Loop,InstructionOperations):
         allowed,request=instruction_selection(c,target,tick,decision['scores'],subset_receipts=receipts)
         return choose_frontier_activity(decision,allowed,request)
 
-    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold,*,capture_sleep_decision=False):
+    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold,*,capture_basic_decision=False):
         """Use the common activity scoring and instruction selection for a subset."""
         if state.get('activity') is not None:return state
         needs=state['needs']
@@ -1672,11 +1683,16 @@ class Scheduler(Loop,InstructionOperations):
         kind,request,_=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
             receipts=completed_subset_instructions(state))
         if request is not None:instruction,kind,mode=request
-        if kind=='idle' and instruction is None:return state
+        if kind=='idle' and instruction is None:
+            if not capture_basic_decision:return state
+            if row(c,"select 1 from sched_biology where id='native/unknown'"):
+                caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
+                wait=idle_waits_for_need_event(dict(needs=needs,scores=scores),caps,threshold,False)
+                return dict(state,reconsider_due_tick=idle_reconsider_deadline(tick,wait))
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
         location=val(c,'select location_id from cohorts where id=?',(cohort,))
         decision=None
-        if capture_sleep_decision and kind=='sleep':
+        if capture_basic_decision and kind in ('sleep','idle'):
             # Admission proves no external candidate provider can contribute.
             # Identical opening facts are recorded by the native singleton path.
             decision=frontier_decision_record(None,tick,location,needs,sha(dump(mind)),kind,scores)
@@ -1935,7 +1951,7 @@ class Scheduler(Loop,InstructionOperations):
         actor,d,_,selected=self.register_action(c,action,actor,12,defer_idle=universal)
         if selected=='idle' and universal and not d.get('instruction'):
             access=urgent_food_access(c) if food_access is None else food_access
-            due=None if idle_waits_for_event(c,actor,d,access) else tick+4
+            due=idle_reconsider_deadline(tick,idle_waits_for_event(c,actor,d,access))
             c.execute('insert into sched_reconsider values(?,?) on conflict(actor) do update set due_tick=excluded.due_tick',(actor,due))
             return
         c.execute('delete from sched_reconsider where actor=?',(actor,))
@@ -1968,7 +1984,7 @@ class Scheduler(Loop,InstructionOperations):
         c.execute('release enrol_background_batch')
         return dict(zip(ordered,actors))
 
-    def compressed_sleep_environment(self,c,tick):
+    def compressed_basic_environment(self,c,tick):
         """Prove this subday frontier has no unqualified provider or native day event."""
         if (tick+1)//48!=tick//48:return False
         # Story settlement, additional candidate providers and layer hooks
@@ -1981,8 +1997,8 @@ class Scheduler(Loop,InstructionOperations):
         return not any(schema_installed(c,table) and row(c,f'select 1 from {table} limit 1')
             for table in ('explore_visits','explore_objectives','explore_position'))
 
-    def compressed_sleep_plan(self,c,tick,participant,*,running_only=False):
-        """Admit only equivalent sleep intervals; fallback is native execution.
+    def compressed_basic_plan(self,c,tick,participant,*,running_only=False):
+        """Admit only equivalent sleep and idle intervals; fallback is native execution.
 
         The base subday scheduler has no unlinked kin, accounts, possessions,
         native decision profiles or map evidence for these permanent identities.
@@ -1995,7 +2011,7 @@ class Scheduler(Loop,InstructionOperations):
             join sched_population_groups g on g.cohort=x.id where x.id=?""",(cohort,))
         if location is None or due<=tick+1:return None
         caps={name for name, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
-        if 'sleep' not in caps or not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
+        if not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
         if row(c,"""select 1 from actors a where a.actor_type='character'
             and a.status not in ('dead','deceased','historical') and a.current_location_id=?
             and not exists(select 1 from sched_group_identities i where i.cohort=? and i.actor=a.id and i.retired=0) limit 1""",
@@ -2006,20 +2022,38 @@ class Scheduler(Loop,InstructionOperations):
         if row(c,"""select 1 from sched_instructions where cohort=?
             and (kind not in ('once','prefer','avoid') or choice not in ('sleep','idle')) limit 1""",(cohort,)):return None
         states,frontier=load_identified_group_execution(c,cohort)
-        if not states or frontier!=tick:raise ValueError('Compressed sleep requires current identity frontier')
+        if not states or frontier!=tick:raise ValueError('Compressed execution requires current identity frontier')
+        requests=c.execute('select id,kind from sched_instructions where cohort=?',(cohort,)).fetchall()
         plan=[]
         for intervals,state in states:
-            if set(state)-{'needs','mind','activity','activity_receipts'}:return None
-            if any(receipt['activity']['kind']!='sleep' or 'actor' not in receipt['activity'].get('decision',{})
+            if set(state)-{'needs','mind','activity','activity_receipts','reconsider_due_tick'}:return None
+            if any(receipt['activity']['kind'] not in ('sleep','idle') or 'actor' not in receipt['activity'].get('decision',{})
                    for receipt in state.get('activity_receipts',[])):return None
+            # A waiting identity must be awakened by unconsumed external
+            # requests exactly like a native actor. Until request projection
+            # across idle periods is qualified, let the native scheduler
+            # handle that event with the inherited deadline intact.
+            completed=completed_subset_instructions(state)
+            unresolved=any(kind!='once' or instruction not in completed for instruction,kind in requests)
+            if 'reconsider_due_tick' in state:
+                due=state['reconsider_due_tick']
+                if (state.get('activity') is not None or unresolved
+                    or (due is not None and (type(due) is not int or due<0))):return None
+                if due is None or due>tick:
+                    plan.append((intervals,state));continue
+                if running_only:return None
+                state.pop('reconsider_due_tick')
             if state.get('activity') is None:
                 if running_only:return None
-                state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_sleep_decision=True)
+                state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_basic_decision=True)
+            if 'reconsider_due_tick' in state:
+                if unresolved:return None
+                plan.append((intervals,state));continue
             activity=state.get('activity')
-            if (not activity or activity['kind']!='sleep' or 'actor' not in activity.get('decision',{})
+            if (not activity or activity['kind'] not in ('sleep','idle') or 'actor' not in activity.get('decision',{})
                 or activity['decision']['actor'] is not None
                 or activity['started_tick']>tick
-                or activity['decision'].get('selected')!='sleep'
+                or activity['decision'].get('selected')!=activity['kind']
                 or self.subset_activity_phase(c,cohort,tick,activity)!='running'
                 or instruction_cancelled(c,activity.get('instruction'),tick)):
                 return None
@@ -2039,9 +2073,9 @@ class Scheduler(Loop,InstructionOperations):
         from .population import store_identified_group_execution
         plans={}
         participants=self.collective_activity_participants(c)
-        if participants and self.compressed_sleep_environment(c,tick):
+        if participants and self.compressed_basic_environment(c,tick):
             for participant in participants:
-                plan=self.compressed_sleep_plan(c,tick,participant)
+                plan=self.compressed_basic_plan(c,tick,participant)
                 if plan is not None:plans[participant[0]]=plan
         self.expand_native_populations(c,retain=plans)
         for cohort,plan in plans.items():
@@ -2109,11 +2143,11 @@ class Scheduler(Loop,InstructionOperations):
         if n and settle_actors:
             participants=self.collective_activity_participants(c)
             if participants:
-                if n!=1 or not self.compressed_sleep_environment(c,old):
+                if n!=1 or not self.compressed_basic_environment(c,old):
                     raise ValueError('Unqualified compressed execution interval')
                 for participant in participants:
-                    if self.compressed_sleep_plan(c,old,participant,running_only=True) is None:
-                        raise ValueError('Unqualified compressed sleep participant')
+                    if self.compressed_basic_plan(c,old,participant,running_only=True) is None:
+                        raise ValueError('Unqualified compressed basic participant')
                     retained.add(participant[0])
         synchronize_native_goals(c,old)
         enforce_stay_constraints(c,old)

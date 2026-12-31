@@ -2015,18 +2015,18 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('begin')
             store_identified_group_execution(c,7,[([(1,2)],{'needs':{'fatigue':80,'hunger':20}})],40)
             participant=(7,'fixture',1,70)
-            self.assertTrue(scheduler.compressed_sleep_environment(c,40))
-            self.assertFalse(scheduler.compressed_sleep_environment(c,47))
+            self.assertTrue(scheduler.compressed_basic_environment(c,40))
+            self.assertFalse(scheduler.compressed_basic_environment(c,47))
             before=digest(c)
-            plan=scheduler.compressed_sleep_plan(c,40,participant)
+            plan=scheduler.compressed_basic_plan(c,40,participant)
             self.assertEqual(digest(c),before)
             self.assertEqual(len(plan),1)
             activity=plan[0][1]['activity']
             self.assertEqual((activity['kind'],activity['started_tick'],activity['due_tick']),('sleep',40,44))
             self.assertIsNone(activity['decision']['actor'])
-            self.assertIsNone(scheduler.compressed_sleep_plan(c,40,participant,running_only=True))
+            self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant,running_only=True))
             store_identified_group_execution(c,7,plan,40)
-            self.assertEqual(scheduler.compressed_sleep_plan(c,40,participant,running_only=True),plan)
+            self.assertEqual(scheduler.compressed_basic_plan(c,40,participant,running_only=True),plan)
             for change in (
                 "insert into actors values(1,'character','active',5)",
                 "update sched_population_groups set next_tick=41 where cohort=7",
@@ -2036,13 +2036,68 @@ class SchedulerMigrationTest(unittest.TestCase):
             ):
                 c.execute('savepoint denied')
                 c.execute(change)
-                self.assertIsNone(scheduler.compressed_sleep_plan(c,40,participant),change)
+                self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant),change)
                 c.execute('rollback to denied')
                 c.execute('release denied')
             c.execute('create table explore_visits(actor integer)')
             c.execute('insert into explore_visits values(1)')
-            self.assertFalse(scheduler.compressed_sleep_environment(c,40))
+            self.assertFalse(scheduler.compressed_basic_environment(c,40))
             self.assertEqual(load_identified_group_execution(c,7)[0],plan)
+
+    def test_compressed_idle_reconsideration_matches_native_deadline_and_wake_rules(self):
+        from rpg_world.population import (store_identified_group_execution,load_identified_group_execution,
+            advance_execution_subsets)
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.score_action=lambda mind,world,action:10
+        scheduler.activity_duration=lambda c,mind,kind,scale=1:4
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                create table possessions(id integer primary key,holder_actor_id integer,quantity integer,status text,item_type text);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
+                insert into cohorts values(7,'fixture',5,2,'active');
+                insert into sched_biology values('fixture',1,1,1,70),('native/unknown',1,1,1,70);
+                insert into sched_biology_capabilities values('fixture','sleep'),('fixture','eat');
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
+                    values(7,'fixture',48,88,0,0);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id) values(7,1,101),(7,2,102);
+            """)
+            c.execute('begin')
+            participant=(7,'fixture',1,70)
+            store_identified_group_execution(c,7,[([(1,2)],{'needs':{'fatigue':69,'hunger':20}})],40)
+            waiting=scheduler.compressed_basic_plan(c,40,participant)
+            state=waiting[0][1]
+            self.assertIn('reconsider_due_tick',state)
+            self.assertIsNone(state['reconsider_due_tick'])
+            self.assertNotIn('activity',state)
+            store_identified_group_execution(c,7,waiting,40)
+            self.assertEqual(scheduler.compressed_basic_plan(c,40,participant,running_only=True),waiting)
+            def drift(mind,hours):mind['needs']['fatigue']+=2*hours
+            advanced=advance_execution_subsets([(2,state)],40,41,drift,drift,sleep_threshold=70)[0][1]
+            self.assertNotIn('reconsider_due_tick',advanced)
+            store_identified_group_execution(c,7,[([(1,2)],advanced)],41)
+            c.execute('update explore_clock set tick=41')
+            sleeping=scheduler.compressed_basic_plan(c,41,participant)
+            self.assertEqual(sleeping[0][1]['activity']['kind'],'sleep')
+            # If an eligible sleep is not preferred, bounded attention is four
+            # ticks, exactly as for individual native actors.
+            scheduler.score_action=lambda *args:-200
+            bounded=scheduler.compressed_basic_plan(c,41,participant)
+            self.assertEqual(bounded[0][1]['reconsider_due_tick'],45)
+            store_identified_group_execution(c,7,bounded,41)
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant,running_only=True),bounded)
+            c.execute("""insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick)
+                values('wake',7,'sleep','once',10,41,42)""")
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant))
+            self.assertEqual(load_identified_group_execution(c,7)[0],bounded)
+            c.execute('delete from sched_instructions')
+            store_identified_group_execution(c,7,bounded,45)
+            c.execute('update explore_clock set tick=45')
+            self.assertIsNone(scheduler.compressed_basic_plan(c,45,participant,running_only=True))
+            self.assertEqual(scheduler.compressed_basic_plan(c,45,participant)[0][1]['reconsider_due_tick'],49)
 
     def test_activity_frontier_orders_interruptions_and_starts_by_permanent_uid(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)

@@ -1501,10 +1501,10 @@ def merge_execution_subsets(states):
     return [(count,json.loads(key)) for key,count in sorted(merged.items())]
 
 
-def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,sleep_scale=1):
+def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,sleep_scale=1,*,sleep_threshold=None):
     """Advance independent running activities without erasing execution state."""
     if after<=before:raise ValueError('Execution subset requires a forward frontier')
-    from .characters import project_need_quantities
+    from .characters import project_need_quantities,need_reconsider_crossed
     result=[]
     for count,state in merge_execution_subsets(states):
         activity=state.get('activity')
@@ -1512,7 +1512,13 @@ def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,slee
             raise ValueError('Activity completion must be processed at its frontier')
         sleeping=bool(activity and activity['kind']=='sleep' and activity['started_tick']<=before)
         hours=(after-before)/2*(sleep_scale if sleeping else awake_scale)
-        state['needs']=project_need_quantities(state['needs'],hours,sleep if sleeping else awake)
+        opening=state['needs']
+        state['needs']=project_need_quantities(opening,hours,sleep if sleeping else awake)
+        if 'reconsider_due_tick' in state:
+            if sleep_threshold is None or activity is not None:
+                raise ValueError('Idle reconsideration requires a configured biology and no activity')
+            if need_reconsider_crossed(opening,state['needs'],sleep_threshold):
+                state.pop('reconsider_due_tick')
         result.append((count,state))
     return merge_execution_subsets(result)
 
@@ -1531,14 +1537,14 @@ def advance_physiological_subsets(states,hours,kernel):
 def advance_group_needs(c,before,after,awake,sleep):
     """Advance anonymous physiology with the same awake kernel as identified minds."""
     if not schema_installed(c,'sched_group_execution_membership'):return
-    for cohort,model,scale,sleep_scale in c.execute("""select g.cohort,g.model,b.awake_scale,b.sleep_scale
+    for cohort,model,scale,sleep_scale,threshold in c.execute("""select g.cohort,g.model,b.awake_scale,b.sleep_scale,b.sleep_threshold
         from sched_population_groups g join sched_biology b on b.id=g.model
         join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
         if not group_view(c,cohort)['anonymous']:continue
         identified,frontier=load_identified_group_execution(c,cohort)
         if frontier!=before:raise ValueError('Subset physiology frontier mismatch')
         transformed=transform_identified_execution_subsets(identified,
-            lambda count,state:advance_execution_subsets([(count,state)],before,after,awake,sleep,scale,sleep_scale))
+            lambda count,state:advance_execution_subsets([(count,state)],before,after,awake,sleep,scale,sleep_scale,sleep_threshold=threshold))
         store_identified_group_execution(c,cohort,transformed,after)
         store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in transformed],after)
 
@@ -1585,7 +1591,7 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
         identified,identity_tick=load_identified_group_execution(c,cohort)
         if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
         selected,survivors=extract_identified_execution_member(identified,ordinal)
-    if set(selected)-{'needs','mind','activity','activity_receipts'}:
+    if set(selected)-{'needs','mind','activity','activity_receipts','reconsider_due_tick'}:
         raise ValueError('Unsupported counted execution state would be lost during enrolment')
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"

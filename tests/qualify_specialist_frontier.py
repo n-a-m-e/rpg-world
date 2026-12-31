@@ -309,12 +309,15 @@ def describe_replay_difference(expected,actual):
     return changed
 
 
-def qualify_compressed_sleep(c,scheduler):
+def qualify_compressed_basic(c,scheduler,*,idle=False):
     """Compare real native campaign frontiers with and without actor expansion."""
-    from rpg_world.population import create_group,group_view,load_identified_group_execution,resolve_group_member
+    from rpg_world.population import (create_group,group_view,load_identified_group_execution,
+        resolve_group_member,store_identified_group_execution)
+    from rpg_world.characters import sleep_need_gate,project_need_quantities
     import hashlib
     opening=digest(c);tick=scheduler.clock(c)
-    assert tick%48+4<48
+    length=6 if idle else 4
+    assert tick%48+length<48
     location=val(c,"""select l.id from locations l where not exists(
         select 1 from actors a where a.current_location_id=l.id and a.actor_type='character'
         and a.status not in ('dead','deceased','historical')) order by l.id limit 1""")
@@ -326,7 +329,20 @@ def qualify_compressed_sleep(c,scheduler):
             initial_needs={'hunger':20,'fatigue':80})
         group=create_group(c,'Compressed sleep qualification',location,'qualification-compressed-sleep',
             4,cadence_ticks=48,birth_ppm=0,death_ppm=0)
-        scheduler.instruct(c,'compressed-sleep-request',{'cohort':group},'sleep',24,priority=99)
+        if idle:
+            # Two identities remain event-waiting; two reach the sleep gate
+            # after the first actual awake integration and must wake together.
+            threshold=sleep_need_gate(45)
+            resting={'hunger':20,'fatigue':0}
+            near_gate={'hunger':20,'fatigue':threshold-.1}
+            after=project_need_quantities(near_gate,.5,scheduler.api.apply_awake_need_drift)
+            assert near_gate['fatigue']<threshold<=after['fatigue'],(near_gate,after)
+            store_identified_group_execution(c,group,[
+                ([(1,1),(3,3)],{'needs':resting}),
+                ([(2,2),(4,4)],{'needs':near_gate}),
+            ],tick)
+        else:
+            scheduler.instruct(c,'compressed-sleep-request',{'cohort':group},'sleep',24,priority=99)
         identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
         baseline=digest(c)
         # Only physical detail/mind-storage metadata are excluded; compare
@@ -348,9 +364,12 @@ def qualify_compressed_sleep(c,scheduler):
             try:
                 if mode=='singleton':scheduler.expand_population_execution(c,group)
                 snapshots=[]
-                for offset in range(4):
+                for offset in range(length):
                     if mode=='mixed' and offset==2:
                         assert resolve_group_member(scheduler,c,group,3)==identities[3]
+                        if idle:
+                            waiting=row(c,'select due_tick from sched_reconsider where actor=?',(identities[3],))
+                            assert waiting is not None and waiting[0] is None
                     scheduler.simulate_tick(c)
                     expected=0 if mode=='singleton' else 3 if mode=='mixed' and offset>=2 else 4
                     assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
@@ -359,18 +378,34 @@ def qualify_compressed_sleep(c,scheduler):
                     if expected:
                         subsets,frontier=load_identified_group_execution(c,group)
                         assert frontier==tick+offset+1
-                        for _,state in subsets:
-                            if offset<3:assert state['activity']['kind']=='sleep'
+                        for intervals,state in subsets:
+                            if idle:
+                                members={uid for first,last in intervals for uid in range(first,last+1)}
+                                if members.intersection({1,3}):
+                                    assert not state.get('activity')
+                                    assert 'reconsider_due_tick' in state and state['reconsider_due_tick'] is None,(offset,state)
+                                if members.intersection({2,4}):
+                                    if offset==0:assert 'reconsider_due_tick' not in state and not state.get('activity')
+                                    elif offset<4:assert state['activity']['kind']=='sleep'
+                                    else:assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
+                            elif offset<3:assert state['activity']['kind']=='sleep'
                             else:
                                 assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
                     snapshots.append(digest(c))
                 scheduler.expand_population_execution(c,group)
                 assert group_view(c,group)['anonymous']==0
-                for actor in identities.values():
-                    receipt=row(c,"select kind,started_tick,due_tick,finished_tick,status from sched_activities where actor=?",(actor,))
-                    assert tuple(receipt)==('sleep',tick,tick+4,tick+4,'completed'),(mode,actor,tuple(receipt))
-                    assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
-                        on m.execution=i.id where i.actor=? and m.instruction='compressed-sleep-request'""",(actor,))==f'frontier:{tick}:{actor}'
+                for uid,actor in identities.items():
+                    receipt=row(c,"select kind,started_tick,due_tick,finished_tick,status from sched_activities where actor=? order by started_tick",(actor,))
+                    if idle and uid in (1,3):
+                        assert receipt is None,(mode,uid,receipt)
+                        waiting=row(c,'select due_tick from sched_reconsider where actor=?',(actor,))
+                        assert waiting is not None and waiting[0] is None
+                    elif idle:
+                        assert tuple(receipt)==('sleep',tick+1,tick+5,tick+5,'completed'),(mode,uid,tuple(receipt))
+                    else:
+                        assert tuple(receipt)==('sleep',tick,tick+4,tick+4,'completed'),(mode,actor,tuple(receipt))
+                        assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
+                            on m.execution=i.id where i.actor=? and m.instruction='compressed-sleep-request'""",(actor,))==f'frontier:{tick}:{actor}'
                 assert_database_integrity(c)
                 return logical(),snapshots
             finally:
@@ -383,7 +418,8 @@ def qualify_compressed_sleep(c,scheduler):
         assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
         mixed,_=run('mixed')
         assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
-        print('PASS qualified actual compressed sleep, singleton and mid-activity extraction parity, exact replay',flush=True)
+        print('PASS qualified actual compressed '+('idle and need wake' if idle else 'sleep')+
+            ', singleton and mixed extraction parity, exact replay',flush=True)
     finally:
         c.rollback()
     assert digest(c)==opening
@@ -458,7 +494,8 @@ def qualify_universal(sources,opening,destination):
         assert digest(c)==opening_digest
         assert detailed==aggregate,'Physiology storage detail changed logical frontier outcomes'
         print('PASS four-frontier detailed/aggregate logical outcome equivalence',flush=True)
-        qualify_compressed_sleep(c,scheduler)
+        qualify_compressed_basic(c,scheduler)
+        qualify_compressed_basic(c,scheduler,idle=True)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay
