@@ -127,6 +127,29 @@ def plan_background_identity_coverage(c):
     return result
 
 
+def reserve_opening_background_identities(c):
+    """Reserve opening residuals only when every source is unambiguous.
+
+    This is deliberately an explicit operation, not a daily net-growth
+    calculation: net growth cannot distinguish births from migration.
+    """
+    if not c.in_transaction:raise ValueError('Opening reservation requires a transaction')
+    plan=plan_background_identity_coverage(c)
+    if any(p['partition_id'] is None or p['provisional_residual']<0 for p in plan):
+        raise ValueError('Native source identity denominator is unresolved')
+    if row(c,"""select a.id from actors a join sched_native_identities i on i.actor=a.id
+        where i.origin='native' and a.status not in ('dead','deceased','historical')
+        and (select count(*) from background_population_sources s
+             where s.location_id=a.current_location_id)<>1 limit 1"""):
+        raise ValueError('Native character has no unique population source')
+    if any(p['retired_slots'] or p['reserved_slots'] for p in plan):
+        raise ValueError('Opening allocation requires pristine identity reservoirs')
+    for p in plan:
+        if p['provisional_residual']:
+            reserve_background_uids(c,p['partition_id'],p['provisional_residual'])
+    return plan_background_identity_coverage(c)
+
+
 def background_uid_reserved(c,partition,uid):
     """Distinguish allocated implicit UIDs from unallocated integers."""
     return bool(row(c,'select 1 from sched_background_uid_ranges where partition_id=? and first_uid<=? and last_uid>=?',(partition,uid,uid)))
