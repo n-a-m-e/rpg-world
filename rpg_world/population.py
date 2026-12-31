@@ -211,7 +211,9 @@ def apply_background_identity_demography(c,partition,births,deaths):
 def background_uid_alive(c,partition,uid):
     return background_uid_reserved(c,partition,uid) and not row(c,
         'select 1 from sched_background_retired_ranges where partition_id=? and first_uid<=? and last_uid>=?',
-        (partition,uid,uid))
+        (partition,uid,uid)) and not row(c,
+        "select 1 from background_population_identity_links where partition_id=? and local_uid=? and status in ('dead','retired')",
+        (partition,uid))
 
 
 def background_uid_reserved(c,partition,uid):
@@ -230,7 +232,7 @@ def background_identity_coverage(c):
         s.population_estimate as population,
         p.id as partition_id,coalesce(p.sample_size,0) as allocated_slots,
         coalesce((select count(*) from background_population_identity_links l
-            where l.partition_id=p.id and l.status='dead'),0) as retired_slots,
+            where l.partition_id=p.id and l.status='dead' and l.local_uid<=p.sample_size),0) as retired_slots,
         coalesce((select count(*) from background_population_identity_links l
             where l.partition_id=p.id and l.actor_id is not null),0) as linked_actors
         from background_population_sources s
