@@ -249,6 +249,13 @@ def verify_native_identity_links(c):
             select 1 from background_population_identity_links l where l.actor_id=i.actor
             and l.partition_id=i.partition_id and l.local_uid=i.uid) limit 1"""):
         raise ValueError('Native background identity link changed')
+    if schema_installed(c,'background_population_identity_links') and row(c,"""select l.actor_id
+        from background_population_identity_links l join sched_native_identities i on i.actor=l.actor_id
+        where i.origin<>'background' or i.partition_id<>l.partition_id or i.uid<>l.local_uid limit 1"""):
+        raise ValueError('Background actor registered under a different permanent identity')
+    if row(c,"""select g.actor from sched_group_identities g join sched_native_identities i on i.actor=g.actor
+        where i.origin<>'cohort' or i.partition_id<>g.cohort or i.uid<>g.uid limit 1"""):
+        raise ValueError('Cohort actor registered under a different permanent identity')
     if row(c,"""select i.actor from sched_native_identities i where i.origin='cohort' and not exists(
         select 1 from sched_group_identities g where g.actor=i.actor and g.cohort=i.partition_id
         and g.uid=i.uid) limit 1"""):
