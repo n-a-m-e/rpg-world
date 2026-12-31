@@ -655,7 +655,9 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Resolution requires current subset physiology')
-        partition=extract_execution_member(states)
+        rank=val(c,"""select count(*) from sched_group_identities
+            where cohort=? and uid<=? and retired=0 and actor is null""",(cohort,ordinal))
+        partition=extract_execution_member(states,rank)
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
