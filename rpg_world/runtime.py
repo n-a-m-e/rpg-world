@@ -374,8 +374,14 @@ def advance_native_with_instructions(simulation,c,day):
     original=simulation.decide_actor
     def select(db,actor,tier,date):
         return native_instruction_decision(db,actor,tier,date,original)
+    travelling=c.execute("""select id,subject_id,current_location_id from travel_plans
+        where subject_kind='actor' and status='active' order by id""").fetchall() if schema_installed(c,'travel_plans') else []
     with patch.object(simulation,'decide_actor',new=select):
         events=advance_native_day(simulation,c,day)
+    for plan,actor,location in travelling:
+        current=row(c,'select status,current_location_id from travel_plans where id=?',(plan,))
+        if current is None or current[0]!='active' or current[1]!=location:
+            c.execute('update simulation_profiles set next_review_day=min(next_review_day,?) where actor_id=?',(day+1,actor))
     enforce_stay_constraints(c,day*48)
     return events
 
