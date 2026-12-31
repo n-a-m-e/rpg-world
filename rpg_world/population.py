@@ -479,19 +479,23 @@ def group_view(c,cohort):
 
 
 def reconcile_group_deaths(c,day):
-    """A detailed actor's native death is accounted once, never sampled again."""
-    dead=c.execute("""select m.cohort_id,m.actor_id from cohort_memberships m
-        join sched_population_groups g on g.cohort=m.cohort_id join actors a on a.id=m.actor_id
+    """Account native deaths once, including linked counted identities."""
+    dead=c.execute("""select i.cohort,i.uid,i.actor,i.execution_owner
+        from sched_group_identities i join actors a on a.id=i.actor
         left join actor_life_profiles p on p.actor_id=a.id
-        where m.membership_status='member' and (a.status in ('dead','deceased') or p.life_status='deceased')
-        order by m.cohort_id,m.actor_id""").fetchall()
-    for cohort,actor in dead:
-        c.execute('update sched_group_identities set retired=1 where cohort=? and actor=?',(cohort,actor))
+        where i.retired=0 and (a.status in ('dead','deceased') or p.life_status='deceased')
+        order by i.cohort,i.uid""").fetchall()
+    for cohort,uid,actor,owner in dead:
+        if owner=='counted':
+            identified,tick=load_identified_group_execution(c,cohort)
+            _,remaining=extract_identified_execution_member(identified,uid)
+        c.execute('update sched_group_identities set retired=1 where cohort=? and uid=?',(cohort,uid))
         c.execute("""update cohort_memberships set membership_status='former',left_day=?
-            where cohort_id=? and actor_id=?""",(day,cohort,actor))
+            where cohort_id=? and actor_id=? and membership_status='member'""",(day,cohort,actor))
         c.execute("""update cohorts set population_estimate=population_estimate-1,
             status=case when population_estimate=1 then 'dissolved' else status end
             where id=?""",(cohort,))
+        if owner=='counted':store_identified_group_execution(c,cohort,remaining,tick)
 
 
 def advance_groups(c,tick):
