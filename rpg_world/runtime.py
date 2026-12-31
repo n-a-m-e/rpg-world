@@ -145,6 +145,17 @@ def urgent_choice(decision):
     return next(iter(owned),None) or next((k for k in ('meal','market:delivery','aid:collect') if k in decision['scores']),None)
 
 
+def choose_frontier_activity(decision, allowed, request):
+    """One priority policy for every execution representation."""
+    urgent=urgent_choice(decision)
+    if urgent:return urgent,None,True
+    if request:return request[1],request,False
+    selected=decision.get('selected')
+    if selected not in allowed:
+        selected=best_scored_action({key:decision['scores'][key] for key in allowed})
+    return selected,None,False
+
+
 def frontier_physiology_kernels(awake,sleep):
     """Share pure physiological results for one frontier only."""
     cache={}
@@ -896,7 +907,7 @@ class Scheduler(Loop,InstructionOperations):
             c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,tick,dump(decision),dump({'outcome':{'status':'completed','inherited':True}})))
             c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
         activity=state.get('activity')
-        if not activity or activity['kind']!='sleep' or activity['due_tick']<=tick:return
+        if not activity or activity['kind'] not in ('sleep','idle') or activity['due_tick']<=tick:return
         self.transfer_subset_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
 
     def transfer_subset_activity(self,c,cohort,actor,activity):
@@ -1056,11 +1067,14 @@ class Scheduler(Loop,InstructionOperations):
         scores=self.score_activity_candidates(c,mind,actions,threshold)
         allowed,request=instruction_selection(c,{'cohort':cohort},tick,scores,subset_receipts=state.get('completed_instructions',[]))
         instruction=None;mode=None
+        kind,request,_=choose_frontier_activity(dict(needs=needs,scores=scores),allowed,request)
         if request is not None:instruction,kind,mode=request
-        else:kind=best_scored_action({key:scores[key] for key in allowed})
         if kind=='sleep':duration=self.activity_duration(c,mind,kind,scale)
         elif kind and kind.startswith('eat:'):duration=self.activity_duration(c,mind,'eat')
-        else:return state
+        elif kind=='idle':
+            if instruction is None:return state
+            duration=1
+        else:raise ValueError(f'Unsupported subset activity {kind}')
         return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction,instruction_kind=mode))
 
     def finish_subset_activities(self,c,cohort,tick):
@@ -1516,15 +1530,12 @@ class Scheduler(Loop,InstructionOperations):
             d['requested_choice']=choice
         if 'scores' in d:
             allowed,request=instruction_selection(c,actor,tick,d['scores'])
-            urgent=urgent_choice(d)
-            if urgent:
-                selected=urgent;d['interruption']='urgent feasible food action'
+            selected,request,urgent=choose_frontier_activity(d,allowed,request)
+            if urgent:d['interruption']='urgent feasible food action'
             elif request:
                 id,selected,kind=request
                 d['instruction']=id
                 if kind=='once':instruction=id
-            elif selected not in allowed:
-                selected=best_scored_action({key:d['scores'][key] for key in allowed})
             d['selected']=selected
         if not supported(selected):raise ValueError(f'No action handler for {selected}')
         if defer_idle and selected=='idle' and not d.get('instruction'):return actor,d,tick,selected
