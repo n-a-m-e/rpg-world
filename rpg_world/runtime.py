@@ -1414,18 +1414,24 @@ class Scheduler(Loop,InstructionOperations):
         return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
-    def collective_food_candidates(self,c,cohort):
-        """Discover explicitly authorized, colocated native food for a cohort."""
-        view=group_view(c,cohort)
-        portions=view['anonymous']
-        if not portions or not schema_installed(c,'sched_collective_food_access'):return []
-        return [dict(item=item,owner=owner,portions=min(portions,int(quantity))) for item,owner,quantity in c.execute("""
+    def collective_food_grants(self,c,cohort,location):
+        """Native food grants shared by anonymous and identified participants."""
+        if not schema_installed(c,'sched_collective_food_access'):return []
+        return c.execute("""
             select p.id,p.holder_actor_id,p.quantity from sched_collective_food_access g
             join possessions p on p.id=g.item and p.holder_actor_id=g.owner
             join actors a on a.id=g.owner
             where g.cohort=? and a.current_location_id=? and a.status not in ('dead','deceased','historical')
             and p.status='held' and p.item_type='food' and p.quantity>=1
-            order by p.id""",(cohort,view['location_id']))]
+            order by p.id""",(cohort,location)).fetchall()
+
+    def collective_food_candidates(self,c,cohort):
+        """Discover explicitly authorized, colocated native food for a cohort."""
+        view=group_view(c,cohort)
+        portions=view['anonymous']
+        if not portions:return []
+        return [dict(item=item,owner=owner,portions=min(portions,int(quantity)))
+            for item,owner,quantity in self.collective_food_grants(c,cohort,view['location_id'])]
 
     def authorize_collective_food(self,c,cohort,item,owner):
         """Register an explicit owner grant; caller must authorize the owner."""
@@ -1460,14 +1466,9 @@ class Scheduler(Loop,InstructionOperations):
 
     def consume_inherited_food(self,c,action,actor,cohort,item,duration):
         """Finish a transferred meal against its original, still-valid grant."""
-        owner=val(c,"""select g.owner from sched_collective_food_access g
-            join possessions p on p.id=g.item and p.holder_actor_id=g.owner
-            join actors a on a.id=g.owner
-            join cohort_memberships m on m.cohort_id=g.cohort and m.actor_id=?
-            where g.cohort=? and g.item=? and a.current_location_id=?
-            and a.status not in ('dead','deceased','historical')
-            and p.status='held' and p.item_type='food' and p.quantity>=1""",
-            (actor,cohort,item,actor_location(c,actor)))
+        member=row(c,'select 1 from cohort_memberships where cohort_id=? and actor_id=?',(cohort,actor))
+        grants=self.collective_food_grants(c,cohort,actor_location(c,actor)) if member else []
+        owner=next((owner for granted,owner,quantity in grants if granted==item),None)
         outcome=self.settle_food_possession(c,item,owner,1 if owner is not None else 0)
         if outcome['status']=='completed':
             self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
