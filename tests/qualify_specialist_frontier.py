@@ -67,6 +67,31 @@ def qualify_implicit_identities(c,scheduler,day):
         c.execute('begin immediate')
         source_total=val(c,'select sum(population_estimate) from background_population_sources')
         sample_state=val(c,'select state_sha256 from background_population_partitions where id=?',(partition,))
+        # Exercise the real native monthly lifecycle in an isolated savepoint.
+        from engine import background_population as native
+        from rpg_world.population import unresolved_sampled_identity_intervals
+        import numpy as np
+        c.execute('savepoint sampled_mortality')
+        try:
+            record,state=native.load_partition(c,partition)
+            opening=unresolved_sampled_identity_intervals(c,partition)
+            assert opening,'No unresolved sampled identities for mortality qualification'
+            victim=opening[0][0]
+            # Calibrate the native random draw, not its mortality or persistence logic.
+            def draws(uids,*args):
+                return np.where(uids==victim,0.0,1.0)
+            with patch.object(native,'_draw',side_effect=draws):
+                result=native.step_partition_month(c,partition,day=record['next_step_day'])
+            assert result['deaths']==1
+            closing=unresolved_sampled_identity_intervals(c,partition)
+            assert not any(lo<=victim<=hi for lo,hi in closing)
+            assert sum(hi-lo+1 for lo,hi in closing)==sum(hi-lo+1 for lo,hi in opening)-1
+            assert val(c,'select status from background_population_identity_links where partition_id=? and local_uid=?',(partition,victim))=='dead'
+            assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
+        finally:
+            c.execute('rollback to sampled_mortality')
+            c.execute('release sampled_mortality')
+        assert unresolved_sampled_identity_intervals(c,partition)==opening
         first,last=reserve_background_uids(c,partition,128)
         assert first==sample+1
         # Calibration: the native denominator already includes the anonymous
