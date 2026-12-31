@@ -2001,10 +2001,11 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
-                create table cohorts(id integer primary key,location_id integer,status text);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                create table possessions(id integer primary key,holder_actor_id integer,quantity integer,status text,item_type text);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
-                insert into cohorts values(7,5,'active');
+                insert into cohorts values(7,'fixture',5,2,'active');
                 insert into sched_biology values('fixture',1,1,1,70);
                 insert into sched_biology_capabilities values('fixture','sleep'),('fixture','eat');
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
@@ -2052,6 +2053,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,status text);
+                create table cohorts(id integer primary key,status text);
                 insert into actors values(81,'active'),(95,'active'),(82,'active'),(96,'active');
                 create table explore_minds(actor integer primary key,payload text);
                 insert into explore_minds values(81,'{"needs":{}}'),(95,'{"needs":{}}'),(82,'{"needs":{}}'),(96,'{"needs":{}}');
