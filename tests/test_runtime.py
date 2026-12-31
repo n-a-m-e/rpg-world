@@ -2093,6 +2093,20 @@ class SchedulerMigrationTest(unittest.TestCase):
                 values('wake',7,'sleep','once',10,41,42)""")
             self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant))
             self.assertEqual(load_identified_group_execution(c,7)[0],bounded)
+            # An unqualified waiting member must not force a distinct,
+            # independently sleeping member out of compression.
+            c.execute("update sched_instructions set activates_tick=41 where id='wake'")
+            scheduler.score_action=lambda *args:10
+            mixed=[([(1,1)],{'needs':{'fatigue':80,'hunger':20}}), ([(2,2)],bounded[0][1])]
+            store_identified_group_execution(c,7,mixed,41)
+            before=digest(c)
+            partial=scheduler.compressed_basic_plan(c,41,participant)
+            self.assertEqual(len(partial),1)
+            self.assertEqual(partial[0][0],[(1,1)])
+            self.assertEqual(partial[0][1]['activity']['instruction'],'wake')
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
+            self.assertEqual(digest(c),before)
+            scheduler.score_action=lambda *args:-200
             c.execute('delete from sched_instructions')
             store_identified_group_execution(c,7,bounded,45)
             c.execute('update explore_clock set tick=45')

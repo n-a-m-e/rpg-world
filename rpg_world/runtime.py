@@ -1356,37 +1356,40 @@ class Scheduler(Loop,InstructionOperations):
         result=self.set_detail(c,identity['actor'],'aggregate')
         return dict(result)|{'cohort':cohort,'uid':ordinal,'actor':identity['actor']}
 
-    def expand_population_execution(self,c,cohort):
-        """Explicit correctness-first singleton fallback for a compressed population.
+    def expand_population_execution(self,c,cohort,*,retain_intervals=()):
+        """Expand only the unqualified permanent identity spans.
 
-        Retain permanent identities and aggregate detail storage; reuse native
-        actor creation, physiology and activity inheritance. Atomic on failure.
+        Each retained span is an exact opening execution interval. Reuse native
+        actor creation, physiology and activity inheritance for the complement.
+        Never enumerate retained identities merely to skip their extraction.
         """
         if not c.in_transaction:raise ValueError('Population expansion requires a transaction')
         c.execute('savepoint expand_population_execution')
         try:
             from .population import reconcile_group_deaths
             reconcile_group_deaths(c,self.clock(c)//48)
-            members=c.execute("""select uid from sched_group_identities
-                where cohort=? and retired=0 and actor is null
-                order by uid""",(cohort,)).fetchall()
             actors=[];inheritance=[]
             # Validate the immutable opening frontier once, before native extraction.
             from .population import load_identified_group_execution,store_identified_group_execution
             states,frontier=load_identified_group_execution(c,cohort)
-            if members and frontier!=self.clock(c):raise ValueError('Population expansion requires current execution frontier')
+            if states and frontier!=self.clock(c):raise ValueError('Population expansion requires current execution frontier')
             opening=sorted((lo,hi,state) for intervals,state in states for lo,hi in intervals)
-            index=0
-            for uid, in members:
-                while index<len(opening) and opening[index][1]<uid:index+=1
-                state=opening[index][2] if index<len(opening) and opening[index][0]<=uid<=opening[index][1] else None
-                if state is None:raise ValueError('Missing permanent identity execution state')
-                actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
-                linked=row(c,'select actor from sched_group_identities where cohort=? and uid=?',(cohort,uid))
-                if linked is None or linked[0]!=actor:
-                    raise ValueError('Native execution fallback did not preserve identity link')
-                actors.append(actor)
-            store_identified_group_execution(c,cohort,[],self.clock(c))
+            requested=list(retain_intervals)
+            retained=set(requested)
+            if len(retained)!=len(requested) or retained-{(lo,hi) for lo,hi,_ in opening}:
+                raise ValueError('Retention requires exact disjoint opening identity intervals')
+            survivors=[]
+            for lo,hi,state in opening:
+                if (lo,hi) in retained:
+                    survivors.append(([(lo,hi)],state))
+                    continue
+                for uid in range(lo,hi+1):
+                    actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
+                    linked=row(c,'select actor from sched_group_identities where cohort=? and uid=?',(cohort,uid))
+                    if linked is None or linked[0]!=actor:
+                        raise ValueError('Native execution fallback did not preserve identity link')
+                    actors.append(actor)
+            store_identified_group_execution(c,cohort,survivors,self.clock(c))
             self.refresh_roster(c)
             self.refresh_collective_instructions(c)
             for group,actor,state in inheritance:
@@ -2026,39 +2029,46 @@ class Scheduler(Loop,InstructionOperations):
         requests=c.execute('select id,kind from sched_instructions where cohort=?',(cohort,)).fetchall()
         plan=[]
         for intervals,state in states:
-            if set(state)-{'needs','mind','activity','activity_receipts','reconsider_due_tick'}:return None
-            if any(receipt['activity']['kind'] not in ('sleep','idle') or 'actor' not in receipt['activity'].get('decision',{})
-                   for receipt in state.get('activity_receipts',[])):return None
-            # A waiting identity must be awakened by unconsumed external
-            # requests exactly like a native actor. Until request projection
-            # across idle periods is qualified, let the native scheduler
-            # handle that event with the inherited deadline intact.
-            completed=completed_subset_instructions(state)
-            unresolved=any(kind!='once' or instruction not in completed for instruction,kind in requests)
-            if 'reconsider_due_tick' in state:
-                due=state['reconsider_due_tick']
-                if (state.get('activity') is not None or unresolved
-                    or (due is not None and (type(due) is not int or due<0))):return None
-                if due is None or due>tick:
-                    plan.append((intervals,state));continue
+            updated=self.compressed_basic_state(c,cohort,state,tick,model,scale,threshold,requests,running_only=running_only)
+            if updated is None:
+                # During opening selection only, an ineligible state can
+                # fall back without materialising independent eligible spans.
+                # Closing advancement must validate every retained identity.
                 if running_only:return None
-                state.pop('reconsider_due_tick')
-            if state.get('activity') is None:
-                if running_only:return None
-                state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_basic_decision=True)
-            if 'reconsider_due_tick' in state:
-                if unresolved:return None
-                plan.append((intervals,state));continue
-            activity=state.get('activity')
-            if (not activity or activity['kind'] not in ('sleep','idle') or 'actor' not in activity.get('decision',{})
-                or activity['decision']['actor'] is not None
-                or activity['started_tick']>tick
-                or activity['decision'].get('selected')!=activity['kind']
-                or self.subset_activity_phase(c,cohort,tick,activity)!='running'
-                or instruction_cancelled(c,activity.get('instruction'),tick)):
-                return None
-            plan.append((intervals,state))
-        return plan
+                continue
+            plan.append((intervals,updated))
+        return plan or None
+
+    def compressed_basic_state(self,c,cohort,state,tick,model,scale,threshold,requests,*,running_only):
+        """Admit one exact equivalent state, independent of other cohort members."""
+        if set(state)-{'needs','mind','activity','activity_receipts','reconsider_due_tick'}:return None
+        if any(receipt['activity']['kind'] not in ('sleep','idle') or 'actor' not in receipt['activity'].get('decision',{})
+               for receipt in state.get('activity_receipts',[])):return None
+        # Waiting identities with unconsumed collective requests use native
+        # reconsideration until the entire request lifecycle is qualified.
+        completed=completed_subset_instructions(state)
+        unresolved=any(kind!='once' or instruction not in completed for instruction,kind in requests)
+        if 'reconsider_due_tick' in state:
+            due=state['reconsider_due_tick']
+            if (state.get('activity') is not None or unresolved
+                or (due is not None and (type(due) is not int or due<0))):return None
+            if due is None or due>tick:return state
+            if running_only:return None
+            state=dict(state)
+            state.pop('reconsider_due_tick')
+        if state.get('activity') is None:
+            if running_only:return None
+            state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_basic_decision=True)
+        if 'reconsider_due_tick' in state:return None if unresolved else state
+        activity=state.get('activity')
+        if (not activity or activity['kind'] not in ('sleep','idle') or 'actor' not in activity.get('decision',{})
+            or activity['decision']['actor'] is not None
+            or activity['started_tick']>tick
+            or activity['decision'].get('selected')!=activity['kind']
+            or self.subset_activity_phase(c,cohort,tick,activity)!='running'
+            or instruction_cancelled(c,activity.get('instruction'),tick)):
+            return None
+        return state
 
     def expand_native_populations(self,c,*,retain=()):
         retain=set(retain)
@@ -2076,7 +2086,13 @@ class Scheduler(Loop,InstructionOperations):
         if participants and self.compressed_basic_environment(c,tick):
             for participant in participants:
                 plan=self.compressed_basic_plan(c,tick,participant)
-                if plan is not None:plans[participant[0]]=plan
+                if plan is not None:
+                    cohort=participant[0]
+                    plans[cohort]=plan
+                    intervals=[interval for members,_ in plan for interval in members]
+                    retained=sum(hi-lo+1 for lo,hi in intervals)
+                    if retained<val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null",(cohort,)):
+                        self.expand_population_execution(c,cohort,retain_intervals=intervals)
         self.expand_native_populations(c,retain=plans)
         for cohort,plan in plans.items():
             store_identified_group_execution(c,cohort,plan,tick)

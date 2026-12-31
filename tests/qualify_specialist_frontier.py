@@ -309,11 +309,11 @@ def describe_replay_difference(expected,actual):
     return changed
 
 
-def qualify_compressed_basic(c,scheduler,*,idle=False):
+def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
-    from rpg_world.characters import sleep_need_gate,project_need_quantities
+    from rpg_world.characters import sleep_need_gate,project_need_quantities,MIN_SLEEP_NEED_GATE
     import hashlib
     opening=digest(c);tick=scheduler.clock(c)
     length=6 if idle else 4
@@ -325,7 +325,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False):
     c.execute('begin immediate')
     try:
         scheduler.define_biology(c,'qualification-compressed-sleep',sleep_duration_scale=.25,
-            sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
+            awake_scale=.25 if partial else 1,sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
             initial_needs={'hunger':20,'fatigue':80})
         group=create_group(c,'Compressed sleep qualification',location,'qualification-compressed-sleep',
             4,cadence_ticks=48,birth_ppm=0,death_ppm=0)
@@ -343,8 +343,25 @@ def qualify_compressed_basic(c,scheduler,*,idle=False):
             ],tick)
         else:
             scheduler.instruct(c,'compressed-sleep-request',{'cohort':group},'sleep',24,priority=99)
+            if partial:
+                # Only the tired noncontiguous identities can execute the
+                # instruction. The others must enter native reconsideration.
+                resting={'hunger':20,'fatigue':0}
+                projected=resting
+                for _ in range(length):
+                    projected=project_need_quantities(projected,.125,scheduler.api.apply_awake_need_drift)
+                assert projected['fatigue']<MIN_SLEEP_NEED_GATE,projected
+                store_identified_group_execution(c,group,[
+                    ([(1,1),(3,3)],{'needs':{'hunger':20,'fatigue':80}}),
+                    ([(2,2),(4,4)],{'needs':resting}),
+                ],tick)
         identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
         baseline=digest(c)
+        if partial:
+            try:scheduler.expand_population_execution(c,group,retain_intervals=[(1,4)])
+            except ValueError as exc:assert 'exact disjoint opening identity intervals' in str(exc)
+            else:raise AssertionError('Invalid retention span was accepted')
+            assert digest(c)==baseline,'Rejected selective extraction mutated the frontier'
         # Only physical detail/mind-storage metadata are excluded; compare
         # all authoritative native and integration rows, including decisions,
         # activities, receipts, relationships, knowledge, resources and IDs.
@@ -371,8 +388,11 @@ def qualify_compressed_basic(c,scheduler,*,idle=False):
                             waiting=row(c,'select due_tick from sched_reconsider where actor=?',(identities[3],))
                             assert waiting is not None and waiting[0] is None
                     scheduler.simulate_tick(c)
-                    expected=0 if mode=='singleton' else 3 if mode=='mixed' and offset>=2 else 4
+                    expected=0 if mode=='singleton' else (2 if partial else 4)-(mode=='mixed' and offset>=2)
                     assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
+                    if partial and mode!='singleton':
+                        linked={uid for uid,actor in c.execute('select uid,actor from sched_group_identities where cohort=? and actor is not null',(group,))}
+                        assert linked==({2,3,4} if mode=='mixed' and offset>=2 else {2,4}),(offset,linked)
                     assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
                         where i.cohort=?""",(group,))==4-expected
                     if expected:
@@ -396,10 +416,14 @@ def qualify_compressed_basic(c,scheduler,*,idle=False):
                 assert group_view(c,group)['anonymous']==0
                 for uid,actor in identities.items():
                     receipt=row(c,"select kind,started_tick,due_tick,finished_tick,status from sched_activities where actor=? order by started_tick",(actor,))
-                    if idle and uid in (1,3):
+                    if (idle and uid in (1,3)) or (partial and uid in (2,4)):
                         assert receipt is None,(mode,uid,receipt)
                         waiting=row(c,'select due_tick from sched_reconsider where actor=?',(actor,))
                         assert waiting is not None and waiting[0] is None
+                        if partial:
+                            instruction=row(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
+                                on m.execution=i.id where i.actor=? and m.instruction='compressed-sleep-request'""",(actor,))
+                            assert instruction is not None and instruction[0] is None
                     elif idle:
                         assert tuple(receipt)==('sleep',tick+1,tick+5,tick+5,'completed'),(mode,uid,tuple(receipt))
                     else:
@@ -418,7 +442,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False):
         assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
         mixed,_=run('mixed')
         assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
-        print('PASS qualified actual compressed '+('idle and need wake' if idle else 'sleep')+
+        print('PASS qualified actual compressed '+('selective fallback' if partial else 'idle and need wake' if idle else 'sleep')+
             ', singleton and mixed extraction parity, exact replay',flush=True)
     finally:
         c.rollback()
@@ -496,6 +520,7 @@ def qualify_universal(sources,opening,destination):
         print('PASS four-frontier detailed/aggregate logical outcome equivalence',flush=True)
         qualify_compressed_basic(c,scheduler)
         qualify_compressed_basic(c,scheduler,idle=True)
+        qualify_compressed_basic(c,scheduler,partial=True)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay
