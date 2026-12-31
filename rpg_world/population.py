@@ -123,6 +123,11 @@ def resolve_background(c,partition,uid,*,reason):
         with patch.object(person_ecology,'find_background_candidate',return_value=profile):
             actor=person_ecology.resolve_background_person(c,reason=reason,demand_kind='causal_resolution')
         if actor is None:raise ValueError('Native background resolution failed')
+    link=row(c,'select actor_id from background_population_identity_links where partition_id=? and local_uid=?',(partition,uid))
+    if link is None or link['actor_id']!=actor:
+        raise ValueError('Native materialisation did not preserve permanent background identity')
+    duplicates=val(c,'select count(*) from background_population_identity_links where actor_id=?',(actor,))
+    if duplicates!=1:raise ValueError('Native actor has multiple background identities')
     reconcile_partition(c,partition,day)
     return actor
 
