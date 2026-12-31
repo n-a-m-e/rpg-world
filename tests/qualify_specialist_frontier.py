@@ -525,9 +525,15 @@ def qualify(sources,opening,destination):
         assert val(c,"select consumed_action from sched_instructions where id='conditional-sleep'") is None
         c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
         assert val(c,"select count(*) from sched_activities where actor=? and kind='sleep' and status='running'",(actors[0],))==1
-        assert val(c,"select consumed_action from sched_instructions where id='conditional-sleep'") is not None
+        assert val(c,"select consumed_action from sched_instructions where id='conditional-sleep'") is None
+        due=val(c,"select due_tick from sched_activities where actor=? and kind='sleep' and status='running'",(actors[0],))
+        for _ in range(due-scheduler.clock(c)):
+            c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
+        receipt=val(c,"select consumed_action from sched_instructions where id='conditional-sleep'")
+        assert receipt is not None
+        assert val(c,'select status from sched_activities where action=?',(receipt,))=='completed'
         commit_world_tick(c)
-        print('PASS persistent time-window condition activates instruction only within the specified local clock window')
+        print('PASS time-window instruction activates within the window, earns its receipt only after actual completion')
 
         assert branch_world_tick(c,opening_commit,'specialist_paid_work')==tick
         from rpg_world.economy import WorkScheduler

@@ -1111,7 +1111,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     scheduler.transfer_subset_activity(c,7,1,(10,18,'sleep','pack'))
                     self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(10,18,'sleep','running'))
                     self.assertEqual(val(c,"select tick_before from sched_actions where id='cohort-handoff:7:10:1'"),10)
-                    self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-handoff:7:10:1')
+                    self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
                     self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
                     return digest(c)
                 expected=execute()
@@ -1120,11 +1120,41 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(execute(),expected)
                 c.execute("update sched_activities set status='completed',finished_tick=18 where actor=1")
                 c.execute("update explore_clock set tick=18")
+                scheduler.complete_action(c,'cohort-handoff:7:10:1',{'outcome':{'status':'completed'}})
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-handoff:7:10:1')
                 c.execute("update sched_instructions set consumed_action=null where id='member'")
                 with patch.object(scheduler,'refresh_collective_instructions'):
                     scheduler.inherit_subset_execution(c,7,1,{'completed_instructions':['pack']})
                 self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'subset-receipt:["pack",1]')
                 self.assertEqual(val(c,'select count(*) from sched_activities where actor=1'),1)
+                c.execute('rollback to handoff')
+                scheduler.transfer_subset_activity(c,7,1,(10,18,'sleep',None))
+                self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
+                self.assertNotIn('instruction',json.loads(val(c,"select decision from sched_actions where actor=1")))
+
+    def test_one_shot_instruction_receipt_requires_completed_effect(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key);
+                insert into actors values(1);
+                create table possessions(id integer primary key,name text,quantity integer,holder_actor_id integer,status text,item_type text);
+                insert into possessions values(5,'ration',1,1,'held','food');
+                insert into sched_instructions(id,actor,choice,kind,priority,issued_tick,activates_tick)
+                    values('request',1,'eat:5','once',10,0,0);
+            """)
+            for index,status in enumerate((None,'unfilled','interrupted','invalidated','replan_next_day','unknown','completed')):
+                action=f'attempt:{index}'
+                self.assertEqual(runtime.instruction_selection(c,1,12,{'eat:5','idle'})[1][0],'request')
+                c.execute('insert into sched_actions values(?,?,?,?,null)',(action,1,12,dump({'instruction':'request'})))
+                self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='request'"))
+                self.assertIsNone(runtime.instruction_selection(c,1,12,{'eat:5','idle'})[1])
+                outcome=scheduler.settle_food_possession(c,5,1,1) if status=='completed' else {'status':status}
+                scheduler.complete_action(c,action,{'outcome':outcome})
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='request'"),
+                                 action if status=='completed' else None)
+                self.assertEqual(val(c,'select quantity from possessions where id=5'),0 if status=='completed' else 1)
+            self.assertIsNone(runtime.instruction_selection(c,1,12,{'eat:5','idle'})[1])
 
     def test_anonymous_sleep_physiology_frontier_replay(self):
         from rpg_world.population import GROUP_SCHEMA,advance_group_needs

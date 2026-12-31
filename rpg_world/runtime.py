@@ -29,6 +29,7 @@ create table if not exists sched_reconsider(actor integer primary key references
 create table if not exists sched_config(id integer primary key check(id=1),next_actor integer references actors(id),parent_checksum text not null);
 create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
 create table if not exists sched_actions(id text primary key,actor integer references actors(id),tick_before integer,decision text not null,result text);
+create index if not exists sched_pending_actions on sched_actions(actor) where result is null;
 create table if not exists sched_instructions(
     id text primary key, actor integer references actors(id), cohort integer references cohorts(id),
     choice text not null, kind text not null check(kind in ('once','prefer','avoid','stay','goal')),
@@ -167,8 +168,8 @@ def instruction_cancelled(c,instruction,tick):
 
 
 def activity_earns_receipt(status):
-    """Interrupted or invalidated work never consumes a one-shot instruction."""
-    return status not in ('replan_next_day','invalidated','interrupted')
+    """Only explicit successful activity effects earn a one-shot instruction receipt."""
+    return status in ('completed','cancelled','invited','in_progress','confirmed','contradicted','objective_created')
 
 
 def frontier_completion_status(kind,start,due,now,*,alive=True,location_unchanged=True,travel=False):
@@ -226,6 +227,8 @@ def instruction_selection(c, actor, tick, candidates, *, subset_receipts=None):
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
             and cancelled_tick is null and interrupted_tick is null
             and consumed_action is null and consumed_decision is null and kind in ('once','prefer','avoid')
+            and not exists(select 1 from sched_actions pending where pending.actor=sched_instructions.actor
+                and pending.result is null and json_extract(pending.decision,'$.instruction')=sched_instructions.id)
             and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
                  or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
             order by priority desc,issued_tick,id""",(actor,cohort,tick,tick,tick,tick,tick,tick)).fetchall()
@@ -962,7 +965,8 @@ class Scheduler(Loop,InstructionOperations):
         if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):return
         start,due,kind,instruction=activity
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
-        execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
+        linked=row(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
+        execution=linked[0] if linked is not None else None
         decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
         if execution is not None:decision['instruction']=execution
         if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
@@ -970,8 +974,6 @@ class Scheduler(Loop,InstructionOperations):
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,start,dump(decision)))
         c.execute("""insert into sched_activities(action,actor,kind,started_tick,due_tick,start_location,status)
             values(?,?,?,?,?,?,'running')""",(action,actor,record['kind'],record['started_tick'],record['due_tick'],actor_location(c,actor)))
-        if execution is not None:
-            c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
 
     def configure_activity_kernels(self):
         """Load the same pinned core activity kernels for the runtime and qualification."""
@@ -1661,7 +1663,6 @@ class Scheduler(Loop,InstructionOperations):
         def supported(key):
             return (key in ('idle','sleep','meal','family','market:bid','market:delivery','aid:collect','travel:cancel')
                     or key.startswith(('eat:','eat-stock:','verify:','survey:','work:','social:','news:exchange:')))
-        instruction=None
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
             if not supported(choice):raise ValueError(f'No action handler for {choice}')
@@ -1676,18 +1677,18 @@ class Scheduler(Loop,InstructionOperations):
             elif request:
                 id,selected,kind=request
                 d['instruction']=id
-                if kind=='once':instruction=id
             d['selected']=selected
         if not supported(selected):raise ValueError(f'No action handler for {selected}')
         if defer_idle and selected=='idle' and not d.get('instruction'):return actor,d,tick,selected
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
-        if instruction is not None:c.execute('update sched_instructions set consumed_action=? where id=?',(action,instruction))
         return actor,d,tick,selected
 
     def complete_action(self,c,action,result):
         c.execute('update sched_actions set result=? where id=?',(dump(result),action))
-        if not activity_earns_receipt(result.get('outcome',{}).get('status')):
-            c.execute('update sched_instructions set consumed_action=null where consumed_action=?',(action,))
+        if activity_earns_receipt(result.get('outcome',{}).get('status')):
+            c.execute("""update sched_instructions set consumed_action=? where kind='once'
+                and consumed_action is null and consumed_decision is null
+                and id=(select json_extract(decision,'$.instruction') from sched_actions where id=?)""",(action,action))
 
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         if row(c,"select 1 from sched_biology where id='native/unknown'"):
