@@ -358,10 +358,6 @@ create table if not exists sched_population_groups(
     birth_carry integer not null default 0 check(birth_carry between 0 and 999999),
     death_carry integer not null default 0 check(death_carry between 0 and 999999));
 create index if not exists sched_group_due on sched_population_groups(next_tick,cohort);
-create table if not exists sched_group_subsets(
-    cohort integer not null references sched_population_groups(cohort),
-    payload text not null, count integer not null check(count>0),
-    observed_tick integer not null, primary key(cohort,payload));
 create table if not exists sched_group_identities(
     cohort integer not null references sched_population_groups(cohort),
     uid integer not null check(uid>0),
@@ -544,32 +540,13 @@ def advance_groups(c,tick):
 
 
 def load_physiological_subsets(c,cohort):
-    """Read counted states, validating against the native anonymous denominator."""
-    records=c.execute('select count,payload,observed_tick from sched_group_subsets where cohort=? order by payload',(cohort,)).fetchall()
-    if not records:raise ValueError('No counted physiological states')
-    if len({r[2] for r in records})!=1:raise ValueError('Subset frontier mismatch')
-    states=[(r[0],json.loads(r[1])) for r in records]
-    if sum(n for n,_ in states)!=group_view(c,cohort)['anonymous']:
-        raise ValueError('Subset headcount differs from native population')
-    return states,records[0][2]
+    """Read the physiological projection of permanent execution membership."""
+    return load_execution_subsets(c,cohort)
 
 
 def store_physiological_subsets(c,cohort,states,tick):
-    """Atomically replace a partition, never altering native population."""
-    if not c.in_transaction:raise ValueError('Subset replacement requires a transaction')
-    states=partition_physiology(states,0,lambda needs:None)
-    if sum(n for n,_ in states)!=group_view(c,cohort)['anonymous']:
-        raise ValueError('Subset headcount differs from native population')
-    c.execute('savepoint physiological_subsets')
-    try:
-        c.execute('delete from sched_group_subsets where cohort=?',(cohort,))
-        c.executemany('insert into sched_group_subsets(cohort,payload,count,observed_tick) values(?,?,?,?)',
-            [(cohort,dump(needs),count,tick) for count,needs in states])
-    except BaseException:
-        c.execute('rollback to physiological_subsets')
-        c.execute('release physiological_subsets')
-        raise
-    c.execute('release physiological_subsets')
+    """Validate the projection without creating an independent state store."""
+    store_execution_subsets(c,cohort,states,tick)
 
 
 def partition_physiology(states, portions, recover):
@@ -875,11 +852,13 @@ def advance_physiological_subsets(states,hours,kernel):
 
 
 def advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel):
-    """Advance an existing counted partition on the shared frontier."""
     if after<=before:raise ValueError('Physiology requires a forward frontier')
-    states,tick=load_physiological_subsets(c,cohort)
+    states,tick=load_identified_group_execution(c,cohort)
     if tick!=before:raise ValueError('Subset physiology frontier mismatch')
-    store_physiological_subsets(c,cohort,advance_physiological_subsets(states,hours,kernel),after)
+    def transition(count,state):
+        state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,kernel)[0][1]
+        return [(count,state)]
+    store_identified_group_execution(c,cohort,transform_identified_execution_subsets(states,transition),after)
 
 
 def advance_group_needs(c,before,after,awake,sleep):
