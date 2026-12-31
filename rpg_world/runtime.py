@@ -1139,17 +1139,13 @@ class Scheduler(Loop,InstructionOperations):
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode))
 
     def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
-        """Native actor adapter for specialist activity settlement."""
-        if kind.startswith('eat:') and d.get('collective_cohort') is not None:
-            return self.complete_basic_activity(kind,lambda item:self.consume_inherited_food(c,action,actor,d['collective_cohort'],item,duration))
+        """Native actor adapter for non-basic activity settlement."""
         if kind not in fresh['scores']:
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
         elif kind=='meal':
             if not same_meal_intention(d,fresh):
                 outcome={'status':'invalidated','reason':'meal plan changed before completion'}
             else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
-        elif kind.startswith('eat:'):
-            outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,duration))
         elif kind.startswith('eat-stock:'):
             outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),duration)
         elif kind=='family':
@@ -1170,20 +1166,14 @@ class Scheduler(Loop,InstructionOperations):
         else:raise AssertionError(kind)
         return outcome
 
-    def complete_basic_activity(self,kind,consume):
-        """Dispatch basic outcomes without knowing participant representation."""
-        if kind in ('sleep','idle'):return {'status':'completed'}
-        if kind.startswith('eat:'):return consume(int(kind.split(':',1)[1]))
-        return None
-
     def settle_activity_effect(self,kind,consume,specialist=None):
         """One effect dispatcher for singleton and batched participants.
 
         Adapters supply resource access; unsupported batch effects must not
         silently succeed. Specialist effects currently require a native actor.
         """
-        outcome=self.complete_basic_activity(kind,consume)
-        if outcome is not None:return outcome
+        if kind in ('sleep','idle'):return {'status':'completed'}
+        if kind.startswith('eat:'):return consume(int(kind.split(':',1)[1]))
         if specialist is None:raise ValueError(f'Activity requires native actor settlement: {kind}')
         return specialist()
 
