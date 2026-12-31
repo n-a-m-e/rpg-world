@@ -497,6 +497,34 @@ def observe_result(memory,signature,outcome,valence,*,delay=1.,event_type='socia
                           outcome_signature=outcome,outcome_valence=valence,delta_seconds=delay)
 
 
+def new_activity_mind(needs,fields=None):
+    """Build the same mind for a singleton and a compressed identity.
+
+    Physiological quantities have one owner; all other subjective fields
+    (including upstream extensions) survive extraction without being reset.
+    """
+    import copy
+    if not isinstance(needs,dict):raise ValueError('Mind requires physiological needs')
+    if fields is None:fields={}
+    if not isinstance(fields,dict) or 'needs' in fields:
+        raise ValueError('Mind fields must not duplicate physiological needs')
+    mind={'traits':{},'activity_preferences':{},'recent_actions':[]}
+    mind.update(copy.deepcopy(fields))
+    mind['needs']=copy.deepcopy(needs)
+    if not isinstance(mind['traits'],dict) or not isinstance(mind['activity_preferences'],dict) or not isinstance(mind['recent_actions'],list):
+        raise ValueError('Invalid activity mind fields')
+    return mind
+
+
+def project_need_quantities(needs,hours,kernel,*,configured=True):
+    """Apply the pinned biological kernel to the same disposable projection."""
+    import copy
+    if hours<0:raise ValueError('Cannot advance physiology backwards')
+    projection={'needs':copy.deepcopy(needs)}
+    kernel(projection,hours)
+    return {k:v for k,v in projection['needs'].items() if k in needs} if configured else projection['needs']
+
+
 def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None,skip_actors=()):
     """Apply the same pinned physiological kernels to individual or shared state.
 
@@ -527,11 +555,8 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
         # Exact physiological inputs share a result regardless of detail mode.
         key=(dump(character['needs']),sleeping,configured,scale)
         if key not in integrated:
-            projection={'needs':json.loads(key[0])}
-            enabled=set(projection['needs']) if configured else None
-            (sleep if sleeping else awake)(projection,ticks/2*scale)
-            if configured:projection['needs']={k:v for k,v in projection['needs'].items() if k in enabled}
-            integrated[key]=dump(projection['needs'])
+            integrated[key]=dump(project_need_quantities(json.loads(key[0]),ticks/2*scale,
+                sleep if sleeping else awake,configured=configured))
         character['needs']=json.loads(integrated[key])
     for actor,raw,state in rows:
         if actor in skips:continue

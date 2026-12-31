@@ -1468,6 +1468,7 @@ def merge_execution_subsets(states):
 def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,sleep_scale=1):
     """Advance independent running activities without erasing execution state."""
     if after<=before:raise ValueError('Execution subset requires a forward frontier')
+    from .characters import project_need_quantities
     result=[]
     for count,state in merge_execution_subsets(states):
         activity=state.get('activity')
@@ -1475,7 +1476,7 @@ def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,slee
             raise ValueError('Activity completion must be processed at its frontier')
         sleeping=bool(activity and activity['kind']=='sleep' and activity['started_tick']<=before)
         hours=(after-before)/2*(sleep_scale if sleeping else awake_scale)
-        state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,sleep if sleeping else awake)[0][1]
+        state['needs']=project_need_quantities(state['needs'],hours,sleep if sleeping else awake)
         result.append((count,state))
     return merge_execution_subsets(result)
 
@@ -1485,11 +1486,9 @@ def advance_physiological_subsets(states,hours,kernel):
     if hours<0:raise ValueError('Cannot advance physiology backwards')
     states=partition_physiology(states,0,lambda needs:None)
     updated=[]
+    from .characters import project_need_quantities
     for count,needs in states:
-        enabled=set(needs)
-        mind={'needs':needs}
-        kernel(mind,hours)
-        updated.append((count,{k:v for k,v in mind['needs'].items() if k in enabled}))
+        updated.append((count,project_need_quantities(needs,hours,kernel)))
     return partition_physiology(updated,0,lambda needs:None)
 
 
@@ -1550,6 +1549,8 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
         identified,identity_tick=load_identified_group_execution(c,cohort)
         if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
         selected,survivors=extract_identified_execution_member(identified,ordinal)
+    if set(selected)-{'needs','mind','activity','completed_instructions'}:
+        raise ValueError('Unsupported counted execution state would be lost during enrolment')
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
@@ -1561,7 +1562,8 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
     # Batch resolution registers all permanent origins during the final roster refresh.
     if deferred_inheritance is None:reconcile_native_identities(c)
     if survivors is not None:store_identified_group_execution(c,cohort,survivors,tick)
-    scheduler.bind_biology(c,actor,model,initial_needs=selected['needs'],aggregate=opening_state is not None)
+    scheduler.bind_biology(c,actor,model,initial_needs=selected['needs'],
+        initial_mind_fields=selected.get('mind'),aggregate=opening_state is not None)
     if deferred_inheritance is None:
         scheduler.refresh_roster(c)
         scheduler.inherit_subset_execution(c,cohort,actor,selected)

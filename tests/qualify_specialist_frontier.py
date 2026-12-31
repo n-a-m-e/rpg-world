@@ -804,6 +804,13 @@ def qualify(sources,opening,destination):
                     evolved=transform_identified_execution_subsets(subsets,
                         lambda count,state:advance_execution_subsets([(count,state)],frontier-2,frontier,
                             scheduler.api.apply_awake_need_drift,scheduler.sleep,awake,recovery))
+                    if model=='wolf':
+                        # Preserve a non-default subjective history through the
+                        # compressed representation and native actor enrolment.
+                        fields={'traits':{'rule_obedience':10},'activity_preferences':{'sleep':70},
+                            'recent_actions':[{'action_type':'sleep','day':day,'hour':tick%48//2,'duration_hours':1}],
+                            'subjective_note':{'source':'firsthand'}}
+                        evolved=[(members,dict(state,mind=fields)) for members,state in evolved]
                     store_identified_group_execution(c,group,evolved,frontier)
                     store_execution_subsets(c,group,[(sum(b-a+1 for a,b in members),state)
                         for members,state in evolved],frontier)
@@ -827,9 +834,17 @@ def qualify(sources,opening,destination):
                         c.execute('rollback to rejected_handoff')
                         c.execute('release rejected_handoff')
                         assert digest(c)==before_state_read
+                    if model=='wolf':
+                        projected=scheduler.select_subset_activity(c,group,selected_state,tick,model,duration,10)
+                        autonomous_kind=projected.get('activity',{}).get('kind','idle')
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
                     assert actor_mind(c,actor)['needs']==selected_state['needs']
+                    if model=='wolf':
+                        from rpg_world.characters import new_activity_mind
+                        assert actor_mind(c,actor)==new_activity_mind(selected_state['needs'],selected_state['mind'])
+                        actual_kind=scheduler.decide(c,actor)['selected']
+                        assert actual_kind==autonomous_kind,(actual_kind,autonomous_kind)
                     surviving_subsets,surviving_tick=load_identified_group_execution(c,group)
                     assert surviving_tick==opening_tick
                     assert surviving_subsets==expected_survivors

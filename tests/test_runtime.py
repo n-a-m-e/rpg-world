@@ -1447,6 +1447,73 @@ class SchedulerMigrationTest(unittest.TestCase):
         self.assertEqual(activity['kind'],'sleep')
         self.assertEqual(phases,['running']*8+['completed'])
 
+    def test_population_mind_and_duration_are_representation_independent(self):
+        from rpg_world.characters import new_activity_mind
+        from rpg_world.population import advance_execution_subsets
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler._activity_score_cache={}
+        scheduler._activity_duration_cache={}
+        fields={'traits':{'rule_obedience':4},'activity_preferences':{'sleep':80},
+            'recent_actions':[{'action_type':'sleep','day':0,'hour':1,'duration_hours':1}],
+            'subjective_note':{'source':'firsthand'}}
+        needs={'fatigue':80}
+        state={'needs':needs,'mind':fields}
+        before=dump(state)
+        def score(mind,world,action):
+            self.assertNotIn('name',mind)
+            self.assertEqual(mind['recent_actions'],fields['recent_actions'])
+            return mind['activity_preferences']['sleep']-190 if action['name']=='sleep' else 0
+        # A preference of 80 alone gives -110 and must lose to idle's -100.
+        # A different preference changes the result without changing storage type.
+        scheduler.score_action=Mock(side_effect=score)
+        scheduler.resolve_action=Mock(return_value={'duration_hours':8})
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
+                create table actors(id integer primary key,name text,actor_type text,status text);
+                insert into actors values(1,'Native name','character','active');
+                create table explore_minds(actor integer primary key,payload text);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(4);
+                create table cohorts(id integer primary key,location_id integer);
+                insert into cohorts values(7,9);
+            """)
+            c.execute('begin')
+            scheduler.define_biology(c,'fixture',capabilities=['sleep'],needs=['fatigue'],
+                initial_needs=needs)
+            scheduler.bind_biology(c,1,'fixture',initial_needs=needs,
+                initial_mind_fields=fields,aggregate=True)
+            self.assertEqual(actor_mind(c,1),new_activity_mind(needs,fields))
+            def choose(mind):
+                scores=scheduler.score_activity_candidates(c,mind,scheduler.basic_activity_candidates(mind['needs']),10)
+                return scheduler.select_activity(c,1,4,dict(needs=needs,scores=scores))[0]
+            self.assertEqual(choose(actor_mind(c,1)),'idle')
+            self.assertEqual(scheduler.select_subset_activity(c,7,state,4,'fixture',1,10),state)
+            self.assertEqual(scheduler.score_action.call_count,2)
+            preferred=dict(state,mind=dict(fields,activity_preferences={'sleep':100}))
+            preferred_native=new_activity_mind(needs,preferred['mind'])
+            persist_actor_mind(c,1,preferred_native)
+            self.assertEqual(choose(actor_mind(c,1)),'sleep')
+            running=scheduler.select_subset_activity(c,7,preferred,4,'fixture',1,10)
+            self.assertEqual(running['activity']['kind'],'sleep')
+            self.assertEqual(running['activity']['due_tick'],20)
+            self.assertEqual(scheduler.waking_duration(c,1,'sleep'),16)
+            self.assertEqual(scheduler.resolve_action.call_count,1)
+            self.assertEqual(scheduler.resolve_action.call_args.args[1]['name'],'character')
+            self.assertEqual(scheduler.score_action.call_count,4)
+            # Both configured representations retain exactly the supported
+            # needs, even if the upstream kernel supplies an additional need.
+            def drift(mind,hours):
+                mind['needs']['fatigue']-=hours*10
+                mind['needs']['unsupported']=50
+            advance_actor_minds(c,1,drift,sleep=drift,sleep_actors=[1],rates={1:(1,1)})
+            advanced=advance_execution_subsets([(250,running)],4,5,drift,drift)
+            self.assertEqual(advanced[0][0],250)
+            self.assertEqual(advanced[0][1]['needs'],actor_mind(c,1)['needs'])
+            self.assertEqual(advanced[0][1]['mind'],preferred['mind'])
+            self.assertEqual(actor_mind(c,1)['recent_actions'],fields['recent_actions'])
+            self.assertEqual(dump(state),before)
+
     def test_population_partition_physiology_equivalence_across_frontiers(self):
         from rpg_world.population import advance_execution_subsets
         def awake(mind,hours):mind['needs']['fatigue']+=4*hours

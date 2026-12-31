@@ -7,6 +7,7 @@ import argparse,contextlib,copy,importlib,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
 from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
+                         new_activity_mind,project_need_quantities,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
@@ -216,9 +217,7 @@ def frontier_physiology_kernels(awake,sleep):
         def apply(character,hours):
             key=(mode,hours,dump(character['needs']))
             if key not in cache:
-                projection={'needs':json.loads(key[2])}
-                kernel(projection,hours)
-                cache[key]=dump(projection['needs'])
+                cache[key]=dump(project_need_quantities(json.loads(key[2]),hours,kernel,configured=False))
             character['needs']=json.loads(cache[key])
         return apply
     return wrap(awake,'awake'),wrap(sleep,'sleep')
@@ -854,7 +853,8 @@ class InstructionOperations:
                         # enrolment never materializes hundreds of duplicate needs.
                         if model not in initial_states:initial_states[model]=intern_needs(c,needs)
                         key=initial_states[model]
-                        c.execute('insert into explore_minds values(?,?)',(actor,dump({'traits':{},'activity_preferences':{},'recent_actions':[]})))
+                        mind=new_activity_mind(needs);mind.pop('needs')
+                        c.execute('insert into explore_minds values(?,?)',(actor,dump(mind)))
                         c.execute("insert into sched_actor_detail values(?,'auto','aggregate',?,?)",(actor,key,tick))
                         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
                     else:self.bind_biology(c,actor,model,initial_needs=needs)
@@ -917,7 +917,7 @@ class InstructionOperations:
         c.executemany('insert into sched_biology_needs values(?,?,?)',[(id,x,(initial_needs or {}).get(x)) for x in active])
         c.executemany('insert into sched_biology_subtypes values(?,?)',[(x,id) for x in sorted(set(native_subtypes))])
 
-    def bind_biology(self,c,actor,model,*,initial_needs=None,aggregate=False):
+    def bind_biology(self,c,actor,model,*,initial_needs=None,initial_mind_fields=None,aggregate=False):
         """Bind a native identity to configurable needs without granting possessions."""
         import math
         if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
@@ -925,18 +925,18 @@ class InstructionOperations:
         if not row(c,'select 1 from sched_biology where id=?',(model,)):raise ValueError('Unknown biology')
         required={x for x, in c.execute('select need from sched_biology_needs where model=? order by need',(model,))}
         if row(c,'select 1 from explore_minds where actor=?',(actor,)):
-            if initial_needs is not None:raise ValueError('Cannot overwrite existing character needs')
+            if initial_needs is not None or initial_mind_fields is not None:raise ValueError('Cannot overwrite existing character mind')
             if set(actor_mind(c,actor)['needs'])!=required:raise ValueError('Existing needs differ from configured biology')
         else:
             if not isinstance(initial_needs,dict) or set(initial_needs)!=required or any(
                     type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values()):
                 raise ValueError('New mind requires explicit bounded initial needs')
-            mind={'traits':{},'activity_preferences':{},'recent_actions':[]}
+            mind=new_activity_mind(initial_needs,initial_mind_fields)
             if aggregate:
                 if detail_record(c,actor) is not None:raise ValueError('Direct aggregate enrolment requires new detail state')
                 key=intern_needs(c,initial_needs)
                 c.execute("insert into sched_actor_detail values(?,'aggregate','aggregate',?,?)",(actor,key,self.clock(c)))
-            else:mind['needs']=initial_needs
+                mind.pop('needs')
             c.execute('insert into explore_minds values(?,?)',(actor,dump(mind)))
         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
         wake_subday_reviews(c,(actor,))
@@ -1538,7 +1538,6 @@ class Scheduler(Loop,InstructionOperations):
     def waking_duration(self,c,actor,kind):
         """Consult the pinned Aevum resolution on disposable character state."""
         mind=actor_mind(c,actor)
-        mind['name']=val(c,'select name from actors where id=?',(actor,))
         scale=1
         if kind=='sleep':
             model=row(c,'select b.sleep_duration_scale from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
@@ -1550,12 +1549,17 @@ class Scheduler(Loop,InstructionOperations):
         request={'action':kind,'action_type':'family_duty' if kind=='family' else kind,
             'action_data':{'satisfies':{'family_responsibility':40}} if kind=='family' else {}}
         world={'day':tick//48,'hour':tick%48//2}
-        key=dump([world,mind,request,scale])
+        # The pinned Aevum resolver uses name only for descriptive output.
+        # Only its duration is retained, so names cannot split equivalent
+        # timing computations or distinguish a counted from a native mind.
+        projection=dict(mind,name='character')
+        scale=float(scale)
+        key=dump([world,projection,request,scale])
         cache=getattr(self,'_activity_duration_cache',None)
         if cache is not None and key in cache:return cache[key]
         with contextlib.redirect_stdout(io.StringIO()):
             # Resolve on a disposable copy; only the duration is projected.
-            result=self.resolve_action(world,json.loads(dump(mind)),request)
+            result=self.resolve_action(world,json.loads(dump(projection)),request)
         duration=result['duration_hours']*2*scale
         if duration<=0 or duration!=int(duration):raise ValueError('Activity duration does not fit the shared clock')
         if cache is not None and len(cache)<4096:cache[key]=int(duration)
@@ -1606,7 +1610,7 @@ class Scheduler(Loop,InstructionOperations):
         """Use the common activity scoring and instruction selection for a subset."""
         if state.get('activity') is not None:return state
         needs=state['needs']
-        mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
+        mind=new_activity_mind(needs,state.get('mind'))
         actions=self.basic_activity_candidates(needs)
         if needs.get('hunger',0)>=FOOD_NEED_GATE:
             actions.extend(self.food_activity_candidates(needs,
