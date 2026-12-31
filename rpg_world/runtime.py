@@ -1637,7 +1637,7 @@ class Scheduler(Loop,InstructionOperations):
 
     def consume_inherited_food(self,c,action,actor,cohort,item,duration):
         """Finish a transferred meal against its original, still-valid grant."""
-        member=row(c,'select 1 from cohort_memberships where cohort_id=? and actor_id=?',(cohort,actor))
+        member=row(c,"select 1 from cohort_memberships where cohort_id=? and actor_id=? and membership_status='member'",(cohort,actor))
         grants=self.collective_food_grants(c,cohort,actor_location(c,actor)) if member else []
         owner=next((owner for granted,owner,quantity in grants if granted==item),None)
         outcome=self.settle_food_possession(c,item,owner,1 if owner is not None else 0)
