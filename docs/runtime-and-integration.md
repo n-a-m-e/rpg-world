@@ -92,6 +92,28 @@ This does not yet eliminate per-tick frontier projections or prove exact
 next-event scheduling for every provider. The scheduler requires its current
 schema (nullable idle review deadline).
 
+## Scheduled map verification
+
+A pending, accepted firsthand-verification objective is a normal character
+activity candidate when the investigator is at the site's parent location and
+PopSim supplies an open round trip. Persist the planned route and its full
+outbound plus inbound duration in the scheduled decision. At settlement,
+recheck the current objective, route and access policy, then reuse the existing
+physical interior movement, Loom challenge, direct observation, Caerness
+evidence, Adventure map and Maxim source-learning pipeline without advancing the
+shared clock again. A changed route invalidates the scheduled intent; blocked
+access and failed challenges do not consume the one-shot instruction. Only a
+confirmed or contradicted result earns the verification receipt and training
+reward; both are actual evidence outcomes, not assumptions about the map.
+Actor-facing outcomes expose the objective, claim, reported and observed
+coordinates and check when available.
+
+This is a scheduled local round trip whose interior movement settles atomically,
+like the existing survey activity; it is not yet a persistent step-by-step
+regional expedition. The routine fixture tests the production lifecycle with
+injected external kernels, while the pinned specialist qualification separately
+checks the actual PopSim route and duration.
+
 ## Explicit verification
 
 To check one day and a feasible meal on a scheduler-only parent:

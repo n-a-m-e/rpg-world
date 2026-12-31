@@ -1013,7 +1013,8 @@ class InstructionOperations:
         # accounts. Expose only the visible action facts, not their full payloads.
         activities=[]
         own_fields=('status','reason','duration','food','food_consumed','possession',
-                    'kin','wages_paid','delivered','contract','order','stock')
+                    'kin','wages_paid','delivered','contract','order','stock',
+                    'objective','claim','reported','actual','check')
         for entry in c.execute("""select a.action,a.kind,a.started_tick,a.due_tick,
                 a.finished_tick,a.status,a.start_location,s.result
                 from sched_activities a join sched_actions s on s.id=a.action
@@ -1319,6 +1320,7 @@ class Scheduler(Loop,InstructionOperations):
         if kind.startswith(('eat:','eat-stock:')):return duration_for('eat')
         if kind in ('idle','market:bid','market:delivery','aid:collect','travel:cancel') or kind.startswith(('work:','social:','news:exchange:')):return 1
         if kind.startswith('survey:'):return 2
+        if kind.startswith('verify:'):return decision['verification_journeys'][kind]['ticks']
         if kind=='meal':return len(decision['meal']['steps'])
         raise ValueError(f'Activity {kind} has not been converted to frontier scheduling')
 
@@ -1376,6 +1378,17 @@ class Scheduler(Loop,InstructionOperations):
         """Native actor adapter for non-basic activity settlement."""
         if kind not in fresh['scores']:
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
+        elif kind.startswith('verify:'):
+            journey=d['verification_journeys'][kind]
+            if fresh['verification_journeys'].get(kind)!=journey or journey['ticks']!=duration:
+                return {'status':'invalidated','reason':'verification journey changed before completion'}
+            previous=getattr(self,'_scheduled_decision',None)
+            self._scheduled_decision=fresh
+            try:
+                outcome=self.retry(c,'scheduler:'+action,kind,dc=d['dc'],advance_clock=False,journey=journey)
+            finally:self._scheduled_decision=previous
+            if outcome['status'] in ('confirmed','contradicted'):
+                self.reward_need(c,actor,'training_drive',40,'train',1)
         elif kind.startswith('survey:'):
             plan=fresh['surveys'][kind]
             outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=False)
@@ -1733,10 +1746,14 @@ class Scheduler(Loop,InstructionOperations):
         threshold=threshold[0] if threshold else 10
         fatigue=ch['needs'].get('fatigue',0)
         from .information import pending_map_objectives
+        verification_journeys={}
         for oid,p,claim in pending_map_objectives(c,actor):
             o=json.loads(p)
-            if loc==val(c,'select parent_location_id from locations where id=?',(o['site'],)):
-                actions.append(dict(name=oid,action_type='train',satisfies={'training_drive':40}))
+            if allowed_activity(c,actor,oid) and loc==val(c,'select parent_location_id from locations where id=?',(o['site'],)):
+                journey=self.verification_journey(c,loc,o['site'])
+                if journey is not None:
+                    verification_journeys[oid]=journey
+                    actions.append(dict(name=oid,action_type='train',satisfies={'training_drive':40}))
         # Discover candidate maps from the actor's own prior room observations, not unseen rooms.
         # Offer at most one unsent map per source–recipient–room; the recipient then decides independently.
         survey={}
@@ -1777,7 +1794,7 @@ class Scheduler(Loop,InstructionOperations):
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
-        return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey))
+        return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey,verification_journeys=verification_journeys))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
     def collective_food_grants(self,c,cohort,location):

@@ -332,6 +332,148 @@ class SharedOperationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Not a challenge'):
             mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
 
+class ScheduledVerificationTests(unittest.TestCase):
+    def fixture(self,c,reported):
+        from rpg_world.environment import SCHEMA as EXPLORATION_SCHEMA
+        c.executescript("""
+            create table locations(id integer primary key,parent_location_id integer);
+            insert into locations values(10,null),(20,10);
+            create table actors(id integer primary key,name text,actor_type text,status text,current_location_id integer);
+            insert into actors values(1,'Witness','character','active',10),(2,'Investigator','character','active',10);
+            create table information_claims(id integer primary key);
+            insert into information_claims values(1);
+            create table actor_beliefs(actor_id integer,claim_id integer,stance text);
+            insert into actor_beliefs values(2,1,'accepts');
+            create table claim_evidence(id integer primary key,claim integer,source integer,polarity text);
+            create table decisions(id integer primary key,day integer,actor_id integer,action_type text,status text,target_goal_id integer);
+            create table travel_plans(id integer primary key,subject_kind text,subject_id integer,status text);
+            create table goals(id integer primary key);
+            create table cohorts(id integer primary key);
+            create table civilian_enterprises(id integer primary key);
+            create table market_goods(id integer primary key);
+            create table possessions(id integer primary key);
+        """+EXPLORATION_SCHEMA+runtime.SCHEMA)
+        route={'road':{'from':'10','to':'20','metres':2100,'open':True}}
+        c.execute("insert into explore_clock values(1,48)")
+        c.execute("insert into explore_sites values(20,'fixture','{}',?)",(dump(route),))
+        c.execute("insert into explore_rooms values(20,0,'{}')")
+        c.execute("insert into explore_runs values('report-run',1,2,20,'{}',48,'{}')")
+        c.execute("insert into explore_maps values('map','report-run',1,20,0,'firsthand','[0,0]',100,null)")
+        c.execute("insert into explore_reports values('report','report-run','map',1,2,1,'{\"confidence\":80}')")
+        objective={'site':20,'room':0,'claim':1,'coords':reported,'report':'report'}
+        c.execute("insert into explore_objectives values('verify:map','report-run','map',2,1,'pending',?)",(dump(objective),))
+        c.execute("insert into explore_minds values(2,?)",(dump({'needs':{'hunger':0,'fatigue':0,'training_drive':90},'traits':{},'activity_preferences':{},'recent_actions':[]}),))
+        c.execute('insert into sched_roster values(2,48)')
+        c.execute("""insert into sched_instructions
+            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick)
+            values('request',2,'verify:map','once',100,48,48,70)""")
+        c.commit()
+        # Inject only optional upstream kernels and calibrated local evidence.
+        # The candidate, activity, verification, observation and receipt
+        # implementation below is the production path.
+        s=runtime.Scheduler.__new__(runtime.Scheduler)
+        def travel(routes,origin,dest):
+            road=routes['road']
+            return ((road['metres']+1999)//2000,['road']) if road['open'] else None
+        def move(db,kind,actor,location):
+            self.assertEqual(kind,'actor')
+            db.execute('update actors set current_location_id=? where id=?',(location,actor))
+        def publish(db,claim,evidence,actor,observation):
+            self.assertEqual(val(db,'select current_location_id from actors where id=?',(actor,)),20)
+            eid=db.execute('insert into claim_evidence(claim,source,polarity) values(?,?,?)',
+                (claim,actor,evidence['polarity'])).lastrowid
+            return eid,N(as_dict=lambda:{'stance':'accepts' if evidence['polarity']=='supports' else 'rejects'})
+        s.api=N(travel=travel,ecology=N(_move_subject=move),split=lambda *args:([],[]))
+        s.sim=N(current_day=lambda db:1)
+        s.enable_exploration=Mock()
+        s.advance=Mock(side_effect=AssertionError('Verification advanced the shared clock'))
+        s.partners=Mock(return_value=[])
+        s.meal_view=Mock(return_value=None)
+        s.score_action=Mock(return_value=100)
+        s.layout=Mock(return_value={'rooms':[dict(x=0,y=0,w=2,h=1)]})
+        s.mask=Mock(return_value=(None,[]))
+        s.find_room=Mock(return_value=[(0,0),(1,0)])
+        s.path=Mock(return_value=[(1,0),(0,0)])
+        s.memory=Mock(return_value=.8)
+        s.map=Mock(return_value=('verified-map',[0,0]))
+        s.publish_evidence=publish
+        s.reward_need=Mock()
+        return s,route
+
+    def schedule(self,c,s):
+        s.schedule_frontier_actor(c,48,2,True,set())
+        saved=c.execute('select action,kind,started_tick,due_tick,status from sched_activities').fetchone()
+        self.assertEqual(tuple(saved),('frontier:48:2','verify:map',48,52,'running'))
+        self.assertEqual(val(c,'select consumed_action from sched_instructions'),None)
+        return saved[0]
+
+    def settle(self,c,s,action,now):
+        c.execute('update explore_clock set tick=?',(now,))
+        s.settle_frontier_actor(c,(action,2,'verify:map',48,52,10,10,1,0),now)
+
+    def test_verification_uses_existing_evidence_pipeline_and_consumes_only_after_completion(self):
+        for expected,reported in (('confirmed',[0,0]),('contradicted',[9,9])):
+            with self.subTest(expected=expected),connect(':memory:') as c:
+                s,route=self.fixture(c,reported)
+                original=digest(c)
+                outcomes=[]
+                for replay in range(2):
+                    c.execute('begin immediate')
+                    action=self.schedule(c,s)
+                    self.settle(c,s,action,51)
+                    self.assertEqual(val(c,'select count(*) from claim_evidence'),0)
+                    self.assertEqual(val(c,'select result from sched_actions'),None)
+                    with patch('rpg_world.characters.capacity_check',return_value={'degree':'success','roll':19}):
+                        self.settle(c,s,action,52)
+                    s.advance.assert_not_called()
+                    self.assertEqual(s.clock(c),52)
+                    self.assertEqual(val(c,'select status from explore_objectives'),expected)
+                    self.assertEqual(val(c,'select count(*) from claim_evidence'),1)
+                    self.assertEqual(val(c,'select count(*) from explore_learning'),1)
+                    self.assertEqual(val(c,'select current_location_id from actors where id=2'),10)
+                    self.assertEqual(val(c,'select count(*) from explore_position'),0)
+                    self.assertEqual(val(c,'select consumed_action from sched_instructions'),action)
+                    receipt=s.outcomes(c,2)['activities'][0]['outcome']
+                    self.assertEqual((receipt['status'],receipt['actual'],receipt['reported']),(expected,[0,0],reported))
+                    outcomes.append(digest(c))
+                    c.rollback()
+                    self.assertEqual(digest(c),original)
+                self.assertEqual(outcomes[0],outcomes[1])
+
+    def test_changed_route_blocked_access_and_failed_check_do_not_consume_instruction(self):
+        for failure in ('route','access','challenge'):
+            with self.subTest(failure=failure),connect(':memory:') as c:
+                s,route=self.fixture(c,[0,0])
+                c.execute('begin immediate')
+                action=self.schedule(c,s)
+                if failure=='route':
+                    route['road']['metres']=4100
+                    c.execute('update explore_sites set route=?',(dump(route),))
+                elif failure=='access':s.find_room.return_value=None
+                with patch('rpg_world.characters.capacity_check',return_value={'degree':'failure','roll':1}):
+                    self.settle(c,s,action,52)
+                s.advance.assert_not_called()
+                s.reward_need.assert_not_called()
+                self.assertEqual(s.clock(c),52)
+                self.assertEqual(val(c,'select status from explore_objectives'),'pending')
+                self.assertIsNone(val(c,'select consumed_action from sched_instructions'))
+                self.assertEqual(val(c,'select count(*) from claim_evidence'),0)
+                self.assertEqual(val(c,'select count(*) from explore_learning'),0)
+                self.assertEqual(val(c,'select current_location_id from actors where id=2'),10)
+                self.assertEqual(val(c,'select count(*) from explore_position'),0)
+                outcome=json.loads(val(c,'select result from sched_actions'))['outcome']
+                self.assertEqual(outcome['status'],{'route':'invalidated','access':'access_blocked','challenge':'challenge_failed'}[failure])
+                self.assertEqual(val(c,'select count(*) from explore_checks'),int(failure=='challenge'))
+                c.rollback()
+
+    def test_no_open_route_means_no_verification_candidate(self):
+        with connect(':memory:') as c:
+            s,route=self.fixture(c,[0,0])
+            route['road']['open']=False
+            c.execute('update explore_sites set route=?',(dump(route),))
+            self.assertNotIn('verify:map',s.decide(c,2)['scores'])
+
+
 class CanonicalRuntimeOperations(unittest.TestCase):
     def test_idle_event_wait_is_conservative_and_food_access_wakes_only_hungry_waiters(self):
         with connect(':memory:') as c:

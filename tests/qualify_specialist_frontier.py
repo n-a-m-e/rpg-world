@@ -226,6 +226,20 @@ def qualify(sources,opening,destination):
         assert val(c,'select count(*) from sched_roster')==0
         assert val(c,'select count(*) from sched_accounts')==0
         assert val(c,'select count(*) from explore_sites')==0
+        # Real pinned PopSim, without optional interior-navigation providers.
+        # The temporary route is explicit test data, not manufactured travel.
+        site,parent=row(c,'select id,parent_location_id from locations where parent_location_id is not null order by id limit 1')
+        c.execute('savepoint verify_journey')
+        route={'qualification-road':{'from':str(parent),'to':str(site),'metres':2100,'open':True}}
+        c.execute("insert into explore_sites values(?,'qualification','{}',?)",(site,dump(route)))
+        journey=scheduler.verification_journey(c,parent,site)
+        assert journey=={'outbound':[2,['qualification-road']],'inbound':[2,['qualification-road']],'ticks':4},journey
+        route['qualification-road']['open']=False
+        c.execute('update explore_sites set route=? where site=?',(dump(route),site))
+        assert scheduler.verification_journey(c,parent,site) is None
+        c.execute('rollback to verify_journey')
+        c.execute('release verify_journey')
+        print('PASS actual pinned PopSim verification round-trip duration and closed-route rejection',flush=True)
         day=simulation.current_day(c);tick=day*48+16
         for _ in range(16):
             c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()

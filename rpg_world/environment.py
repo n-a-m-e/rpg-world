@@ -274,7 +274,22 @@ class Loop:
         if defer:return finish('objective_created',objective=oid,claim=claim,source=source,recipient=recipient,report=rid)
         return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
 
-    def verify_objective(self,c,run,source,recipient,site,oid,dc,close,rest,stage,finish):
+    def verification_journey(self,c,parent,site):
+        """Plan the local round trip using the pinned PopSim route kernel."""
+        saved=row(c,'select route from explore_sites where site=?',(site,))
+        if saved is None:return None
+        travel=getattr(self.api,'travel',None)
+        if travel is None:
+            from popsim.planning import travel
+        routes=json.loads(saved[0])
+        outbound=travel(routes,str(parent),str(site))
+        inbound=travel(routes,str(site),str(parent))
+        if not outbound or not inbound:return None
+        if any(type(trip[0]) is not int or trip[0]<=0 for trip in (outbound,inbound)):
+            raise ValueError('Verification journey requires positive whole ticks')
+        return dict(outbound=list(outbound),inbound=list(inbound),ticks=outbound[0]+inbound[0])
+
+    def verify_objective(self,c,run,source,recipient,site,oid,dc,close,rest,stage,finish,*,advance_clock=True,journey=None):
         obj=row(c,'select actor,claim,status,payload from explore_objectives where id=?',(oid,))
         if obj is None or obj[0]!=recipient or obj[2]!='pending':
             raise ValueError('Expected pending objective for this investigator')
@@ -303,11 +318,13 @@ class Loop:
         stage('Aevum: activity selection',dict(selected=selected,scores=scores))
         if selected!=oid:return finish('deferred',objective=oid,selected=selected)
         # PopSim only receives known settlement edges, not the hidden tile grid.
-        routes=data(c,'select route from explore_sites where site=?',(site,))
-        trip=self.api.travel(routes,str(parent),str(site));return_trip=self.api.travel(routes,str(site),str(parent))
+        current_journey=self.verification_journey(c,parent,site)
+        if current_journey is None:return finish('no_known_route',objective=oid)
+        if not advance_clock and current_journey!=journey:
+            return finish('invalidated',objective=oid,reason='verification route changed before settlement')
+        trip,return_trip=current_journey['outbound'],current_journey['inbound']
         stage('PopSim: known-route journey',dict(outbound=trip,inbound=return_trip))
-        if not trip or not return_trip:return finish('no_known_route',objective=oid)
-        self.advance(c,trip[0])
+        if advance_clock:self.advance(c,trip[0])
         # The policy can change after planning. Test-only intervention is provisional, restored before leaving.
         old_policy=val(c,'select policy from explore_sites where site=?',(site,))
         if close:c.execute('update explore_sites set policy=? where site=?',(dump(dict(owner=source,hours=[0,1])),site))
@@ -317,7 +334,8 @@ class Loop:
         stage('BAKERRRR: revalidate investigator access',permissions2)
         path2=self.find_room(mask2,layout,target)
         if not path2:
-            self.advance(c,return_trip[0]);return finish('access_blocked',objective=oid)
+            if advance_clock:self.advance(c,return_trip[0])
+            return finish('access_blocked',objective=oid)
         back2=self.path(mask2,path2[-1],path2[0]);assert back2
         self.api.ecology._move_subject(c,'actor',recipient,site);self.move(c,recipient,site,path2);stage('Brileta/Caerness: investigator movement',dict(path=path2,site=site,return_path=back2))
         assert actor_location(c,recipient)==site
@@ -336,12 +354,16 @@ class Loop:
             c.execute('insert into explore_maps values(?,?,?,?,?,?,?,?,?)',(m2,run,recipient,site,target,'firsthand_verified',dump(coords2),100,rid))
             v=self.memory(c,recipient,source,correct)
             c.execute('insert into explore_learning values(?,?,?,?,?,?,?)',(run,recipient,source,oid,v,int(correct),eid));stage('Maxim: source reliability feedback',dict(previous=prev,value=v,correct=correct))
-        leave_interior(self,c,recipient,site,parent,back2,return_trip[0])
+        leave_interior(self,c,recipient,site,parent,back2,return_trip[0] if advance_clock else 0)
         if not passed:return finish('challenge_failed',objective=oid,check=ck)
         return finish('confirmed' if correct else 'contradicted',objective=oid,claim=claim,reported=coords,actual=actual,belief=br2,source_value=v,previous_source_value=prev,report_confidence=confidence,check=ck)
 
-    def retry(self,c,run,oid,dc=12,close=False,rest=False):
+    def retry(self,c,run,oid,dc=12,close=False,rest=False,*,advance_clock=True,journey=None):
         req=dict(retry=oid,dc=dc,close=close,rest=rest)
+        if not advance_clock:
+            if journey is None or getattr(self,'_scheduled_decision',None) is None:
+                raise ValueError('Clock-free verification requires a scheduled journey and decision')
+            req.update(advance_clock=False,journey=journey)
         old=row(c,'select request,result from explore_runs where id=?',(run,))
         if old:
             if old[0]!=dump(req):raise ValueError('Run identity reused with different parameters')
@@ -352,7 +374,8 @@ class Loop:
         source,recipient,site=original;tick=self.clock(c)
         stage,finish=exploration_trace(c,run,source,recipient,site,req,tick,self.clock)
         stage('Resume persisted objective',{'objective':oid})
-        return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish)
+        return self.verify_objective(c,run,source,recipient,site,oid,dc,close,rest,stage,finish,
+            advance_clock=advance_clock,journey=journey)
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--sources',required=True);p.add_argument('--db',required=True);sp=p.add_subparsers(dest='cmd',required=True)
