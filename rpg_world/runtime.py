@@ -1365,8 +1365,6 @@ class Scheduler(Loop,InstructionOperations):
 
     def schedule_activity_frontier(self,c,tick):
         collective=self.collective_activity_participants(c)
-        for participant in collective:
-            self.schedule_subset_activities(c,participant[0],tick,*participant[1:])
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
@@ -1395,8 +1393,11 @@ class Scheduler(Loop,InstructionOperations):
         # Use the same permanent identity ordering as activity settlement.
         identities=dict((actor,(origin,partition,uid)) for actor,origin,partition,uid in c.execute(
             'select actor,origin,partition_id,uid from sched_native_identities')) if schema_installed(c,'sched_native_identities') else {}
-        for actor, in sorted(free,key=lambda entry:identities.get(entry[0],('native',0,entry[0]))):
-            self.schedule_frontier_actor(c,tick,actor,universal)
+        participants=[(identities.get(actor,('native',0,actor)), 'actor', actor) for actor, in free]
+        participants.extend((('cohort',p[0],0),'subset',p) for p in collective)
+        for _,kind,participant in sorted(participants,key=lambda entry:entry[0]):
+            if kind=='actor':self.schedule_frontier_actor(c,tick,participant,universal)
+            else:self.schedule_subset_activities(c,participant[0],tick,*participant[1:])
 
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
