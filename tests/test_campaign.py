@@ -260,7 +260,7 @@ def unified_fixture(c):
     create table actors(id integer primary key,current_location_id,status text not null default 'active',actor_type text not null default 'character');insert into actors(id,current_location_id) values(142,7),(645,7);
     create table player_state(id integer primary key,player_actor_id integer,current_location_id integer);
     insert into player_state values(1,142,7);
-    create table simulation_profiles(actor_id integer primary key,next_review_day integer not null,last_review_day integer not null,wake_threshold integer not null default 3);
+    create table simulation_profiles(actor_id integer primary key,next_review_day integer not null,last_review_day integer not null,wake_threshold integer not null default 3,cadence_days integer not null default 30);
     insert into simulation_profiles(actor_id,next_review_day,last_review_day) values(142,30,3),(645,30,3);
     create table explore_clock(id integer primary key check(id=1),tick integer not null);insert into explore_clock values(1,144);
     create table explore_position(actor integer primary key);
@@ -298,7 +298,8 @@ def unified_fixture(c):
         raise AssertionError('Clock fixture has no due native reviews or events')
     scheduler.sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],advance_connection=advance_native,
                     decide_actor=unexpected_review,_wake_actor_if_needed=unexpected_review,
-                    build_default_process_registry=unexpected_review,_resolve_background_process=unexpected_review,_REGISTRY_BLOCK_A=())
+                    build_default_process_registry=unexpected_review,_resolve_background_process=unexpected_review,
+                    process_role_experience_review=unexpected_review,_REGISTRY_BLOCK_A=())
     def awake(character,hours):
         character['needs']['hunger']+=hours
     scheduler.api=N(NAc=Memory,apply_awake_need_drift=awake)

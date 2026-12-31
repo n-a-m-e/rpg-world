@@ -8,7 +8,8 @@ import doltlite
 import sqlite3
 import sys
 from pathlib import Path
-from rpg_world.runtime import SCHEMA,Scheduler,release_native_camera,advance_native_with_instructions,within_location,enforce_stay_constraints
+from unittest.mock import patch
+from rpg_world.runtime import SCHEMA,Scheduler,release_native_camera,advance_native_with_instructions,within_location,enforce_stay_constraints,synchronize_native_role_reviews
 from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val
 from engine import simulation,ecology
 
@@ -119,10 +120,24 @@ def qualify(source,destination):
                 values(?,'qualification','qualification',30,0,1000,?)""",(actor,last)).lastrowid
         due=add_process(waiting,day-9)
         early=add_process(reviewed,day)
+        # A role-experience deadline is stored separately from both the next
+        # actor review and background process row. Observe the actual pinned
+        # resolver calls, delegating all role eligibility and effects upstream.
+        synchronize_native_role_reviews(c,day)
+        c.execute('update sched_native_role_reviews set last_resolved_day=? where actor=?',(day-9,waiting))
         background_initial=commit_world_tick(c)
         def background_step():
             c.execute('begin immediate')
-            advance_native_with_instructions(simulation,c,day+1)
+            role_calls=[]
+            native_role_review=simulation.process_role_experience_review
+            def observe_role(db,actor,elapsed,*,event_logger):
+                if actor in (waiting,reviewed):role_calls.append((actor,elapsed))
+                return native_role_review(db,actor,elapsed,event_logger=event_logger)
+            with patch.object(simulation,'process_role_experience_review',new=observe_role):
+                advance_native_with_instructions(simulation,c,day+1)
+            assert role_calls==[(waiting,10)],role_calls
+            assert val(c,'select last_resolved_day from sched_native_role_reviews where actor=?',(waiting,))==day+1
+            assert val(c,'select last_resolved_day from sched_native_role_reviews where actor=?',(reviewed,))==day
             c.execute('update explore_clock set tick=?',(tick+48,))
             assert val(c,'select last_review_day from simulation_profiles where actor_id=?',(waiting,))==day
             assert val(c,'select last_review_day from simulation_profiles where actor_id=?',(reviewed,))==day+1
@@ -134,7 +149,7 @@ def qualify(source,destination):
         background_result=background_step()
         assert branch_world_tick(c,background_initial,'background_replay')==tick
         assert background_step()==background_result
-        print('PASS independent native background deadlines, no early resolution, and exact replay',background_result)
+        print('PASS independent native background and role deadlines, exact elapsed role exposure, and exact replay',background_result)
 
 
 

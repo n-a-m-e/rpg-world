@@ -365,6 +365,54 @@ class CanonicalRuntimeOperations(unittest.TestCase):
             c.rollback()
             self.assertEqual(digest(c),before)
 
+    def test_native_role_clock_ignores_decision_wakeups_and_uses_elapsed_days(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table actors(id integer primary key,status text);
+                insert into actors values(1,'active'),(2,'active'),(3,'dead'),(4,'active');
+                create table simulation_profiles(actor_id integer primary key,cadence_days integer,next_review_day integer);
+                insert into simulation_profiles values(1,5,90),(2,10,6),(3,1,6),(4,3,100);
+                create table sched_native_role_reviews(actor integer primary key references actors(id),last_resolved_day integer not null);
+            """)
+            runtime.synchronize_native_role_reviews(c,3)
+            self.assertEqual([tuple(r) for r in c.execute('select * from sched_native_role_reviews order by actor')],
+                [(1,3),(2,3),(4,3)])
+            c.execute('update sched_native_role_reviews set last_resolved_day=1 where actor=1')
+            c.commit()
+            before=digest(c);resolved=[];logger=object()
+            def resolve(db,actor,elapsed,*,event_logger):
+                self.assertIs(db,c);self.assertIs(event_logger,logger)
+                resolved.append((actor,elapsed))
+            c.execute('begin immediate')
+            self.assertIsNone(runtime.next_native_role_day(c,3,5))
+            self.assertEqual(runtime.next_native_role_day(c,3,20),6)
+            c.execute('update simulation_profiles set next_review_day=4 where actor=2')
+            runtime.synchronize_native_role_reviews(c,4)
+            self.assertEqual(runtime.resolve_due_native_roles(c,4,resolve,logger),{'resolved':0})
+            self.assertEqual(runtime.resolve_due_native_roles(c,7,resolve,logger),{'resolved':2})
+            self.assertEqual(resolved,[(1,6),(4,4)])
+            self.assertEqual(runtime.resolve_due_native_roles(c,7,resolve,logger),{'resolved':0})
+            self.assertEqual(runtime.next_native_role_day(c,7,20),10)
+            self.assertEqual([tuple(r) for r in c.execute('select * from sched_native_role_reviews order by actor')],
+                [(1,7),(2,3),(4,7)])
+            c.execute("update actors set status='dead' where id=2")
+            runtime.synchronize_native_role_reviews(c,8)
+            self.assertIsNone(c.execute('select actor from sched_native_role_reviews where actor=2').fetchone())
+            c.execute("update actors set status='active' where id=2")
+            runtime.synchronize_native_role_reviews(c,9)
+            self.assertEqual(c.execute('select last_resolved_day from sched_native_role_reviews where actor=2').fetchone()[0],9)
+            c.rollback()
+            self.assertEqual(digest(c),before)
+            c.execute('begin immediate')
+            def fail(db,actor,elapsed,*,event_logger):
+                db.execute('update simulation_profiles set next_review_day=1000 where actor=?',(actor,))
+                raise RuntimeError('native resolver failed')
+            with self.assertRaisesRegex(RuntimeError,'native resolver failed'):
+                runtime.resolve_due_native_roles(c,7,fail,logger)
+            self.assertEqual(c.execute('select last_resolved_day from sched_native_role_reviews where actor=1').fetchone()[0],1)
+            c.rollback()
+            self.assertEqual(digest(c),before)
+
     def test_native_camera_release_preserves_autonomous_character_identity(self):
         with connect(':memory:') as c:
             c.executescript("""

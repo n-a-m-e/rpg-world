@@ -26,6 +26,9 @@ create table if not exists sched_actor_biology(
     actor integer primary key references actors(id), model text not null references sched_biology(id));
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
 create table if not exists sched_reconsider(actor integer primary key references actors(id),due_tick integer not null);
+create table if not exists sched_native_role_reviews(
+    actor integer primary key references actors(id) on delete cascade,
+    last_resolved_day integer not null);
 create table if not exists sched_config(id integer primary key check(id=1),next_actor integer references actors(id),parent_checksum text not null);
 create table if not exists sched_accounts(actor integer primary key references actors(id),enterprise integer unique references civilian_enterprises(id),food_good integer references market_goods(id));
 create table if not exists sched_actions(id text primary key,actor integer references actors(id),tick_before integer,decision text not null,result text);
@@ -381,29 +384,69 @@ def resolve_due_native_background(c,day,resolve):
     return {'resolved':len(due)}
 
 
+_NATIVE_ROLE_PROFILES = """from simulation_profiles p join actors a on a.id=p.actor_id
+    where a.status='active'"""
+_NATIVE_ROLE_DEADLINES = """from sched_native_role_reviews r
+    join simulation_profiles p on p.actor_id=r.actor
+    join actors a on a.id=r.actor where a.status='active'"""
+
+
+def synchronize_native_role_reviews(c,day):
+    """Establish a review cursor at enrolment, not at a decision wakeup.
+
+    A newly enrolled or reactivated actor has no retroactive role exposure
+    before this frontier. Native profiles remain the source of cadence.
+    """
+    c.execute("delete from sched_native_role_reviews where not exists(select 1 "+
+        _NATIVE_ROLE_PROFILES+" and p.actor_id=sched_native_role_reviews.actor)")
+    c.execute("insert into sched_native_role_reviews select p.actor_id,? "+
+        _NATIVE_ROLE_PROFILES+" and not exists(select 1 from sched_native_role_reviews r where r.actor=p.actor_id) order by p.actor_id",(day,))
+
+
+def next_native_role_day(c,after_day,end_day):
+    due=val(c,"select min(max(r.last_resolved_day+p.cadence_days,?)) "+
+        _NATIVE_ROLE_DEADLINES+" and r.last_resolved_day+p.cadence_days<=?",(after_day+1,end_day))
+    return due if due is not None and due<=end_day else None
+
+
+def resolve_due_native_roles(c,day,resolve,event_logger):
+    """Pass precisely elapsed days to the unchanged native role resolver."""
+    due=c.execute("select r.actor,r.last_resolved_day "+_NATIVE_ROLE_DEADLINES+
+        " and r.last_resolved_day+p.cadence_days<=? order by r.last_resolved_day+p.cadence_days,r.actor",(day,)).fetchall()
+    for actor,last in due:
+        resolve(c,actor,day-last,event_logger=event_logger)
+        c.execute('update sched_native_role_reviews set last_resolved_day=? where actor=?',(day,actor))
+    return {'resolved':len(due)}
+
+
 @contextlib.contextmanager
 def native_background_registry(simulation):
     """Extend the pinned native registry without copying its scheduler or resolver."""
     build=simulation.build_default_process_registry
     resolve=simulation._resolve_background_process
-    key='actor_background'
+    role_review=simulation.process_role_experience_review
+    key='actor_background'; role_key='actor_role_experience'
     def build_registry(*args,**kwargs):
         from engine.process_registry import ProcessSpec
         registry=build(*args,**kwargs)
         registry.register(ProcessSpec(key,next_native_background_day,
             lambda c,day:resolve_due_native_background(c,day,resolve),needs_event_logger=False))
+        registry.register(ProcessSpec(role_key,next_native_role_day,
+            lambda c,day,*,event_logger:resolve_due_native_roles(c,day,role_review,event_logger)))
         return registry
     # Resolve once at the first domain-process slot, never as a side effect
     # of a review. Cadence comes from the configured native profile, not wakeups.
     with patch.object(simulation,'build_default_process_registry',new=build_registry), \
-         patch.object(simulation,'_REGISTRY_BLOCK_A',new=(key,)+simulation._REGISTRY_BLOCK_A), \
-         patch.object(simulation,'_resolve_background_process',new=lambda *args:None):
+         patch.object(simulation,'_REGISTRY_BLOCK_A',new=(key,role_key)+simulation._REGISTRY_BLOCK_A), \
+         patch.object(simulation,'_resolve_background_process',new=lambda *args:None), \
+         patch.object(simulation,'process_role_experience_review',new=lambda *args,**kwargs:0):
         yield
 
 
 def advance_native_with_instructions(simulation,c,day):
     """Scope the selector to one native call, preserving the original on failure."""
     release_native_camera(c)
+    synchronize_native_role_reviews(c,simulation.current_day(c))
     synchronize_native_goals(c,day*48)
     # Wake native reviews for actionable external instructions. Preserve native
     # background-process deadlines rather than imposing a universal polling rate.
@@ -1110,7 +1153,7 @@ class Scheduler(Loop,InstructionOperations):
         self.sleep=apply_sleep_need_recovery;self.resolve_action=resolve_self_directed_action;self.recent=record_recent_action;self.note=note_perception
     def install(self,c):
         if schema_installed(c,'sched_config'):
-            if not row(c,"select 1 from sched_biology where id='native/unknown'"):
+            if not schema_installed(c,'sched_native_role_reviews') or not row(c,"select 1 from sched_biology where id='native/unknown'"):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
             self.check(c);return
         def verify_parent(c):
@@ -1126,6 +1169,7 @@ class Scheduler(Loop,InstructionOperations):
         release_native_camera(c)
         from .population import reconcile_population
         reconcile_population(c,self.sim.current_day(c),initial=True)
+        synchronize_native_role_reviews(c,self.sim.current_day(c))
         self.install_default_biologies(c)
         self.refresh_roster(c)
         c.execute('insert into sched_config select 1,min(actor),? from sched_roster',(parent,))

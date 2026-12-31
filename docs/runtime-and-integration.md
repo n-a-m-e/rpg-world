@@ -54,8 +54,18 @@ random draws and event logging. At a common checkpoint the independent
 background process slot follows actor reviews and precedes the other domain
 processes. Early decision wakeups therefore do not resolve background work a
 second time. This uses the configured native profile cadence (not temporary
-tier promotion); native role-experience processing still runs inside actor
-reviews and is not yet independently scheduled.
+tier promotion).
+
+Role experience uses the same registry, with a separate persisted
+`sched_native_role_reviews.last_resolved_day` cursor per enrolled native
+profile. The cursor starts at the current native day on enrolment rather than
+inventing past exposure. An actor decision never resets the cursor. At the
+role deadline the original Caerness role resolver receives the actual elapsed
+days, then the cursor advances in the same transaction. Role resolution
+follows background resolution and precedes the other registered domains.
+The upstream role eligibility rules (including its dormant-tier restriction)
+and configured profile cadences remain unchanged; this is not yet a proof of
+tier-independent role outcomes.
 
 ## Explicit verification
 
