@@ -1028,6 +1028,29 @@ def load_identified_group_execution(c,cohort):
     return subsets,next(iter(ticks),None)
 
 
+def execution_participants(c):
+    """Read enrolled individual and counted cohort owners without resolving actors.
+
+    Membership intervals are permanent UIDs within an origin and partition.
+    Native background reservoirs not yet enrolled are deliberately not included.
+    """
+    participants=[]
+    for actor,origin,partition,uid in c.execute("""select i.actor,i.origin,i.partition_id,i.uid
+        from sched_native_identities i join sched_roster r on r.actor=i.actor
+        join actors a on a.id=i.actor
+        where a.status not in ('dead','deceased','historical')
+        and not exists(select 1 from sched_group_identities g where g.actor=i.actor
+            and g.retired=0 and g.execution_owner='counted')
+        order by i.origin,i.partition_id,i.uid"""):
+        participants.append((origin,partition,((uid,uid),),actor))
+    for cohort, in c.execute("""select distinct cohort from sched_group_execution_membership
+        order by cohort"""):
+        subsets,_=load_identified_group_execution(c,cohort)
+        for intervals,_ in subsets:
+            participants.append(('cohort',cohort,tuple(intervals),None))
+    return sorted(participants,key=lambda p:p[:3])
+
+
 def merge_identified_execution_subsets(subsets):
     """Canonical execution equivalence with exact UID membership in one partition."""
     merged={};all_intervals=[]
