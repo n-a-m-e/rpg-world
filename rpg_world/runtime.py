@@ -921,6 +921,20 @@ class Scheduler(Loop,InstructionOperations):
     def set_group_detail(self,c,cohort,ordinal,policy):
         return self._set_resolved_detail(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),policy)
 
+    def materialise_group_member(self,c,cohort,ordinal):
+        """Expose a permanent cohort identity in detailed representation."""
+        return self.set_group_detail(c,cohort,ordinal,'detailed')
+
+    def dematerialise_group_member(self,c,cohort,ordinal):
+        """Compress an already exposed identity without discarding native state."""
+        if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
+        identity=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
+        if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
+        if identity['actor'] is None:
+            return {'cohort':cohort,'uid':ordinal,'mode':'aggregate','actor':None}
+        result=self.set_detail(c,identity['actor'],'aggregate')
+        return dict(result)|{'cohort':cohort,'uid':ordinal,'actor':identity['actor']}
+
     def resolve_instruction_member(self,c,cohort,ordinal):
         actor=resolve_group_member(self,c,cohort,ordinal)
         self.refresh_collective_instructions(c)
