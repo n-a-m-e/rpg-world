@@ -74,6 +74,20 @@ def reconcile_population(c,day,*,initial=False):
     for partition, in partitions:reconcile_partition(c,partition,day,advance_due=not initial)
 
 
+def reconcile_native_identities(c):
+    """Register native actors at the transaction frontier, preserving origin links."""
+    if not schema_installed(c,'sched_native_identities'):return
+    background=schema_installed(c,'background_population_identity_links')
+    for actor, in c.execute("""select id from actors where actor_type='character'
+        and not exists(select 1 from sched_native_identities i where i.actor=actors.id)
+        order by id""").fetchall():
+        links=c.execute('select partition_id,local_uid from background_population_identity_links where actor_id=? order by partition_id,local_uid',(actor,)).fetchall() if background else []
+        group=c.execute('select cohort,uid from sched_group_identities where actor=?',(actor,)).fetchall()
+        if len(links)+len(group)>1:raise ValueError('Actor has multiple permanent origins')
+        origin,partition,uid=('background',*links[0]) if links else (('cohort',*group[0]) if group else ('native',0,actor))
+        c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
+
+
 def resolve_background(c,partition,uid,*,reason):
     """Resolve an exact, pre-existing native person; no population increment.
 
@@ -129,6 +143,7 @@ def resolve_background(c,partition,uid,*,reason):
     duplicates=val(c,'select count(*) from background_population_identity_links where actor_id=?',(actor,))
     if duplicates!=1:raise ValueError('Native actor has multiple background identities')
     reconcile_partition(c,partition,day)
+    reconcile_native_identities(c)
     return actor
 
 
@@ -156,6 +171,12 @@ create table if not exists sched_group_identities(
     actor integer unique references actors(id),
     retired integer not null default 0 check(retired in (0,1)),
     primary key(cohort,uid));
+create table if not exists sched_native_identities(
+    actor integer primary key references actors(id),
+    origin text not null check(origin in ('native','background','cohort')),
+    partition_id integer not null,
+    uid integer not null check(uid>0),
+    unique(origin,partition_id,uid));
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
@@ -546,6 +567,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
     c.execute('update sched_group_identities set actor=? where cohort=? and uid=?',(actor,cohort,ordinal))
     verify_group_identities(c,cohort)
+    reconcile_native_identities(c)
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     if partition is not None:
         selected,survivors=partition
