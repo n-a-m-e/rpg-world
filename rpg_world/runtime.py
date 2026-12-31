@@ -1159,10 +1159,11 @@ class Scheduler(Loop,InstructionOperations):
         return None
 
     def finish_subset_activities(self,c,cohort,tick):
-        states,frontier=load_execution_subsets(c,cohort)
+        from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets
+        states,frontier=load_identified_group_execution(c,cohort)
         if frontier!=tick:raise ValueError('Subset completion frontier mismatch')
-        updated=[]
-        for count,state in states:
+        def transition(count,state):
+            updated=[]
             activity=state.get('activity')
             if activity is not None and frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)!='running':
                 completed=state.pop('activity')
@@ -1183,14 +1184,18 @@ class Scheduler(Loop,InstructionOperations):
                 if activity_earns_receipt(status) and completed.get('instruction_kind')=='once':
                     state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
             updated.append((count,state))
-        store_execution_subsets(c,cohort,updated,tick)
+            return updated
+        updated=transform_identified_execution_subsets(states,transition)
+        store_identified_group_execution(c,cohort,updated,tick)
+        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in updated],tick)
 
 
     def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold):
-        states,frontier=load_execution_subsets(c,cohort)
+        from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets
+        states,frontier=load_identified_group_execution(c,cohort)
         if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
-        updated=[]
-        for count,state in states:
+        def transition(count,state):
+            updated=[]
             activity=state.get('activity')
             if activity:
                 instruction=activity.get('instruction')
@@ -1203,7 +1208,10 @@ class Scheduler(Loop,InstructionOperations):
                     # receipt or meal debit is earned by an interrupted action.
                     state.pop('activity')
             updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
-        store_execution_subsets(c,cohort,updated,tick)
+            return updated
+        updated=transform_identified_execution_subsets(states,transition)
+        store_identified_group_execution(c,cohort,updated,tick)
+        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in updated],tick)
         return any(state.get('activity') is not None for _,state in updated)
 
     def start_collective_activities(self,c,tick):
