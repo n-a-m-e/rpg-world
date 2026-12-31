@@ -1282,6 +1282,8 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into actors values(81,'character','active',4),(95,'character','active',4);
                 create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
                 insert into cohorts values(7,'fixture',4,3,'active');
+                create table explore_clock(tick integer);
+                insert into explore_clock values(48);
                 create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
                 insert into cohort_memberships values(7,81,'member');
                 create table explore_minds(actor integer primary key,payload text);
