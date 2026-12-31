@@ -546,16 +546,6 @@ def advance_groups(c,tick):
         verify_group_identities(c,cohort)
 
 
-def load_physiological_subsets(c,cohort):
-    """Read the physiological projection of permanent execution membership."""
-    return load_execution_subsets(c,cohort)
-
-
-def store_physiological_subsets(c,cohort,states,tick):
-    """Validate the projection without creating an independent state store."""
-    store_execution_subsets(c,cohort,states,tick)
-
-
 def partition_physiology(states, portions, recover):
     """Pure deterministic partition of anonymous physiological states.
 
@@ -587,48 +577,6 @@ def partition_physiology(states, portions, recover):
             recover(recovered)
             add(fed,recovered)
     return [(count,json.loads(key)) for key,count in sorted(result.items())]
-
-
-def extract_physiological_member(states,ordinal=1):
-    """Remove one member from a canonical counted partition.
-
-    Ordinal is relative to the current anonymous partition, not a native
-    actor identifier. Return an independent needs record and survivors.
-    """
-    if type(ordinal) is not int or ordinal<1:raise ValueError('Positive subset ordinal required')
-    states=partition_physiology(states,0,lambda needs:None)
-    if ordinal>sum(n for n,_ in states):raise ValueError('Subset ordinal exceeds anonymous population')
-    survivors=[]
-    selected=None
-    for count,needs in states:
-        if selected is None and ordinal<=count:
-            selected=json.loads(dump(needs))
-            count-=1
-        elif selected is None:
-            ordinal-=count
-        if count:survivors.append((count,needs))
-    return selected,survivors
-
-
-def reconcile_physiological_subsets(states,births,deaths,newborn_needs):
-    """Distribute native demographic deltas without introducing mortality draws.
-
-    Allocate deaths proportionally using largest remainders and canonical
-    state ordering for ties. Newborns enter their explicitly supplied state.
-    """
-    if any(type(n) is not int or n<0 for n in (births,deaths)):
-        raise ValueError('Nonnegative integer demographic deltas required')
-    states=partition_physiology(states,0,lambda needs:None)
-    total=sum(n for n,_ in states)
-    if deaths>total:raise ValueError('Deaths exceed anonymous population')
-    allocations=[divmod(n*deaths,total) for n,_ in states] if total else []
-    removed=[q for q,_ in allocations]
-    remaining=deaths-sum(removed)
-    for i in sorted(range(len(states)),key=lambda i:(-allocations[i][1],dump(states[i][1])))[:remaining]:
-        removed[i]+=1
-    survivors=[(n-removed[i],needs) for i,(n,needs) in enumerate(states) if n>removed[i]]
-    if births:survivors.append((births,newborn_needs))
-    return partition_physiology(survivors,0,lambda needs:None)
 
 
 def load_execution_subsets(c,cohort):
@@ -861,16 +809,6 @@ def advance_physiological_subsets(states,hours,kernel):
         kernel(mind,hours)
         updated.append((count,{k:v for k,v in mind['needs'].items() if k in enabled}))
     return partition_physiology(updated,0,lambda needs:None)
-
-
-def advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel):
-    if after<=before:raise ValueError('Physiology requires a forward frontier')
-    states,tick=load_identified_group_execution(c,cohort)
-    if tick!=before:raise ValueError('Subset physiology frontier mismatch')
-    def transition(count,state):
-        state['needs']=advance_physiological_subsets([(count,state['needs'])],hours,kernel)[0][1]
-        return [(count,state)]
-    store_identified_group_execution(c,cohort,transform_identified_execution_subsets(states,transition),after)
 
 
 def advance_group_needs(c,before,after,awake,sleep):
