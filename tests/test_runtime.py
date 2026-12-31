@@ -1108,7 +1108,8 @@ class SchedulerMigrationTest(unittest.TestCase):
                 c.execute('savepoint handoff')
                 def execute():
                     scheduler.transfer_subset_activity(c,7,1,(10,18,'sleep','pack'))
-                    self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(12,18,'sleep','running'))
+                    self.assertEqual(tuple(c.execute("select started_tick,due_tick,kind,status from sched_activities where actor=1").fetchone()),(10,18,'sleep','running'))
+                    self.assertEqual(val(c,"select tick_before from sched_actions where id='cohort-handoff:7:10:1'"),10)
                     self.assertEqual(val(c,"select consumed_action from sched_instructions where id='member'"),'cohort-handoff:7:10:1')
                     self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
                     return digest(c)
