@@ -13,7 +13,7 @@ from .characters import (CharacterOperations, advance_actor_minds, read_actor_me
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
-from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
+from .state import release_native_camera, branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
 
 SCHEMA="""
 create table if not exists sched_biology(
@@ -392,13 +392,6 @@ def enforce_stay_constraints(c,tick):
             from engine import ecology
             ecology.cancel_travel(c,plan)
             c.execute('insert into sched_constraint_events values(?,?,?)',(id,tick,plan))
-
-
-def release_native_camera(c):
-    """Caerness excludes a configured camera actor from autonomous reviews.
-    Keep the native camera unset: focus belongs to the external interface.
-    """
-    c.execute('update player_state set player_actor_id=null,current_location_id=null where id=1')
 
 
 def native_decision_candidates(c, actor, tier, day):

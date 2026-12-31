@@ -321,9 +321,18 @@ def install_world_clock(c, tick):
     return stamp
 
 
+def release_native_camera(c):
+    """Caerness excludes a configured camera actor from autonomous reviews.
+    Keep the native camera unset: focus belongs to the external interface.
+    """
+    if schema_installed(c,'player_state'):
+        c.execute('update player_state set player_actor_id=null,current_location_id=null where id=1')
+
+
 def advance_native_day(simulation, c, expected_day):
     """Advance Caerness once and verify its calendar; caller owns the transaction."""
     install_world_clock(c, expected_day * 48)
+    release_native_camera(c)
     events = simulation.advance_connection(c, 1)
     assert simulation.current_day(c) == expected_day
     return events
@@ -341,6 +350,7 @@ def advance_to_native_day(simulation,c,target):
     assert delta>=0
     if delta:
         install_world_clock(c,target*48)
+        release_native_camera(c)
         simulation.advance_connection(c,delta)
     assert simulation.current_day(c)==target
     return target

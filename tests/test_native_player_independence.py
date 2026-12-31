@@ -35,7 +35,6 @@ class NativePlayerIndependenceTests(unittest.TestCase):
         c.execute("update calendar set day=day+?", (days,))
         return ["advanced"]
 
-    @unittest.expectedFailure
     def test_single_day_releases_designation_before_native_review(self):
         self.c.execute("begin")
         self.assertEqual(advance_native_day(self, self.c, 11), ["advanced"])
@@ -44,7 +43,6 @@ class NativePlayerIndependenceTests(unittest.TestCase):
         self.assertEqual(self.designation(), (17, 4))
         self.assertEqual(self.current_day(self.c), 10)
 
-    @unittest.expectedFailure
     def test_multi_day_releases_designation_before_native_review(self):
         self.c.execute("begin")
         self.assertEqual(advance_to_native_day(self, self.c, 13), 13)
