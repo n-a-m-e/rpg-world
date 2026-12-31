@@ -1,0 +1,274 @@
+# Universal actor migration tracker
+
+See [architecture](universal-actor-architecture.md) and [deferred patches](deferred-caerness-patches.md).
+
+Baseline: 173 tasks pending migration verification. Existing functionality is not presumed absent or migrated. Step 1 (tracker establishment) is documentation only and does not complete a functional task.
+
+Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly discovered tasks. Complete only with native integration, regression evidence, and no redundant behavioural execution for the migrated scope. Record commit/test evidence and blockers beside each changed status. Continue unrelated patch-free tasks when blocked.
+
+## A. Actor foundation
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| A01 | Remove designated player dependency | pending | — |
+| A02 | Universal actor identity | pending | — |
+| A03 | Permanent character identities | pending | — |
+| A04 | Population-capable actors | pending | — |
+| A05 | Nested actor membership | pending | — |
+| A06 | Overlapping social membership | pending | — |
+| A07 | Universal actor capabilities | pending | — |
+| A08 | Separate social identity from computational membership | pending | — |
+| A09 | Exclusive biological execution ownership | pending | — |
+| A10 | Personal, per-member and collective state scopes | pending | — |
+
+## B. Autonomous decision-making
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| B01 | Native actor context construction | pending | — |
+| B02 | Shared candidate generation | pending | — |
+| B03 | Deterministic highest-utility selection | pending | — |
+| B04 | Stable decision tie-breaking | pending | — |
+| B05 | Capability-based action eligibility | pending | — |
+| B06 | Physiological decision priorities | pending | — |
+| B07 | Personality and preference scoring | pending | — |
+| B08 | Health-adjusted decisions | pending | — |
+| B09 | Learned preferences | pending | — |
+| B10 | Subjective knowledge constraints | pending | — |
+| B11 | Remove resolution-dependent behaviour | pending | — |
+
+## C. Universal instructions
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| C01 | Common instruction admission | pending | — |
+| C02 | Individual instruction targeting | pending | — |
+| C03 | Population instruction targeting | pending | — |
+| C04 | Organisation instruction targeting | pending | — |
+| C05 | Instruction authority and priorities | pending | — |
+| C06 | Persistent goals and constraints | pending | — |
+| C07 | Long-duration instructions | pending | — |
+| C08 | Instruction interruption and cancellation | pending | — |
+| C09 | Instruction progress and deadlines | pending | — |
+| C10 | Delegation to members | pending | — |
+| C11 | Verified instruction completion | pending | — |
+
+## D. Activity execution
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| D01 | Universal activity selection | pending | — |
+| D02 | Activity participation | pending | — |
+| D03 | Activity start and opening context | pending | — |
+| D04 | Activity duration | pending | — |
+| D05 | Running activity persistence | pending | — |
+| D06 | Activity interruption | pending | — |
+| D07 | Completion validation | pending | — |
+| D08 | Native consequence execution | pending | — |
+| D09 | Personal and collective effect allocation | pending | — |
+| D10 | Resource scarcity handling | pending | — |
+| D11 | Activity receipts | pending | — |
+| D12 | Outcome feedback and learning | pending | — |
+| D13 | Next-decision scheduling | pending | — |
+
+## E. Time and scheduling
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| E01 | One authoritative simulation clock | pending | — |
+| E02 | Subday activity timing | pending | — |
+| E03 | Native world process integration | pending | — |
+| E04 | Event-driven actor reviews | pending | — |
+| E05 | Physiological wake events | pending | — |
+| E06 | Resource availability wake events | pending | — |
+| E07 | Instruction deadline events | pending | — |
+| E08 | Activity completion events | pending | — |
+| E09 | Stable execution ordering | pending | — |
+| E10 | Resolution-independent deadlines | pending | — |
+
+## F. Physiology and health
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| F01 | Hunger and nutrition | pending | — |
+| F02 | Eating and food access | pending | — |
+| F03 | Fatigue and sleeping | pending | — |
+| F04 | Idle and recovery activities | pending | — |
+| F05 | Physiological state advancement | pending | — |
+| F06 | Health and injury | pending | — |
+| F07 | Health-adjusted capacity | pending | — |
+| F08 | Care and treatment | pending | — |
+| F09 | Need thresholds and urgent interruptions | pending | — |
+| F10 | Biological state continuity across representation changes | pending | — |
+
+## G. Population and compression
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| G01 | Permanent identity allocation and reservation | pending | — |
+| G02 | Complete background identity coverage | pending | — |
+| G03 | Human population participation | pending | — |
+| G04 | Animal population participation | pending | — |
+| G05 | Monster population participation | pending | — |
+| G06 | Native identity reconciliation | pending | — |
+| G07 | Computational splitting | pending | — |
+| G08 | Computational merging | pending | — |
+| G09 | Lossless materialisation | pending | — |
+| G10 | Lossless dematerialisation | pending | — |
+| G11 | Atomic execution ownership transfer | pending | — |
+| G12 | Shared state compression | pending | — |
+| G13 | Identity interval management | pending | — |
+| G14 | Selective participant expansion | pending | — |
+| G15 | Representation-independent outcomes | pending | — |
+
+## H. Lifecycle
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| H01 | Native birth processing | pending | — |
+| H02 | Ageing and development | pending | — |
+| H03 | Native mortality processing | pending | — |
+| H04 | Identity retirement | pending | — |
+| H05 | Population census reconciliation | pending | — |
+| H06 | Household membership continuity | pending | — |
+| H07 | Family formation and kinship | pending | — |
+| H08 | Death-related ownership and relationship consequences | pending | — |
+
+## I. Relationships and social behaviour
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| I01 | Individual relationships | pending | — |
+| I02 | Collective relationships | pending | — |
+| I03 | Family interactions | pending | — |
+| I04 | Social contact and presence | pending | — |
+| I05 | Social requests and responses | pending | — |
+| I06 | Trust and attitudes | pending | — |
+| I07 | Rivalries and mediation | pending | — |
+| I08 | Cooperation and joint activities | pending | — |
+| I09 | Reputation | pending | — |
+| I10 | Social outcome learning | pending | — |
+
+## J. Economy and property
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| J01 | Personal possessions | pending | — |
+| J02 | Communal possessions | pending | — |
+| J03 | Legal ownership and physical holding | pending | — |
+| J04 | Personal and collective accounts | pending | — |
+| J05 | Resource transfers | pending | — |
+| J06 | Trading and purchases | pending | — |
+| J07 | Procurement contracts | pending | — |
+| J08 | Resource reservations | pending | — |
+| J09 | Work and employment | pending | — |
+| J10 | Crafting and production | pending | — |
+| J11 | Material ageing and quality | pending | — |
+| J12 | Regional supply and caravans | pending | — |
+| J13 | Economic consequence receipts | pending | — |
+
+## K. Environment and movement
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| K01 | Actor location and physical presence | pending | — |
+| K02 | Individual and collective movement | pending | — |
+| K03 | Travel plans | pending | — |
+| K04 | Navigation and path validation | pending | — |
+| K05 | Interior and room navigation | pending | — |
+| K06 | Expeditions | pending | — |
+| K07 | Environmental conditions | pending | — |
+| K08 | Property access | pending | — |
+| K09 | Exploration and discoveries | pending | — |
+| K10 | Environmental effects on actors | pending | — |
+
+## L. Knowledge and memory
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| L01 | Personal and collective knowledge | pending | — |
+| L02 | Actor-specific memory | pending | — |
+| L03 | Observation and evidence | pending | — |
+| L04 | Testimony and rumours | pending | — |
+| L05 | Information transmission | pending | — |
+| L06 | Beliefs and uncertainty | pending | — |
+| L07 | Identity recognition and reliability | pending | — |
+| L08 | Investigation and verification | pending | — |
+| L09 | Map knowledge and reports | pending | — |
+| L10 | Espionage and corrections | pending | — |
+| L11 | Memory persistence and learning | pending | — |
+
+## M. Organisation and world participation
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| M01 | Collective goals and agency | pending | — |
+| M02 | Organisational governance | pending | — |
+| M03 | Membership and delegation | pending | — |
+| M04 | Organisational formation and dissolution | pending | — |
+| M05 | Social mergers and splits | pending | — |
+| M06 | Political decisions and voting | pending | — |
+| M07 | Collective conflict and warfare | pending | — |
+| M08 | Rituals and obligations | pending | — |
+| M09 | World-system feedback loops | pending | — |
+
+## N. Determinism and rollback
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| N01 | Permanent identity-based execution ordering | pending | — |
+| N02 | Deterministic activity outcome randomness | pending | — |
+| N03 | Authoritative transactions | pending | — |
+| N04 | World-state checkpoints | pending | — |
+| N05 | Exact rollback | pending | — |
+| N06 | Alternative timeline branching | pending | — |
+| N07 | Identity allocator restoration | pending | — |
+| N08 | Canonical state digests | pending | — |
+| N09 | Database integrity | pending | — |
+| N10 | Deterministic replay | pending | — |
+
+## O. Conversational interface
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| O01 | Actor-independent instruction submission | pending | — |
+| O02 | Select any actor or group as instruction recipient | pending | — |
+| O03 | Actor-specific observation requests | pending | — |
+| O04 | Subjective perspective without player designation | pending | — |
+| O05 | Verified action outcomes | pending | — |
+| O06 | Time advancement requests | pending | — |
+| O07 | Narration grounded in simulation results | pending | — |
+
+## P. Consolidation and qualification
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| P01 | Native-versus-extended regression tests | pending | — |
+| P02 | Singleton-versus-population equivalence tests | pending | — |
+| P03 | Mixed representation tests | pending | — |
+| P04 | Split-and-merge continuity tests | pending | — |
+| P05 | Instruction equivalence tests | pending | — |
+| P06 | Resource scarcity equivalence tests | pending | — |
+| P07 | Lifecycle equivalence tests | pending | — |
+| P08 | Replay and rollback tests | pending | — |
+| P09 | Population scale qualification | pending | — |
+| P10 | Remove redundant decision paths | pending | — |
+| P11 | Remove redundant activity paths | pending | — |
+| P12 | Remove redundant schedulers | pending | — |
+| P13 | Remove redundant population authority | pending | — |
+| P14 | Remove obsolete player-specific integration | pending | — |
+| P15 | Audit deferred upstream patches | pending | — |
+
+## Implementation order
+
+1. Establish this baseline.
+2. Audit actor and player dependencies; remove designated player requirements.
+3. Integrate deterministic native decision provider and universal instructions.
+4. Integrate actor composition, capabilities, property and relationships.
+5. Integrate identity membership, activity execution, physiology and scheduling.
+6. Integrate compression, lifecycle, movement, knowledge and organisational participation.
+7. Verify rollback, conversational interface and representation equivalence.
+8. Remove redundant paths only after regression verification.
+9. Review deferred patches only after practical patch-free work is exhausted.
+
+After each pass record task IDs, native functions reused, redundant code removed, tests and results, blockers, upstream patch count and next unblocked task. Update this tracker in the same change as implementation evidence.
