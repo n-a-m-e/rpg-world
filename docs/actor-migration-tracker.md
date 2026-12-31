@@ -10,7 +10,7 @@ Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly di
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| A01 | Remove designated player dependency | pending | — |
+| A01 | Remove designated player dependency | in progress | [Source audit](native-player-independence-audit.md); existing release at installation and native advancement; restoration and current regression results pending. |
 | A02 | Universal actor identity | pending | — |
 | A03 | Permanent character identities | pending | — |
 | A04 | Population-capable actors | pending | — |
