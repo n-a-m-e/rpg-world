@@ -92,8 +92,14 @@ def allowed_activity(c,actor,activity):
     if not schema_installed(c,'sched_actor_biology'):return True
     model=row(c,'select model from sched_actor_biology where actor=?',(actor,))
     if model is None:return True
-    return row(c,'select 1 from sched_biology_capabilities where model=? and activity in (?,?)',
-               (model[0],activity,activity.split(':',1)[0])) is not None
+    return model_allows_activity(c,model[0],activity)
+
+
+def model_allows_activity(c,model,activity):
+    """Apply identical biology capability rules to any population size."""
+    if activity in ('idle','native:hold:current_commitments','travel:cancel'):return True
+    return row(c,"select 1 from sched_biology_capabilities where model=? and activity in (?,?,'*')",
+               (model,activity,activity.split(':',1)[0])) is not None
 
 
 def capability_decision(c,actor,decision):
@@ -1135,11 +1141,10 @@ class Scheduler(Loop,InstructionOperations):
         needs=state['needs']
         mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
         actions=self.basic_activity_candidates(needs)
-        if not row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('sleep','*')",(model,)):
-            actions=[a for a in actions if a['name']!='sleep']
-        if needs.get('hunger',0)>=15 and row(c,"select 1 from sched_biology_capabilities where model=? and activity in ('eat','*')",(model,)):
+        if needs.get('hunger',0)>=15:
             actions.extend(self.food_activity_candidates(needs,
                 (f['item'] for f in self.collective_food_candidates(c,cohort))))
+        actions=[a for a in actions if model_allows_activity(c,model,a['name'])]
         scores=self.score_activity_candidates(c,mind,actions,threshold)
         instruction=None;mode=None
         kind,request,_=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
