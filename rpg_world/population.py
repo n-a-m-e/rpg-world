@@ -279,6 +279,8 @@ def resolve_background(c,partition,uid,*,reason):
         actor=link['actor_id']
         if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased')",(actor,)):
             raise ValueError('Background identity is deceased')
+        reconcile_native_identities(c)
+        verify_native_identity_links(c)
         return actor
     _,state=native.load_partition(c,partition)
     if not state.snapshot(uid)['alive'] or (profile is not None and profile['status']!='background') or (link and link['status'] in ('dead','retired')):
