@@ -510,10 +510,16 @@ class InstructionOperations:
                 initial=None if row(c,'select 1 from explore_minds where actor=?',(actor,)) else dict(
                     c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
                 self.bind_biology(c,actor,model,initial_needs=initial)
-        c.execute("""insert into sched_roster(actor,observed_tick)
+        if schema_installed(c,'sched_group_identities'):
+            c.execute("""delete from sched_roster where actor in
+                (select actor from sched_group_identities where execution_owner='counted' and actor is not null and retired=0)""")
+        counted_filter="""and not exists(select 1 from sched_group_identities i
+            where i.actor=m.actor and i.execution_owner='counted' and i.retired=0)""" if schema_installed(c,'sched_group_identities') else ''
+        c.execute(f"""insert into sched_roster(actor,observed_tick)
             select m.actor,? from explore_minds m join actors a on a.id=m.actor
             where a.actor_type='character' and a.status not in ('dead','deceased','historical')
             and not exists(select 1 from sched_roster r where r.actor=m.actor)
+            {counted_filter}
             order by m.actor""",(tick,))
 
     def define_biology(self,c,id,*,awake_scale=1,sleep_scale=1,sleep_duration_scale=1,sleep_threshold=10,capabilities=(),needs=('hunger','fatigue','social','family_responsibility','training_drive'),
