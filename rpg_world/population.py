@@ -4,6 +4,7 @@ Aggregate age cohorts retain headcount authority. A sampled UID can resolve
 to one actor without creating another person. Resolved slots are archival;
 native actor life state alone determines subsequent survival.
 """
+from dataclasses import dataclass
 from unittest.mock import patch
 from types import SimpleNamespace
 import json
@@ -1109,6 +1110,31 @@ def load_identified_group_execution(c,cohort):
         "select uid from sched_group_identities where cohort=? and retired=0 and execution_owner='counted' order by uid",(cohort,))])
     if actual!=expected:raise ValueError('Execution membership differs from permanent identity census')
     return subsets,next(iter(ticks),None)
+
+
+@dataclass(frozen=True)
+class ExecutionParticipant:
+    """Permanent identity membership and its current representation handle."""
+    origin: str
+    partition: int
+    intervals: tuple
+    representation: str
+    handle: int | None
+
+
+def universal_execution_participants(c):
+    """Inventory existing owners without creating actors or executing decisions."""
+    participants=[
+        ExecutionParticipant(origin,partition,intervals,
+                             'actor' if actor is not None else 'counted',actor)
+        for origin,partition,intervals,actor in execution_participants(c)]
+    participants.extend(
+        ExecutionParticipant(origin,partition,intervals,'background',None)
+        for origin,partition,intervals,_ in unresolved_background_participants(c))
+    participants.extend(
+        ExecutionParticipant(origin,partition,intervals,'latent',latent)
+        for origin,partition,intervals,latent in latent_background_participants(c))
+    return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
 
 def execution_participants(c):
