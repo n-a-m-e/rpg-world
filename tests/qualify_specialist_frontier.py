@@ -92,6 +92,24 @@ def qualify_implicit_identities(c,scheduler,day):
             c.execute('rollback to sampled_mortality')
             c.execute('release sampled_mortality')
         assert unresolved_sampled_identity_intervals(c,partition)==opening
+        c.execute('savepoint sampled_promotion')
+        try:
+            uid=opening[0][0]
+            latent=native.promote_identity_to_latent(c,partition,uid,reason='membership qualification')
+            link=row(c,"""select local_uid,latent_entity_id,actor_id
+                from background_population_identity_links where partition_id=? and local_uid=?""",(partition,uid))
+            assert tuple(link)==(uid,latent,None)
+            remaining=unresolved_sampled_identity_intervals(c,partition)
+            assert not any(lo<=uid<=hi for lo,hi in remaining)
+            assert sum(hi-lo+1 for lo,hi in remaining)==sum(hi-lo+1 for lo,hi in opening)-1
+            before_repeat=digest(c)
+            assert native.promote_identity_to_latent(c,partition,uid,reason='membership qualification')==latent
+            assert digest(c)==before_repeat
+            assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
+        finally:
+            c.execute('rollback to sampled_promotion')
+            c.execute('release sampled_promotion')
+        assert unresolved_sampled_identity_intervals(c,partition)==opening
         first,last=reserve_background_uids(c,partition,128)
         assert first==sample+1
         # Calibration: the native denominator already includes the anonymous
