@@ -88,6 +88,42 @@ def reconcile_native_identities(c):
         c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
 
 
+def background_identity_coverage(c):
+    """Report native reservoir coverage without double-counting resolved actors.
+
+    Native source estimates include tracked people. Reservoir slots are not
+    additional people, and the uncovered count is not a birth request.
+    """
+    if not schema_installed(c,'background_population_sources'):return []
+    return [dict(r) for r in c.execute("""select s.id as source_id,
+        s.population_estimate as population,
+        p.id as partition_id,coalesce(p.sample_size,0) as allocated_slots,
+        coalesce((select count(*) from background_population_identity_links l
+            where l.partition_id=p.id and l.status='dead'),0) as retired_slots,
+        coalesce((select count(*) from background_population_identity_links l
+            where l.partition_id=p.id and l.actor_id is not null),0) as linked_actors
+        from background_population_sources s
+        left join background_population_partitions p on p.source_id=s.id
+        order by s.id""")]
+
+
+def verify_native_identity_links(c):
+    """Reject missing actor registrations or changed permanent origin links."""
+    if not schema_installed(c,'sched_native_identities'):return
+    if row(c,"""select a.id from actors a left join sched_native_identities i on i.actor=a.id
+        where a.actor_type='character' and i.actor is null limit 1"""):
+        raise ValueError('Native character missing permanent identity')
+    if schema_installed(c,'background_population_identity_links') and row(c,"""select i.actor
+        from sched_native_identities i where i.origin='background' and not exists(
+            select 1 from background_population_identity_links l where l.actor_id=i.actor
+            and l.partition_id=i.partition_id and l.local_uid=i.uid) limit 1"""):
+        raise ValueError('Native background identity link changed')
+    if row(c,"""select i.actor from sched_native_identities i where i.origin='cohort' and not exists(
+        select 1 from sched_group_identities g where g.actor=i.actor and g.cohort=i.partition_id
+        and g.uid=i.uid) limit 1"""):
+        raise ValueError('Native cohort identity link changed')
+
+
 def resolve_background(c,partition,uid,*,reason):
     """Resolve an exact, pre-existing native person; no population increment.
 
