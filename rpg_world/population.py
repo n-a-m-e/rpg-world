@@ -433,7 +433,6 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     allocate_group_identities(c,cohort,population)
-    store_execution_subsets(c,cohort,[(population,{'needs':initial})],tick)
     store_identified_group_execution(c,cohort,[([(1,population)],{'needs':initial})],tick)
     return cohort
 
@@ -515,7 +514,7 @@ def advance_groups(c,tick):
         deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
         if deaths>n:raise ValueError('Population mortality exceeds anonymous members')
         subsets=None
-        if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
+        if schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
             states,frontier=load_execution_subsets(c,cohort)
             if frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
@@ -649,14 +648,17 @@ def reconcile_physiological_subsets(states,births,deaths,newborn_needs):
 
 
 def load_execution_subsets(c,cohort):
-    """Read complete execution states from the existing counted partition."""
-    states,tick=load_physiological_subsets(c,cohort)
-    return merge_execution_subsets(states),tick
+    """Read a count projection of authoritative permanent membership."""
+    identified,tick=load_identified_group_execution(c,cohort)
+    return merge_execution_subsets([(sum(b-a+1 for a,b in members),state)
+        for members,state in identified]),tick
 
 
 def store_execution_subsets(c,cohort,states,tick):
-    """Persist full equivalence keys using the common transactional storage."""
-    store_physiological_subsets(c,cohort,merge_execution_subsets(states),tick)
+    """Validate a derived projection; never write a second execution state."""
+    current,frontier=load_execution_subsets(c,cohort)
+    if merge_execution_subsets(states)!=current or (current and frontier!=tick):
+        raise ValueError('Count projection differs from authoritative identity membership')
 
 
 def feed_execution_subsets(states,portions,recover):
@@ -882,7 +884,7 @@ def advance_stored_physiological_subsets(c,cohort,before,after,hours,kernel):
 
 def advance_group_needs(c,before,after,awake,sleep):
     """Advance anonymous physiology with the same awake kernel as identified minds."""
-    if not schema_installed(c,'sched_group_subsets'):return
+    if not schema_installed(c,'sched_group_execution_membership'):return
     for cohort,model,scale,sleep_scale in c.execute("""select g.cohort,g.model,b.awake_scale,b.sleep_scale
         from sched_population_groups g join sched_biology b on b.id=g.model
         join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
@@ -921,7 +923,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
     if identity['actor'] is not None:return identity['actor']
     partition=None
-    if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
+    if schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Resolution requires current subset physiology')
         identified,identity_tick=load_identified_group_execution(c,cohort)
