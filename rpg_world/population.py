@@ -128,6 +128,15 @@ def plan_background_identity_coverage(c):
     return result
 
 
+def verify_background_identity_coverage(c):
+    """Strict census check for worlds with completed opening allocation."""
+    plan=plan_background_identity_coverage(c)
+    for entry in plan:
+        if entry['partition_id'] is None or entry['provisional_residual']!=0:
+            raise ValueError(f"Population source {entry['source_id']} has inconsistent permanent identity coverage: {entry['provisional_residual']}")
+    return plan
+
+
 def reserve_opening_background_identities(c):
     """Reserve opening residuals only when every source is unambiguous.
 
@@ -148,7 +157,7 @@ def reserve_opening_background_identities(c):
     for p in plan:
         if p['provisional_residual']:
             reserve_background_uids(c,p['partition_id'],p['provisional_residual'])
-    return plan_background_identity_coverage(c)
+    return verify_background_identity_coverage(c)
 
 
 def retire_background_uid_range(c,partition,first,last):
