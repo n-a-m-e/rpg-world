@@ -149,8 +149,7 @@ class CharacterOperations:
 
     def reward_need(self,c,actor,need,amount,activity,duration=0.5):
         ch=actor_mind(c,actor)
-        ch['needs'][need]=round(max(0,ch['needs'][need]-amount),2)
-        t=self.clock(c);self.recent(ch,{'day':t//48,'hour':t%48/2},activity,duration)
+        reward_activity_mind(self.recent,ch,self.clock(c),need,amount,activity,duration)
         persist_actor_mind(c,actor,ch)
 
     def memory(self,c,actor,source,correct=None):
@@ -335,18 +334,31 @@ def read_actor_memory(runtime,c,actor):
         return runtime.load_memory(prior,Path(tmp)/'memory.json')
 
 
-def record_actor_outcome(runtime,c,actor,*,event_type,signature,outcome,positive,delay,clock=None,first_link=True):
-    """Restore, observe, and persist one actor's memory in the caller's transaction."""
-    prior=actor_memory_record(c,actor,required=False)
+def observed_outcome_snapshot(runtime,prior,clock,*,event_type,signature,outcome,positive,delay,first_link=True):
+    """Apply Maxim once to an exact opening memory at the authoritative time."""
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'memory.json'
         memory=runtime.load_memory(prior,path)
-        timestamp=runtime.clock(c)*1800 if clock is None else clock
         options={} if first_link else {'first_link':False}
-        link=runtime.observe_outcome(memory,path,timestamp,event_type=event_type,signature=signature,
+        link=runtime.observe_outcome(memory,path,clock,event_type=event_type,signature=signature,
             outcome=outcome,positive=positive,delay=delay,**options)
-        checksum=runtime.store_memory(c,actor,path.read_bytes())
-    return link,checksum
+        return link,path.read_bytes()
+
+
+def record_actor_outcome(runtime,c,actor,*,event_type,signature,outcome,positive,delay,clock=None,first_link=True):
+    """Restore, observe, and persist one actor's memory in the caller's transaction."""
+    prior=actor_memory_record(c,actor,required=False)
+    timestamp=runtime.clock(c)*1800 if clock is None else clock
+    link,blob=observed_outcome_snapshot(runtime,prior,timestamp,event_type=event_type,signature=signature,
+        outcome=outcome,positive=positive,delay=delay,first_link=first_link)
+    return link,runtime.store_memory(c,actor,blob)
+
+
+def reward_activity_mind(recent,mind,tick,need,amount,activity,duration):
+    """Apply the same Aevum recent-action and need reward to an exact mind."""
+    mind['needs'][need]=round(max(0,mind['needs'][need]-amount),2)
+    recent(mind,{'day':tick//48,'hour':tick%48/2},activity,duration)
+    return mind
 
 
 def learn_observed_outcome(runtime,c,actor,signature,outcome,success):

@@ -2141,7 +2141,13 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler.sim=N(current_day=lambda c:1)
         scheduler.recovery={'consume':('eat',40)}
         scheduler.decide=lambda c,actor:{'selected':'idle','scores':{'idle':0}}
-        scheduler.learn=lambda *args:None
+        scheduler.learn=lambda *args:.5
+        scheduler.recent=lambda mind,clock,activity,duration:mind['recent_actions'].append([clock,activity,duration])
+        scheduler.load_memory=lambda prior,path:prior
+        def observe(memory,path,clock,**kwargs):
+            path.write_bytes(b'fixture learned meal')
+            return N(predicted_value=.5)
+        scheduler.observe_outcome=observe
         def reward(c,actor,need,amount,*args):
             mind=actor_mind(c,actor)
             mind['needs'][need]-=amount
@@ -2210,7 +2216,14 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual([(n,s['needs']['hunger']) for n,s in outcomes],[(1,40),(1,80)])
             self.assertEqual(runtime.completed_subset_instructions(outcomes[0][1]),{'collective'})
             self.assertEqual(runtime.completed_subset_instructions(outcomes[1][1]),set())
-            self.assertEqual(outcomes[0][1]['activity_receipts'][0]['outcome']['food_consumed'],1)
+            receipt=outcomes[0][1]['activity_receipts'][0]
+            self.assertEqual(receipt['outcome']['food_consumed'],1)
+            self.assertEqual(receipt['outcome']['learning'],.5)
+            self.assertEqual(receipt['learning']['sha256'],sha(b'fixture learned meal'))
+            self.assertEqual(outcomes[0][1]['memory']['sha256'],receipt['learning']['sha256'])
+            self.assertEqual(outcomes[0][1]['mind']['recent_actions'],[[{'day':1,'hour':0.0},'eat',4.0]])
+            self.assertNotIn('memory',outcomes[1][1])
+            self.assertNotIn('learning',outcomes[1][1]['activity_receipts'][0])
             self.assertEqual(outcomes[1][1]['activity_receipts'][0]['outcome']['status'],'invalidated')
             c.execute('rollback to before_food')
             # A move interrupts immediately, even when the original due tick is

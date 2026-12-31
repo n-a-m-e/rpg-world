@@ -7,7 +7,8 @@ import argparse,contextlib,copy,importlib,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
 from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
-                         new_activity_mind,project_need_quantities,
+                         new_activity_mind,project_need_quantities,reward_activity_mind,
+                         observed_outcome_snapshot,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
@@ -221,12 +222,13 @@ def activity_receipt_status(outcome):
     return outcome['status'] if outcome['status'] in ('interrupted','invalidated') else 'completed'
 
 
-def record_subset_receipt(state,activity,tick,outcome):
+def record_subset_receipt(state,activity,tick,outcome,*,learning=None):
     """Keep actual per-identity facts; counts never enter an individual's receipt."""
     result=copy.deepcopy(outcome)
     result['duration']=tick-activity['started_tick']
-    state.setdefault('activity_receipts',[]).append(dict(
-        activity=copy.deepcopy(activity),finished_tick=tick,outcome=result,needs=copy.deepcopy(state['needs'])))
+    receipt=dict(activity=copy.deepcopy(activity),finished_tick=tick,outcome=result,needs=copy.deepcopy(state['needs']))
+    if learning is not None:receipt['learning']=learning
+    state.setdefault('activity_receipts',[]).append(receipt)
     return state
 
 
@@ -1410,6 +1412,7 @@ class Scheduler(Loop,InstructionOperations):
         if refresh:self.refresh_collective_instructions(c)
         tick=self.clock(c)
         previous=-1
+        last_learning=None
         for receipt in state.get('activity_receipts',[]):
             activity=receipt['activity']
             finished=receipt['finished_tick']
@@ -1427,7 +1430,24 @@ class Scheduler(Loop,InstructionOperations):
             # Restore verified history, not present-day story projections or effects.
             self.complete_action(c,action,dict(id=action,actor=actor,selected=activity['kind'],
                 tick_before=start,tick_after=finished,native_day=finished//48,outcome=outcome,needs=receipt['needs']))
+            learning=receipt.get('learning')
+            if learning is not None:
+                if (status!='completed' or not activity['kind'].startswith('eat:')
+                    or learning['signature']!='food:consumed' or learning['value']!=outcome.get('learning')):
+                    raise ValueError('Invalid historical activity learning')
+                c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,learning['signature'],learning['value'],learning['sha256']))
+                last_learning=learning['sha256']
+            elif status=='completed' and activity['kind'].startswith('eat:'):
+                raise ValueError('Completed meal is missing historical learning')
             previous=finished
+        memory=state.get('memory')
+        if memory is not None:
+            blob=bytes.fromhex(memory['hex'])
+            if sha(blob)!=memory['sha256'] or (last_learning is not None and last_learning!=memory['sha256']):
+                raise ValueError('Invalid inherited specialist memory')
+            self.store_memory(c,actor,blob)
+        elif last_learning is not None:
+            raise ValueError('Historical learning is missing specialist memory')
         activity=state.get('activity')
         if 'reconsider_due_tick' in state:
             due=state['reconsider_due_tick']
@@ -1781,16 +1801,28 @@ class Scheduler(Loop,InstructionOperations):
         outcome=self.settle_activity_effect(activity['kind'],consume)
         portions=outcome.get('food_consumed',0)
         remainder=[]
+        learning=None
         if portions:
             if portions<count:
                 remainder=[(count-portions,record_subset_receipt(copy.deepcopy(state),activity,tick,
                     {'status':'invalidated','reason':'food is no longer held or edible'}))]
                 count=portions
-            state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
-            outcome['food_consumed']=1
+            mind=new_activity_mind(state['needs'],state.get('mind'))
+            reward_activity_mind(self.recent,mind,tick,'hunger',self.recovery['consume'][1],
+                'eat',(tick-activity['started_tick'])/2)
+            state['needs']=mind.pop('needs')
+            state['mind']=mind
+            prior=state.get('memory')
+            if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
+            link,blob=observed_outcome_snapshot(self,prior,tick*1800,event_type='action',
+                signature='food:consumed',outcome='completed',positive=True,delay=0)
+            checksum=sha(blob)
+            state['memory']={'hex':blob.hex(),'sha256':checksum}
+            learning={'signature':'food:consumed','value':link.predicted_value,'sha256':checksum}
+            outcome.update(food_consumed=1,learning=link.predicted_value)
         # Lowest permanent identities receive scarce portions first. Every
         # member gets its own outcome and actual closing needs, not a batch count.
-        return [(count,record_subset_receipt(state,activity,tick,outcome))]+remainder
+        return [(count,record_subset_receipt(state,activity,tick,outcome,learning=learning))]+remainder
 
     def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold,*,interval=None):
         from .population import load_identified_group_execution, store_identified_group_execution, transform_identified_execution_subsets

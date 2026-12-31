@@ -309,6 +309,70 @@ def describe_replay_difference(expected,actual):
     return changed
 
 
+def qualify_counted_food_receipt(c,scheduler):
+    """Qualify the settlement/handoff kernel, not production feeding admission."""
+    from rpg_world.population import (create_group,group_view,load_identified_group_execution,
+        resolve_group_member,store_identified_group_execution)
+    opening=digest(c);tick=scheduler.clock(c)
+    location=val(c,"select current_location_id from actors where actor_type='character' and status='active' and current_location_id is not null order by id limit 1")
+    owner=val(c,"select id from actors where current_location_id=? and actor_type='character' and status='active' order by id limit 1",(location,))
+    c.execute('begin immediate')
+    try:
+        scheduler.define_biology(c,'qualification-counted-meal',capabilities=('sleep','eat'),
+            needs=('hunger','fatigue'),initial_needs={'hunger':80,'fatigue':20})
+        group=create_group(c,'Counted meal receipt qualification',location,'qualification-counted-meal',
+            4,cadence_ticks=48,birth_ppm=0,death_ppm=0)
+        identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
+        item=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
+            values(?,?,?,'food',2,'held',?)""",(owner,owner,'Counted meal qualification ration',tick//48)).lastrowid
+        scheduler.authorize_collective_food(c,group,item,owner)
+        # Begin at a common closing frontier. Both adapters receive the actual
+        # same running grant, opening mind and original interval.
+        activity=runtime.frontier_activity(f'eat:{item}',tick-2,2,start_location=location)
+        baseline=digest(c)
+        def run(mode):
+            c.execute('savepoint counted_food_receipt')
+            try:
+                if mode=='singleton':scheduler.expand_population_execution(c,group)
+                elif mode=='mixed':assert resolve_group_member(scheduler,c,group,2)==identities[2]
+                native=c.execute('select actor from sched_group_identities where cohort=? and actor is not null order by uid',(group,)).fetchall()
+                for actor, in native:scheduler.persist_subset_activity(c,group,actor,activity)
+                states,frontier=load_identified_group_execution(c,group)
+                if states:
+                    assert frontier==tick
+                    store_identified_group_execution(c,group,[(intervals,dict(state,activity=activity)) for intervals,state in states],tick)
+                scheduler.settle_activity_frontier(c,tick)
+                assert group_view(c,group)['anonymous']==4-len(native)
+                assert val(c,'select quantity from possessions where id=?',(item,))==0
+                # Extraction copies committed memory and receipts; it must not
+                # observe the result a second time or debit any more food.
+                scheduler.expand_population_execution(c,group)
+                result=[]
+                for uid,actor in identities.items():
+                    history=tuple(row(c,'select decision,result from sched_actions where id=?',(f'frontier:{tick-2}:{actor}',)))
+                    learning=row(c,'select signature,prediction,memory_hash from sched_learning where actor=?',(actor,))
+                    memory=row(c,'select memory,sha256 from explore_memory where actor=?',(actor,))
+                    assert (learning is not None)==(uid<=2)
+                    assert (memory is not None)==(uid<=2)
+                    result.append((actor,actor_mind(c,actor),history,tuple(learning) if learning else None,
+                        tuple(memory) if memory else None))
+                assert val(c,'select quantity from possessions where id=?',(item,))==0
+                return result,digest(c)
+            finally:
+                c.execute('rollback to counted_food_receipt')
+                c.execute('release counted_food_receipt')
+                assert digest(c)==baseline
+        reference,_=run('singleton')
+        for mode in ('counted','mixed'):
+            actual,checksum=run(mode)
+            assert actual==reference,(mode,'Counted meal settlement changed subjective state or receipts')
+            assert run(mode)==(actual,checksum),(mode,'Counted meal settlement replay diverged')
+    finally:
+        c.rollback()
+        assert digest(c)==opening
+    print('PASS actual counted food debit, Aevum reward, Maxim snapshot and receipt handoff with scarce portions',flush=True)
+
+
 def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
@@ -521,6 +585,7 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_basic(c,scheduler)
         qualify_compressed_basic(c,scheduler,idle=True)
         qualify_compressed_basic(c,scheduler,partial=True)
+        qualify_counted_food_receipt(c,scheduler)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay

@@ -1591,7 +1591,7 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
         identified,identity_tick=load_identified_group_execution(c,cohort)
         if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
         selected,survivors=extract_identified_execution_member(identified,ordinal)
-    if set(selected)-{'needs','mind','activity','activity_receipts','reconsider_due_tick'}:
+    if set(selected)-{'needs','mind','activity','activity_receipts','reconsider_due_tick','memory'}:
         raise ValueError('Unsupported counted execution state would be lost during enrolment')
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
