@@ -2035,10 +2035,10 @@ class SchedulerMigrationTest(unittest.TestCase):
             prior=actor_mind(c,7)
             c.execute("update actors set status='deceased' where id=7")
             scheduler.refresh_roster(c)
-            self.assertIsNone(val(c,'select actor from sched_roster where actor=7'))
+            self.assertIsNone(c.execute('select actor from sched_roster where actor=7').fetchone())
             self.assertEqual(actor_mind(c,7),prior)
             scheduler.refresh_roster(c)
-            self.assertIsNone(val(c,'select actor from sched_roster where actor=7'))
+            self.assertIsNone(c.execute('select actor from sched_roster where actor=7').fetchone())
 
     def test_native_boundary_arrival_physiology_and_transaction_replay(self):
         scheduler=Mock()
