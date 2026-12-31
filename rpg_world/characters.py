@@ -5,6 +5,17 @@ from pathlib import Path
 from unittest.mock import patch
 from .state import dump, row, sha, val, actor_location, actor_mind, persist_actor_mind, schema_installed, shared_needs, move_need_members
 
+# Shared eligibility gates for the specialist candidate providers.
+FOOD_NEED_GATE=15
+FAMILY_NEED_GATE=10
+SOCIAL_NEED_GATE=10
+MIN_SLEEP_NEED_GATE=10
+
+
+def sleep_need_gate(configured):
+    return max(MIN_SLEEP_NEED_GATE,configured)
+
+
 @contextmanager
 def learning_clock(clock):
     """Keep both specialist wall-clock APIs aligned to the explicit simulation time.
@@ -507,11 +518,13 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     else:rows=[(*r,None) for r in c.execute('select actor,payload from explore_minds order by actor')]
     batches={}
     wake=[]
-    thresholds=dict(c.execute('select a.actor,b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model')) if schema_installed(c,'sched_actor_biology') and schema_installed(c,'simulation_profiles') else {}
+    thresholds=dict(c.execute('select a.actor,b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model')) if schema_installed(c,'sched_actor_biology') else {}
     def crossed(before,after,actors):
         for actor in actors:
             if actor not in thresholds:continue
-            if any(before.get(k,0)<limit<=after.get(k,0) for k,limit in (('hunger',15),('hunger',100),('fatigue',thresholds[actor]))):wake.append(actor)
+            gates=(('hunger',FOOD_NEED_GATE),('hunger',100),('fatigue',sleep_need_gate(thresholds[actor])),
+                ('family_responsibility',FAMILY_NEED_GATE),('social',SOCIAL_NEED_GATE))
+            if any(before.get(k,0)<limit<=after.get(k,0) for k,limit in gates):wake.append(actor)
     integrated={}
     def integrate(character,sleeping,configured,scale):
         # Exact physiological inputs share a result regardless of detail mode.

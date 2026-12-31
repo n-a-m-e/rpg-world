@@ -222,6 +222,13 @@ def schema_installed(c, name):
     return row(c, 'select 1 from sqlite_master where name=?', (name,)) is not None
 
 
+def wake_subday_reviews(c,actors):
+    """Invalidate only addressed idle deadlines inside the current transaction."""
+    actors=sorted(set(actors))
+    if actors and schema_installed(c,'sched_reconsider'):
+        c.executemany('delete from sched_reconsider where actor=?',((actor,) for actor in actors))
+
+
 def begin_layer_install(c, schema, verify):
     """Lock and validate the actual parent, then install schema in the same transaction."""
     if c.in_transaction:

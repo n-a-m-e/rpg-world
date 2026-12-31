@@ -8,7 +8,7 @@ import json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from .runtime import Scheduler
-from .state import digest,dump,row,val,sha,gameplay_digest, actor_location, actor_mind, schema_installed, begin_layer_install
+from .state import digest,dump,row,val,sha,gameplay_digest, actor_location, actor_mind, schema_installed, begin_layer_install, wake_subday_reviews
 from .characters import best_scored_action
 
 SCHEMA="""
@@ -255,6 +255,7 @@ class WorkScheduler(Scheduler):
                 and w.actor_id=? and w.status='active'""",(site,ent,loc,actor,recipe,actor)):
                 raise ValueError('Native worksite is not configured for this worker and recipe')
             c.execute('insert into work_sites values(?,?,?)',(actor,ent,site))
+            wake_subday_reviews(c,(actor,))
         c.execute('insert into work_config values(1,?,?,?,?,?,?,?,?)',(parent,employer,escrow,raw,recipe,loc,target,self.qty(c,employer,raw)))
         self.event(c,'installation',None,{'parent':parent,'native_bindings':bindings,'coin_created':0})
         self.check(c);c.commit()

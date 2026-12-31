@@ -333,6 +333,88 @@ class SharedOperationTests(unittest.TestCase):
             mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
 
 class CanonicalRuntimeOperations(unittest.TestCase):
+    def test_idle_event_wait_is_conservative_and_food_access_wakes_only_hungry_waiters(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table sched_biology(id text primary key,sleep_threshold real);
+                insert into sched_biology values('physical',45),('unknown',45),('ordinary',45);
+                create table sched_actor_biology(actor integer primary key,model text);
+                insert into sched_actor_biology values(1,'physical'),(2,'physical'),(3,'unknown'),(4,'ordinary');
+                create table sched_biology_capabilities(model text,activity text);
+                insert into sched_biology_capabilities values('physical','sleep'),('physical','eat'),
+                    ('unknown','*'),('ordinary','sleep'),('ordinary','family'),('ordinary','social'),
+                    ('ordinary','survey'),('ordinary','verify'),('ordinary','work');
+                create table explore_visits(actor integer);
+                create table explore_objectives(actor integer);
+                create table work_sites(actor integer);
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(1,'{"needs":{"hunger":30}}'),(2,'{"needs":{"hunger":5}}'),
+                    (4,'{"needs":{"hunger":50}}');
+                create table sched_actor_detail(actor integer primary key,need_state text);
+                insert into sched_actor_detail values(4,'shared');
+                create table sched_need_values(state text,need text,number_text text);
+                insert into sched_need_values values('shared','hunger','14');
+                create table sched_reconsider(actor integer primary key,due_tick integer);
+                insert into sched_reconsider values(1,null),(2,null),(4,null);
+            """)
+            def d(**needs):return {'needs':needs,'scores':{'idle':-100,'sleep':-101}}
+            self.assertTrue(runtime.idle_waits_for_event(c,1,d(hunger=30,fatigue=10),set()))
+            self.assertFalse(runtime.idle_waits_for_event(c,1,d(hunger=30,fatigue=10),{1}))
+            self.assertTrue(runtime.idle_waits_for_event(c,1,d(hunger=5,fatigue=10),{1}))
+            self.assertFalse(runtime.idle_waits_for_event(c,1,d(hunger=5,fatigue=45),set()))
+            self.assertFalse(runtime.idle_waits_for_event(c,3,d(hunger=0,fatigue=0),set()))
+            self.assertTrue(runtime.idle_waits_for_event(c,4,d(hunger=0,fatigue=0,social=0,family_responsibility=0),set()))
+            self.assertFalse(runtime.idle_waits_for_event(c,4,d(social=10),set()))
+            self.assertFalse(runtime.idle_waits_for_event(c,4,d(family_responsibility=10),set()))
+            for table in ('explore_visits','explore_objectives','work_sites'):
+                c.execute(f'insert into {table} values(4)')
+                self.assertFalse(runtime.idle_waits_for_event(c,4,d(),set()))
+                c.execute(f'delete from {table}')
+            c.commit()
+            before=digest(c)
+            c.execute('begin immediate')
+            runtime.wake_idle_food_access(c,{1,2,4})
+            self.assertEqual([r[0] for r in c.execute('select actor from sched_reconsider order by actor')],[2,4])
+            c.execute("update sched_need_values set number_text='15' where state='shared'")
+            runtime.wake_idle_food_access(c,{2,4})
+            self.assertEqual([r[0] for r in c.execute('select actor from sched_reconsider order by actor')],[2])
+            c.rollback()
+            self.assertEqual(digest(c),before)
+
+    def test_candidate_gate_crossings_wake_specialist_actors_without_native_profiles(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table sched_biology(id text primary key,sleep_threshold real);
+                insert into sched_biology values('physical',5);
+                create table sched_actor_biology(actor integer primary key,model text);
+                insert into sched_actor_biology values(1,'physical'),(2,'physical'),(3,'physical');
+                create table explore_minds(actor integer primary key,payload text);
+                insert into explore_minds values(1,'{"needs":{"fatigue":9,"hunger":2}}'),
+                    (2,'{"needs":{"family_responsibility":9,"social":9}}'),
+                    (3,'{"needs":{"fatigue":5,"hunger":2}}');
+            """)
+            def awake(character,hours):
+                for k in character['needs']:character['needs'][k]+=1
+            self.assertEqual(advance_actor_minds(c,1,awake),[1,2])
+
+    def test_actor_scoped_new_knowledge_invalidates_an_idle_event_wait(self):
+        from rpg_world.environment import record_path_knowledge
+        from rpg_world.information import register_map_objective
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table sched_reconsider(actor integer primary key,due_tick integer);
+                insert into sched_reconsider values(1,null),(2,null),(3,null);
+                create table explore_visits(run text,actor integer,site integer,room integer,kind text,tick integer,observed text);
+                create table explore_objectives(id text primary key,run text,map_id text,actor integer,claim integer,status text,payload text);
+            """)
+            before=digest(c)
+            c.execute('begin immediate')
+            record_path_knowledge(c,'run',1,10,20,'observation',100,{'objects':[]})
+            register_map_objective(c,'run','map',2,3,{'site':10,'room':20})
+            self.assertEqual([r[0] for r in c.execute('select actor from sched_reconsider order by actor')],[3])
+            c.rollback()
+            self.assertEqual(digest(c),before)
+
     def test_native_background_deadlines_are_independent_of_actor_reviews(self):
         with connect(':memory:') as c:
             c.executescript("""

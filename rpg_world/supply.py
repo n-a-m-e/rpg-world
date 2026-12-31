@@ -11,7 +11,7 @@ from .economy import (transfer_cash,create_dispatch_trade,offer_and_dispatch_tra
                       local_actor_sellers,local_market_lot,project_ledger_purchase)
 from .environment import RegionalNavigation
 from .state import data,dump,row,val, actor_location, actor_mind, schema_installed, begin_layer_install
-from .characters import best_scored_action
+from .characters import best_scored_action, FOOD_NEED_GATE
 from .story import StoryScheduler
 
 SUPPLY_SCHEMA='''
@@ -111,7 +111,7 @@ class RegionalSupplyOperations:
         return reconcile_supply_shipments(self,c)
     def market_signal(self,c,a,*,account=None):
         ch=actor_mind(c,a);v=self.accounts(c)[a] if account is None else account
-        need=ch['needs'].get('hunger',0)>=15 and v['food']==0 and v['location']==actor_location(c,a)
+        need=ch['needs'].get('hunger',0)>=FOOD_NEED_GATE and v['food']==0 and v['location']==actor_location(c,a)
         return {'need':bool(need),'cash':v['cash'],'food':v['food'],'hunger':ch['needs'].get('hunger',0),'unaffordable':bool(need and v['cash']<4)}
     def no_local_seller(self,c,a):
         loc=actor_location(c,a);acc=self.accounts(c)

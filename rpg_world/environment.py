@@ -11,7 +11,7 @@ from types import SimpleNamespace as N
 from .characters import CharacterOperations, advance_actor_minds
 from .world import register_site_layout
 from .upstream import source, run_worker,load_cartography_api,seeded_cartography,object_codes_from_source
-from .state import dump, sha, digest, row, val, data, connect, backup, integrity, actor_location, actor_mind, schema_installed, advance_subday_clock
+from .state import dump, sha, digest, row, val, data, connect, backup, integrity, actor_location, actor_mind, schema_installed, advance_subday_clock, wake_subday_reviews
 
 def navigation_mask(layout, denied_rooms):
     """Build the historical x/y walkability grid, excluding denied room indices."""
@@ -440,6 +440,7 @@ def record_path_knowledge(c,run,actor,site,room,kind,tick,observation):
         if tuple(old)!=(site,tick,payload):raise ValueError('Observation identity reused with different evidence')
     else:
         c.execute('insert into explore_visits values(?,?,?,?,?,?,?)',(run,actor,site,room,kind,tick,payload))
+        wake_subday_reviews(c,(actor,))
     return observation
 
 

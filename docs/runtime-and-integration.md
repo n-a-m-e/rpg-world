@@ -72,8 +72,25 @@ threshold crossings, travel transitions and non-idle activity settlement or
 interruption now also invalidate the addressed character's subday idle review
 deadline. They share the same wake operation and never advance the clock.
 The next native review is shortened only if it was later than the requested
-day. The four-tick idle fallback remains until every candidate provider has
-reliable change events and time-dependent eligibility deadlines.
+day. An idle review row with a null deadline now means the actor is waiting
+for a dependency change, not a fixed retry; an absent row is immediately
+eligible for review. Known capability models with no feasible scored action
+and closed physiological/social gates can use this event-only wait. Need
+crossings use the same thresholds as candidate selection. New visit knowledge,
+map objectives, work-site registration and changes to the actor's configured
+biology or account invalidate the affected idle review in the same transaction.
+The frontier's existing native food-access projection also wakes hungry
+event-only waiters when owned food, stock, an account or collective food access
+can make a candidate feasible. This is a conservative access signal, not a
+resource allocation or a new source of authority.
+
+The four-tick fallback remains for unknown capability models, currently
+available scored actions and actors with ungated work, survey or verification
+providers whose eligibility may change with time, other actors or the world.
+The native world clock and needs integration continue while an actor waits.
+This does not yet eliminate per-tick frontier projections or prove exact
+next-event scheduling for every provider. The scheduler requires its current
+schema (nullable idle review deadline).
 
 ## Explicit verification
 

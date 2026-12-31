@@ -6,11 +6,12 @@ from __future__ import annotations
 import argparse,contextlib,copy,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
-from .characters import CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action
+from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
+                         FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
-from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs
+from .state import branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
 
 SCHEMA="""
 create table if not exists sched_biology(
@@ -25,7 +26,7 @@ create table if not exists sched_biology_subtypes(
 create table if not exists sched_actor_biology(
     actor integer primary key references actors(id), model text not null references sched_biology(id));
 create table if not exists sched_roster(actor integer primary key references actors(id),observed_tick integer not null);
-create table if not exists sched_reconsider(actor integer primary key references actors(id),due_tick integer not null);
+create table if not exists sched_reconsider(actor integer primary key references actors(id),due_tick integer);
 create table if not exists sched_native_role_reviews(
     actor integer primary key references actors(id) on delete cascade,
     last_resolved_day integer not null);
@@ -454,8 +455,7 @@ def wake_character_reviews(c,actors,review_day):
     if schema_installed(c,'simulation_profiles'):
         c.executemany('update simulation_profiles set next_review_day=min(next_review_day,?) where actor_id=?',
             ((review_day,actor) for actor in actors))
-    if schema_installed(c,'sched_reconsider'):
-        c.executemany('delete from sched_reconsider where actor=?',((actor,) for actor in actors))
+    wake_subday_reviews(c,actors)
 
 
 def advance_native_with_instructions(simulation,c,day):
@@ -514,7 +514,49 @@ def urgent_food_access(c):
             join civilian_enterprises e on e.id=s.enterprise_id join actors a on a.id=e.owner_actor_id
             where g.category='food' and s.quantity>=1 and s.location_id=a.current_location_id order by e.owner_actor_id"""))
     result.update(a for a, in c.execute('select actor from sched_accounts order by actor'))
+    # A granted cohort food source may enable the same eating candidate. This
+    # is intentionally a conservative access signal, not a grant or quantity.
+    if schema_installed(c,'sched_collective_food_access') and schema_installed(c,'cohort_memberships'):
+        result.update(a for a, in c.execute("""select distinct m.actor_id from cohort_memberships m
+            join sched_collective_food_access g on g.cohort=m.cohort_id where m.membership_status='member' order by m.actor_id"""))
     return result
+
+
+def idle_waits_for_event(c,actor,decision,food_access):
+    """Only defer indefinitely when a new candidate requires a known event.
+
+    Existing scored actions can change their ranking with time or memories.
+    Actor-scoped, ungated providers (work, survey and verification) are
+    conservatively polling until they have finer-grained eligibility events.
+    New provider enrolment invalidates the waiting actor's deadline.
+    """
+    model=row(c,'select b.model,m.sleep_threshold from sched_actor_biology b join sched_biology m on m.id=b.model where b.actor=?',(actor,))
+    if model is None:return False
+    caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model[0],))}
+    if not caps.issubset({'idle','native','travel','sleep','eat','eat-stock','meal','family','social','news','market','aid','verify','survey','work'}):
+        return False
+    if 'needs' not in decision or 'scores' not in decision:return False
+    needs=decision['needs']
+    if any(k not in ('idle','sleep','travel:cancel') for k in decision['scores']):return False
+    if 'sleep' in caps and needs.get('fatigue',0)>=sleep_need_gate(model[1]):return False
+    if 'family' in caps and needs.get('family_responsibility',0)>=FAMILY_NEED_GATE:return False
+    if caps.intersection({'social','news'}) and needs.get('social',0)>=SOCIAL_NEED_GATE:return False
+    if needs.get('hunger',0)>=FOOD_NEED_GATE and actor in food_access:return False
+    for cap,table in (('verify','explore_objectives'),('survey','explore_visits'),('work','work_sites')):
+        if cap in caps and schema_installed(c,table) and row(c,f'select 1 from {table} where actor=? limit 1',(actor,)):
+            return False
+    return True
+
+
+def wake_idle_food_access(c,food_access):
+    """Reuse the frontier's native food-access projection for newly feasible meals."""
+    if not food_access:return
+    waiting=c.execute("""select q.actor from sched_reconsider q join explore_minds m on m.actor=q.actor
+        left join sched_actor_detail d on d.actor=q.actor
+        left join sched_need_values n on n.state=d.need_state and n.need='hunger'
+        where q.due_tick is null and coalesce(cast(n.number_text as real),json_extract(m.payload,'$.needs.hunger'),0)>=?
+        order by q.actor""",(FOOD_NEED_GATE,)).fetchall()
+    wake_subday_reviews(c,(a for a, in waiting if a in food_access))
 
 
 def auto_detail_mode(c,actor,tick):
@@ -624,6 +666,7 @@ class InstructionOperations:
                         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
                     elif old!=model:
                         c.execute('update sched_actor_biology set model=? where actor=?',(model,actor))
+                        wake_subday_reviews(c,(actor,))
         elif row(c,'select 1 from sched_biology_subtypes limit 1'):
             # Explicit models also support isolated specialist qualification.
             for actor,model in c.execute("""select a.id,s.model from actors a join sched_biology_subtypes s on s.subtype=a.subtype
@@ -688,6 +731,7 @@ class InstructionOperations:
             else:mind['needs']=initial_needs
             c.execute('insert into explore_minds values(?,?)',(actor,dump(mind)))
         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
+        wake_subday_reviews(c,(actor,))
         d=detail_record(c,actor)
         if d and d[1]=='aggregate' and d[2] is None:
             transition_detail(c,actor,'aggregate',policy=d[0],reason='configured physiology available')
@@ -1168,7 +1212,9 @@ class Scheduler(Loop,InstructionOperations):
         self.sleep=apply_sleep_need_recovery;self.resolve_action=resolve_self_directed_action;self.recent=record_recent_action;self.note=note_perception
     def install(self,c):
         if schema_installed(c,'sched_config'):
-            if not schema_installed(c,'sched_native_role_reviews') or not row(c,"select 1 from sched_biology where id='native/unknown'"):
+            if (not schema_installed(c,'sched_native_role_reviews') or
+                    any(r[1]=='due_tick' and r[3] for r in c.execute('pragma table_info(sched_reconsider)')) or
+                    not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
             self.check(c);return
         def verify_parent(c):
@@ -1199,6 +1245,7 @@ class Scheduler(Loop,InstructionOperations):
         if not row(c,'select 1 from market_goods where id=?',(food_good,)):
             raise ValueError('Unknown native food good')
         c.execute('insert into sched_accounts values(?,?,?)',(actor,enterprise,food_good))
+        wake_subday_reviews(c,(actor,))
 
     def check(self,c):
         integrity(c);tick=self.clock(c)
@@ -1278,13 +1325,13 @@ class Scheduler(Loop,InstructionOperations):
     def basic_activity_candidates(self,needs):
         # The basic candidate set depends only on this feasibility predicate.
         # Construct fresh mutable records from shared immutable descriptions.
-        can_sleep=needs.get('fatigue',0)>=10
+        can_sleep=needs.get('fatigue',0)>=MIN_SLEEP_NEED_GATE
         return [dict(name=name,action_type=kind,satisfies=dict(recovery))
             for name,kind,recovery in BASIC_ACTIVITY_CANDIDATES[can_sleep]]
 
     def food_activity_candidates(self,needs,items):
         """Build identical eating candidates from authorized native possessions."""
-        if needs.get('hunger',0)<15:return []
+        if needs.get('hunger',0)<FOOD_NEED_GATE:return []
         return [dict(name=f'eat:{item}',action_type='eat',
             satisfies={'hunger':self.recovery['consume'][1]}) for item in items]
 
@@ -1297,7 +1344,7 @@ class Scheduler(Loop,InstructionOperations):
         if cache is not None and key in cache:return dict(cache[key])
         scores={a['name']:self.score_action(mind,world,a) for a in actions}
         scores['idle']=-100
-        if 'sleep' in scores and mind['needs'].get('fatigue',0)<threshold:scores['sleep']=-101
+        if 'sleep' in scores and mind['needs'].get('fatigue',0)<sleep_need_gate(threshold):scores['sleep']=-101
         if cache is not None and len(cache)<4096:cache[key]=dict(scores)
         return scores
 
@@ -1312,7 +1359,7 @@ class Scheduler(Loop,InstructionOperations):
         needs=state['needs']
         mind=dict(name=str(cohort),needs=needs,traits={},activity_preferences={},recent_actions=[])
         actions=self.basic_activity_candidates(needs)
-        if needs.get('hunger',0)>=15:
+        if needs.get('hunger',0)>=FOOD_NEED_GATE:
             actions.extend(self.food_activity_candidates(needs,
                 (f['item'] for f in self.collective_food_candidates(c,cohort))))
         actions=[a for a in actions if model_allows_activity(c,model,a['name'])]
@@ -1542,7 +1589,7 @@ class Scheduler(Loop,InstructionOperations):
             if alive and kind!='idle':
                 wake_character_reviews(c,(actor,),tick//48+1)
 
-    def schedule_frontier_actor(self,c,tick,actor,universal):
+    def schedule_frontier_actor(self,c,tick,actor,universal,food_access=None):
         if active_native_travel(c,actor):
             # Native ecology owns direction, duration and progress. Do not
             # create one idle receipt per transit tick. A cancellation
@@ -1552,7 +1599,9 @@ class Scheduler(Loop,InstructionOperations):
         action=f'frontier:{tick}:{actor}'
         actor,d,_,selected=self.register_action(c,action,actor,12,defer_idle=universal)
         if selected=='idle' and universal and not d.get('instruction'):
-            c.execute('insert into sched_reconsider values(?,?) on conflict(actor) do update set due_tick=excluded.due_tick',(actor,tick+4))
+            access=urgent_food_access(c) if food_access is None else food_access
+            due=None if idle_waits_for_event(c,actor,d,access) else tick+4
+            c.execute('insert into sched_reconsider values(?,?) on conflict(actor) do update set due_tick=excluded.due_tick',(actor,due))
             return
         c.execute('delete from sched_reconsider where actor=?',(actor,))
         duration=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
@@ -1577,6 +1626,7 @@ class Scheduler(Loop,InstructionOperations):
         self.prepare_frontier(c)
         travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
         urgent_food=urgent_food_access(c)
+        wake_idle_food_access(c,urgent_food)
         ownership_filter="and not exists(select 1 from sched_group_identities g where g.actor=x.actor and g.execution_owner='counted' and g.retired=0)" if schema_installed(c,'sched_group_identities') else ''
         running=c.execute(f"""select x.action,x.actor,x.started_tick,x.kind,
                 {travel_sql},coalesce(cast(n.number_text as real),json_extract(m.payload,'$.needs.hunger'),0),
@@ -1586,11 +1636,11 @@ class Scheduler(Loop,InstructionOperations):
                 where x.status='running' {ownership_filter} order by x.actor""").fetchall()
         for participant in running:self.interrupt_frontier_actor(c,tick,participant,urgent_food)
         universal=row(c,"select 1 from sched_biology where id='native/unknown'") is not None
-        # A no-action decision schedules its next bounded attention event; new
-        # direct instructions bypass that delay. Physiological drift continues.
+        # An idle decision waits for a known event when eligibility is closed,
+        # otherwise uses bounded attention. Instructions bypass either delay.
         free=c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
                 left join sched_reconsider q on q.actor=r.actor
-                where a.status not in ('dead','deceased','historical') and (q.due_tick is null or q.due_tick<=? or exists(
+                where a.status not in ('dead','deceased','historical') and (q.actor is null or q.due_tick<=? or exists(
                     select 1 from sched_instructions i where i.actor=r.actor and i.kind in ('once','prefer','avoid')
                     and i.choice not like 'native:%' and i.activates_tick<=? and (i.expires_tick is null or i.expires_tick>?)
                     and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null)) and not exists
@@ -1600,7 +1650,7 @@ class Scheduler(Loop,InstructionOperations):
         identities=dict((actor,(origin,partition,uid)) for actor,origin,partition,uid in c.execute(
             'select actor,origin,partition_id,uid from sched_native_identities')) if schema_installed(c,'sched_native_identities') else {}
         for actor, in sorted(free,key=lambda entry:identities.get(entry[0],('native',0,entry[0]))):
-            self.schedule_frontier_actor(c,tick,actor,universal)
+            self.schedule_frontier_actor(c,tick,actor,universal,urgent_food)
 
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
@@ -1698,10 +1748,10 @@ class Scheduler(Loop,InstructionOperations):
                 name=f'survey:{site}:{room}:{peer}';survey[name]={'site':site,'room':room,'peer':peer}
                 actions.append(dict(name=name,action_type='train',satisfies={'training_drive':30}))
         family=self.partners(c,actor)
-        if family and ch['needs'].get('family_responsibility',0)>=10:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
+        if family and ch['needs'].get('family_responsibility',0)>=FAMILY_NEED_GATE:actions.append(dict(name='family',action_type='family_duty',satisfies={'family_responsibility':40}))
         acc=self.accounts(c) if row(c,'select 1 from sched_accounts where actor=?',(actor,)) else {};meal=self.meal_view(c,actor,acc)
-        if meal and ch['needs'].get('hunger',0)>=15:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
-        if ch['needs'].get('hunger',0)>=15:
+        if meal and ch['needs'].get('hunger',0)>=FOOD_NEED_GATE:actions.append(dict(name='meal',action_type='prepare',satisfies={'hunger':23}))
+        if ch['needs'].get('hunger',0)>=FOOD_NEED_GATE:
             actions.extend(self.food_activity_candidates(ch['needs'],(item for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
                     and item_type='food' and quantity>=1 order by id""",(actor,)))))
             existing={a['name'] for a in actions}

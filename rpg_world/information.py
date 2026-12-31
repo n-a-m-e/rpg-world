@@ -25,9 +25,9 @@ import json,sys
 from dataclasses import asdict
 from types import SimpleNamespace as N
 from unittest.mock import patch
-from .state import dump,row,val,sha, actor_location, actor_mind, schema_installed, begin_layer_install
+from .state import dump,row,val,sha, actor_location, actor_mind, schema_installed, begin_layer_install, wake_subday_reviews
 from .characters import attitude
-from .characters import local_contact_responses, best_scored_action
+from .characters import local_contact_responses, best_scored_action, SOCIAL_NEED_GATE
 KIND='completed_paid_work'
 SCHEMA='''
 create table news_config(id integer primary key check(id=1),parent text not null,installed_tick integer not null);
@@ -105,7 +105,7 @@ class NewsScheduler(_SupplyScheduler):
             for k in d['scores']:
                 if k.startswith('work:start:'):
                     bonus=round(8*max(r['confidence'] for r in info),3);d['scores'][k]+=bonus;d['news_context']['work_bonus']=bonus
-        if ch['needs']['social']>=10:
+        if ch['needs']['social']>=SOCIAL_NEED_GATE:
             for b,v in self.news_candidates(c,a).items():
                 k=f'news:exchange:{b}';score=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':k,'action_type':'social','satisfies':{'social':30}})
                 # Personal willingness, avoid persistent solicitation of the same contact.
@@ -398,6 +398,7 @@ def register_map_objective(c,run,map_id,actor,claim,payload):
         if tuple(old)!=expected:raise ValueError('Objective identity reused')
     else:
         c.execute('insert into explore_objectives values(?,?,?,?,?,?,?)',(oid,run,map_id,actor,claim,'pending',dump(payload)))
+        wake_subday_reviews(c,(actor,))
     return oid
 
 

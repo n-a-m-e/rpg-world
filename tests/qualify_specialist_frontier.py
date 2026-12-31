@@ -8,6 +8,7 @@ import doltlite
 import sqlite3
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 from rpg_world.runtime import Scheduler,within_location
 from rpg_world import runtime
@@ -121,8 +122,18 @@ def qualify_universal(sources,opening,destination):
             food=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
                 values(?,?,?,'food',1,'held',?)""",(target,target,'Qualification food',day)).lastrowid
             scheduler.instruct(c,'universal-eat',target,f'eat:{food}',48,priority=100)
-            all_actors=natives+[baby,pet,monster,background]
+            probe=new('Universal qualification idle food waiter','qualification_idle_waiter')
+            scheduler.define_biology(c,'universal-idle-waiter',capabilities=('sleep','eat'),
+                sleep_threshold=45,needs=('hunger','fatigue'),native_subtypes=('qualification_idle_waiter',),
+                initial_needs={'hunger':30,'fatigue':0})
+            scheduler.ensure_enrolled(c,probe)
+            all_actors=natives+[baby,pet,monster,background,probe]
             before_needs={a:actor_mind(c,a)['needs'] for a in all_actors}
+            probe_decisions=[]
+            decide=scheduler.decide
+            def count_probe(db,actor):
+                if actor==probe:probe_decisions.append(scheduler.clock(db))
+                return decide(db,actor)
             c.commit()
             for offset in range(336):
                 c.execute('begin immediate')
@@ -132,7 +143,17 @@ def qualify_universal(sources,opening,destination):
                     late=new('Universal qualification unclassified creature','unclassified_creature')
                     all_actors.append(late)
                     assert not row(c,'select 1 from sched_roster where actor=?',(late,))
-                scheduler.simulate_tick(c)
+                if offset==10:
+                    probe_food=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
+                        values(?,?,?,'food',1,'held',?)""",(probe,probe,'Idle wake qualification food',day)).lastrowid
+                if offset<=10:
+                    with patch.object(scheduler,'decide',new=count_probe):scheduler.simulate_tick(c)
+                else:scheduler.simulate_tick(c)
+                if offset<10:
+                    assert probe_decisions==[tick],probe_decisions
+                    assert tuple(row(c,'select actor,due_tick from sched_reconsider where actor=?',(probe,)))==(probe,None)
+                if offset==10:
+                    assert tick+10 in probe_decisions,probe_decisions
                 assert scheduler.clock(c)==tick+offset+1
                 if offset==48:
                     assert actor_detail(c,late)['provider']=='specialist'
@@ -144,6 +165,8 @@ def qualify_universal(sources,opening,destination):
                     print('Full world day',(offset+1)//48,flush=True)
                 else:c.commit()
             assert val(c,'select quantity from possessions where id=?',(food,))==0
+            assert val(c,'select quantity from possessions where id=?',(probe_food,))==0
+            print('PASS event-only idle waiter stays dormant for ten half-hours, then consumes real newly available food',flush=True)
             assert val(c,'select count(*) from decisions where actor_id=?',(independent,))>native_before
             assert val(c,'select count(*) from sched_clock_events')==7
             assert val(c,"select count(*) from sched_activities where actor=? and kind=? and status='completed'",(target,f'eat-stock:{stock}'))>=2
