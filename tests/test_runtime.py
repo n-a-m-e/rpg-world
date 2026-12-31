@@ -332,6 +332,59 @@ class SharedOperationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Not a challenge'):
             mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
 
+class NativeEffectReceiptTests(unittest.TestCase):
+    def test_native_receipt_requires_fresh_positive_domain_evidence(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table autonomous_action_attempts(id integer primary key,actor_id integer,day integer,action_kind text,status text);
+                insert into autonomous_action_attempts values(1,2,10,'adjust_training_effort','applied');
+                create table interactions(id integer primary key,proposer_actor_id integer,created_day integer,status text);
+                insert into interactions values(1,2,10,'rejected'),(2,2,10,'pending');
+                create table merchant_trade_contracts(id integer primary key,buyer_enterprise_id integer,offer_id integer,agreed_day integer,status text);
+                insert into merchant_trade_contracts values(1,7,8,10,'fulfilled');
+                create table war_supply_ledger(id integer primary key,force_id integer,day integer,entry_kind text,quantity real);
+                insert into war_supply_ledger values(1,5,10,'resupplied',5);
+            """)
+            def candidate(provider,kind,payload=None):
+                return N(execution_kind=provider,action_kind=kind,payload=payload or {},key=kind)
+            def check(choice,result,snapshot):
+                return runtime.qualify_native_effect(c,2,10,choice,result,snapshot)
+            domain=candidate('domain_action','adjust_training_effort')
+            before=runtime.native_effect_snapshot(c,domain)
+            self.assertEqual(check(domain,{'attempt_id':1},before)[0],'unverified')
+            c.execute("insert into autonomous_action_attempts values(2,2,10,'adjust_training_effort','blocked')")
+            self.assertEqual(check(domain,{'attempt_id':2},before),('blocked','autonomous_action_attempts',2))
+            c.execute("insert into autonomous_action_attempts values(3,2,10,'adjust_training_effort','applied')")
+            self.assertEqual(check(domain,{'attempt_id':3},before),('verified','autonomous_action_attempts',3))
+            c.execute("insert into autonomous_action_attempts values(4,3,10,'adjust_training_effort','applied')")
+            self.assertEqual(check(domain,{'attempt_id':4},before)[0],'unverified')
+            generic=candidate('interaction','request')
+            before=runtime.native_effect_snapshot(c,generic)
+            self.assertEqual(check(generic,{'interaction_id':1},before)[0],'blocked')
+            self.assertEqual(check(generic,{'interaction_id':2},before)[0],'unverified')
+            c.execute("insert into interactions values(3,2,10,'pending')")
+            self.assertEqual(check(generic,{'interaction_id':3},before),('verified','interactions',3))
+            domain=candidate('domain_action','seek_work')
+            before=runtime.native_effect_snapshot(c,domain)
+            c.execute("insert into autonomous_action_attempts values(5,2,10,'seek_work','eligible')")
+            self.assertEqual(check(domain,{'attempt_id':5,'interaction_id':1},before)[0],'blocked')
+            c.execute("insert into interactions values(4,2,10,'pending')")
+            self.assertEqual(check(domain,{'attempt_id':5,'interaction_id':4},before),('verified','interactions',4))
+            merchant=candidate('merchant_action','accept_trade_offer',{'enterprise_id':7,'offer_id':8})
+            before=runtime.native_effect_snapshot(c,merchant)
+            self.assertEqual(check(merchant,{'summary':'success','contract_id':1},before)[0],'unverified')
+            c.execute("insert into merchant_trade_contracts values(2,7,8,10,'breached'),(3,7,8,10,'in_transit')")
+            self.assertEqual(check(merchant,{'contract_id':2},before)[0],'unverified')
+            self.assertEqual(check(merchant,{'blocked':True,'contract_id':3},before)[0],'blocked')
+            self.assertEqual(check(merchant,{'contract_id':3},before),('verified','merchant_trade_contracts',3))
+            war=candidate('war_action','resupply_force',{'force_id':5})
+            before=runtime.native_effect_snapshot(c,war)
+            c.execute("insert into war_supply_ledger values(2,5,10,'consumed',2)")
+            self.assertEqual(check(war,{'summary':'resupply reviewed','force_id':5},before)[0],'unverified')
+            c.execute("insert into war_supply_ledger values(3,5,10,'resupplied',2)")
+            self.assertEqual(check(war,{'force_id':5},before),('verified','war_supply_ledger',3))
+
+
 class ScheduledVerificationTests(unittest.TestCase):
     def fixture(self,c,reported):
         from rpg_world.environment import SCHEMA as EXPLORATION_SCHEMA

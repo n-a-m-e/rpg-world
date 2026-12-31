@@ -3,7 +3,7 @@ Caerness owns calendar/location/commerce; the sole subday clock is explore_clock
 Aevum owns integrated actors' need snapshots; PopSim/Questless are transient projections.
 """
 from __future__ import annotations
-import argparse,contextlib,copy,io,json,sys
+import argparse,contextlib,copy,importlib,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
 from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
@@ -51,6 +51,12 @@ create table if not exists sched_instructions(
     check(consumed_action is null or consumed_decision is null),
     check((kind='stay' and target_location is not null and expires_tick is not null) or (kind<>'stay' and target_location is null)),
     check((interrupted_tick is null and interruption_reason is null) or (interrupted_tick>=issued_tick and interruption_reason is not null)));
+create table if not exists sched_native_execution(
+    decision integer primary key references decisions(id) on delete cascade,
+    instruction text references sched_instructions(id),
+    status text not null check(status in ('verified','blocked','unverified')),
+    effect_kind text, effect_id integer,
+    check(status<>'verified' or effect_kind is not null));
 create table if not exists sched_collective_outcomes(
     instruction text references sched_instructions(id), tick integer not null,
     status text not null, anonymous_count integer not null check(anonymous_count>=0),
@@ -322,6 +328,171 @@ def native_decision_candidates(c, actor, tier, day):
     return envelope,candidates
 
 
+# Observe the pinned executor's return value without reimplementing its
+# mutations. The generic native decision record says "applied" even on a
+# blocked outcome, so only the domain owner's new records qualify an effect.
+_NATIVE_EXECUTORS={
+    'domain_action':('decisions','execute_domain_action'),
+    'interaction':('decisions','create_interaction'),
+    'merchant_action':('merchant','execute_merchant_action'),
+    'growth_action':('growth','execute_growth_action'),
+    'war_action':('war','execute_war_action'),
+    'political_action':('conflict','execute_political_action'),
+    'opportunity_action':('opportunity','execute_opportunity_action'),
+    'underworld_action':('underworld_decisions','execute_underworld_action'),
+}
+_NATIVE_EFFECT_TABLES={
+    'domain_action':('autonomous_action_attempts','interactions'),
+    'interaction':('interactions',),
+    'merchant_action':('merchant_trade_contracts','commercial_shipments','merchant_market_observations'),
+    'growth_action':('regional_public_projects','regional_security_assignments','regional_fiscal_entries'),
+    'war_action':('war_supply_ledger',),
+    'political_action':('conflict_responses',),
+    'opportunity_action':('opportunity_searches','opportunity_proposals','interactions'),
+    'underworld_action':('underworld_operations',),
+}
+_FORCE_ORDER='select status,current_route_id,segment_target_location_id,segment_due_day,next_review_day from war_campaign_forces where id=?'
+
+
+def native_effect_snapshot(c,candidate):
+    """Remember only the relevant authority's receipt frontier, not the world."""
+    watermarks={table:val(c,f'select coalesce(max(id),0) from {table}')
+        for table in _NATIVE_EFFECT_TABLES.get(candidate.execution_kind,()) if schema_installed(c,table)}
+    prior=None
+    if candidate.execution_kind=='war_action' and candidate.action_kind=='withdraw_force':
+        before=row(c,_FORCE_ORDER,(candidate.payload.get('force_id'),))
+        prior=tuple(before) if before is not None else None
+    return watermarks,prior
+
+
+def qualify_native_effect(c,actor,day,candidate,result,snapshot):
+    """Qualify concrete native effects, including initiation rather than final outcomes.
+
+    A blocked handler or a recycled refused interaction is never a success.
+    Unrecognized or missing evidence fails closed; do not parse prose summaries.
+    """
+    provider=candidate.execution_kind;kind=candidate.action_kind;payload=candidate.payload
+    watermarks,prior=snapshot
+    def fresh(table,id=None,where='1',args=()):
+        if table not in watermarks:return None
+        if id is not None:
+            if type(id) is not int:return None
+            return row(c,f'select id from {table} where id>? and id=? and ({where})',(watermarks[table],id,*args))
+        return row(c,f'select id from {table} where id>? and ({where}) order by id limit 1',(watermarks[table],*args))
+    def proof(table,id,where='1',args=()):
+        if id is None:return ('unverified',None,None)
+        return ('verified',table,id) if fresh(table,id,where,args) else ('unverified',None,None)
+    def new_record(table,where,args):
+        evidence=fresh(table,where=where,args=args)
+        return ('verified',table,evidence[0]) if evidence else ('unverified',None,None)
+    def interaction(id):
+        if type(id) is not int:return ('unverified',None,None)
+        existing=row(c,'select status from interactions where id=?',(id,))
+        if existing and existing[0]!='pending':return ('blocked','interactions',id)
+        return proof('interactions',id,"proposer_actor_id=? and created_day=? and status='pending'",(actor,day))
+    if provider=='hold' and candidate.key=='hold:current_commitments':
+        # The requested effect is making no new commitment at this review.
+        return ('verified','hold',None)
+    if not isinstance(result,dict):return ('unverified',None,None)
+    if provider=='domain_action':
+        aid=result.get('attempt_id')
+        if type(aid) is int and fresh('autonomous_action_attempts',aid,'actor_id=? and day=? and action_kind=?',(actor,day,kind)):
+            status=val(c,'select status from autonomous_action_attempts where id=?',(aid,))
+            if status in ('blocked','refused','failed'):return ('blocked','autonomous_action_attempts',aid)
+            if result.get('blocked'):return ('blocked','autonomous_action_attempts',aid)
+            if status=='applied':return ('verified','autonomous_action_attempts',aid)
+            if status=='eligible':return interaction(result.get('interaction_id'))
+    if result.get('blocked'):return ('blocked',None,None)
+    if provider=='interaction':return interaction(result.get('interaction_id'))
+    if provider=='merchant_action':
+        if kind=='accept_trade_offer':
+            return proof('merchant_trade_contracts',result.get('contract_id'),
+                "buyer_enterprise_id=? and offer_id=? and agreed_day=? and status in ('accepted','in_transit','fulfilled')",
+                (payload.get('enterprise_id'),payload.get('offer_id'),day))
+        if kind=='move_stock_to_market':
+            return proof('commercial_shipments',result.get('shipment_id'),
+                "enterprise_id=? and source_stock_id=? and started_day=? and status in ('in_transit','stalled','delivered')",
+                (payload.get('enterprise_id'),payload.get('stock_id'),day))
+        if kind=='refresh_market_report':
+            return proof('merchant_market_observations',result.get('observation_id'),
+                'enterprise_id=? and observer_actor_id=? and location_id=? and good_id=?',
+                (payload.get('enterprise_id'),actor,payload.get('location_id'),payload.get('good_id')))
+    if provider=='growth_action':
+        if kind=='repair_route':
+            return proof('regional_public_projects',result.get('project_id'),
+                "polity_id=? and route_id=? and started_day=? and project_kind='road_repair'",
+                (payload.get('polity_id'),payload.get('route_id'),day))
+        if kind=='secure_route':
+            return proof('regional_security_assignments',result.get('security_assignment_id'),
+                "polity_id=? and route_id=? and status='active'",(payload.get('polity_id'),payload.get('route_id')))
+        if kind=='borrow_for_project':
+            return new_record('regional_fiscal_entries',
+                "polity_id=? and day=? and direction='inflow' and entry_kind='borrowing' and amount=?",
+                (payload.get('polity_id'),day,payload.get('amount')))
+    if provider=='war_action':
+        force=payload.get('force_id')
+        if kind=='resupply_force':
+            return new_record('war_supply_ledger',"force_id=? and day=? and entry_kind='resupplied' and quantity>0",(force,day))
+        if kind=='withdraw_force':
+            after=row(c,_FORCE_ORDER,(force,))
+            if after and after[0]=='withdrawing' and prior is not None and tuple(after)!=prior:
+                return ('verified','war_campaign_forces',force)
+    if provider=='political_action':
+        return proof('conflict_responses',result.get('response_id'),'actor_id=? and day=? and incident_id=? and response_kind=?',
+            (actor,day,payload.get('incident_id'),kind))
+    if provider=='opportunity_action':
+        if kind=='start_opportunity_search':
+            return proof('opportunity_searches',result.get('search_id'),'seeker_actor_id=? and seeker_institution_actor_id=? and created_day=?',
+                (actor,payload.get('institution_actor_id'),day))
+        if kind=='approach_opportunity_candidate':
+            effect=interaction(result.get('interaction_id'))
+            if effect[0]!='verified':return effect
+            return proof('opportunity_proposals',result.get('proposal_id'),
+                "proposer_actor_id=? and status='pending' and created_day=?",(actor,day))
+    if provider=='underworld_action':
+        if kind=='seek_truce':
+            return new_record('underworld_operations',
+                "day=? and operation_kind='truce' and target_organization_id=? and result='completed' and json_extract(metadata_json,'$.dec01_actor_id')=?",
+                (day,payload.get('target_organization_id'),actor))
+        if kind=='expand_protection_account' and not result.get('created'):return ('blocked',None,None)
+        expected='investigate_claim' if kind=='investigate_underworld_claim' else kind
+        status='ongoing' if kind=='investigate_underworld_claim' else 'completed'
+        return proof('underworld_operations',result.get('operation_id'),'day=? and operation_kind=? and result=?',(day,expected,status))
+    return ('unverified',None,None)
+
+
+def execute_native_candidate(c,actor,tier,day,candidate,evaluation,request):
+    from engine import decisions
+    snapshot=native_effect_snapshot(c,candidate)
+    result=None
+    executor=_NATIVE_EXECUTORS.get(candidate.execution_kind)
+    with contextlib.ExitStack() as stack:
+        if executor:
+            module=importlib.import_module('engine.'+executor[0])
+            original=getattr(module,executor[1])
+            def observe(*args,**kwargs):
+                nonlocal result
+                value=original(*args,**kwargs)
+                result={'interaction_id':value} if candidate.execution_kind=='interaction' else value
+                return value
+            stack.enter_context(patch.object(module,executor[1],new=observe))
+        decision=decisions.apply_decision(c,actor,tier,day,decisions.candidate_to_proposal(candidate,evaluation))
+    if not row(c,"select 1 from decisions where id=? and actor_id=? and day=? and status='applied'",(decision,actor,day)):
+        status,effect,id='unverified',None,None
+    else:status,effect,id=qualify_native_effect(c,actor,day,candidate,result,snapshot)
+    instruction=request[0] if request else None
+    c.execute('insert into sched_native_execution values(?,?,?,?,?)',(decision,instruction,status,effect,id))
+    if request and request[2]=='once':
+        if status=='verified':
+            c.execute('update sched_instructions set consumed_decision=? where id=?',(decision,instruction))
+        elif status=='unverified':
+            # The unknown effect may already have changed native state. Do not
+            # silently retry a one-shot command that may have taken effect.
+            c.execute('update sched_instructions set interrupted_tick=?,interruption_reason=? where id=?',
+                (day*48,'native execution effect unverified; inspect before reissuing',instruction))
+    return decision
+
+
 def native_instruction_decision(c, actor, tier, day, original):
     """Use the native review's clock, candidate audit and action execution.
     No extra decision is produced and no specialist state is authoritative here.
@@ -335,7 +506,7 @@ def native_instruction_decision(c, actor, tier, day, original):
     modelled=row(c,'select 1 from sched_actor_biology where actor=?',(actor,))
     if not busy and not modelled and not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
-            and cancelled_tick is null and consumed_action is null and consumed_decision is null""",(actor,day*48,day*48)):
+            and cancelled_tick is null and interrupted_tick is null and consumed_action is null and consumed_decision is null""",(actor,day*48,day*48)):
         return original(c,actor,tier,day)
     from engine import decisions, decision_runtime
     envelope,candidates=native_decision_candidates(c,actor,tier,day)
@@ -355,10 +526,7 @@ def native_instruction_decision(c, actor, tier, day, original):
         # generated feasible set, avoiding a second context-cache mutation.
         with patch.object(decision_runtime,'generate_candidates',new=lambda *args:feasible):
             candidate,evaluation=decision_runtime.choose_candidate(c,actor,tier,day,envelope)
-    decision=decisions.apply_decision(c,actor,tier,day,decisions.candidate_to_proposal(candidate,evaluation))
-    if request and kind=='once':
-        c.execute('update sched_instructions set consumed_decision=? where id=?',(decision,id))
-    return decision
+    return execute_native_candidate(c,actor,tier,day,candidate,evaluation,request)
 
 
 # Native reviews previously resolved background processes opportunistically.
@@ -1026,8 +1194,10 @@ class InstructionOperations:
                 receipt['outcome']={k:outcome[k] for k in own_fields if k in outcome}
                 receipt['own_needs_after']=result.get('needs',{})
             activities.append(receipt)
-        native=[dict(r) for r in c.execute("""select id,day,action_type,status,target_goal_id
-                from decisions where actor_id=? and day>=? order by day,id""",(actor,(since+47)//48))]
+        native=[dict(r) for r in c.execute("""select d.id,d.day,d.action_type,d.status decision_status,d.target_goal_id,
+                coalesce(x.status,'unqualified') execution_status,x.effect_kind,x.effect_id,x.instruction
+                from decisions d left join sched_native_execution x on x.decision=d.id
+                where d.actor_id=? and d.day>=? order by d.day,d.id""",(actor,(since+47)//48))]
         instructions=[dict(r) for r in c.execute("""select id,kind,choice,priority,issued_tick,
                 activates_tick,expires_tick,target_location,window_start,window_end,
                 cancelled_tick,interrupted_tick,interruption_reason,consumed_action,consumed_decision,native_goal
@@ -1213,7 +1383,7 @@ class Scheduler(Loop,InstructionOperations):
         self.sleep=apply_sleep_need_recovery;self.resolve_action=resolve_self_directed_action;self.recent=record_recent_action;self.note=note_perception
     def install(self,c):
         if schema_installed(c,'sched_config'):
-            if (not schema_installed(c,'sched_native_role_reviews') or
+            if (not schema_installed(c,'sched_native_role_reviews') or not schema_installed(c,'sched_native_execution') or
                     any(r[1]=='due_tick' and r[3] for r in c.execute('pragma table_info(sched_reconsider)')) or
                     not row(c,"select 1 from sched_biology where id='native/unknown'")):
                 raise ValueError('Obsolete scheduling schema; install from a native world into the current schema')
@@ -1264,6 +1434,10 @@ class Scheduler(Loop,InstructionOperations):
                 where a.actor_type='character' and a.status not in ('dead','deceased','historical')
                 and ((r.actor is null and not {counted}) or (r.actor is not null and {counted})
                     or b.actor is null or m.actor is null) limit 1"""), 'Living character has missing or duplicate execution ownership'
+        assert not row(c,"""select i.id from sched_instructions i
+            left join sched_native_execution x on x.decision=i.consumed_decision
+            left join decisions d on d.id=i.consumed_decision where i.consumed_decision is not null
+            and (x.status is not 'verified' or x.instruction is not i.id or d.actor_id is not i.actor)"""), 'Native instruction has no verified execution effect'
         assert tick//48==self.sim.current_day(c)
         assert all(t==tick for t, in c.execute('select observed_tick from sched_roster'))
         assert not c.execute('select 1 from sched_accounts a join civilian_enterprises e on e.id=a.enterprise where e.owner_actor_id<>a.actor or e.cash<0').fetchall()

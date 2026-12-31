@@ -92,6 +92,34 @@ This does not yet eliminate per-tick frontier projections or prove exact
 next-event scheduling for every provider. The scheduler requires its current
 schema (nullable idle review deadline).
 
+## Verified native character execution receipts
+
+Caerness's native decision status is a selection/execution audit, not a
+guarantee of the intended effect: the pinned executor also writes "applied"
+for some rejected or blocked handlers. The common character review adapter
+now records a separate `sched_native_execution` row tied to the exact native
+decision and, when present, the selected instruction. Its outcome is
+`verified`, `blocked` or `unverified`; the native decision itself is unchanged.
+
+Observe the original domain executor's return value, then check the new
+native action-attempt, interaction, contract, shipment, project, search,
+operation or resource-ledger record as appropriate. Verify a withdrawal from
+the actual changed native force order. A previously refused interaction,
+blocked action, stale record, empty resupply review or unrecognized effect
+cannot earn a success receipt. The baseline hold intentionally makes no new
+commitment; it does not promise later immobility. Verified initiation (for
+example a pending interaction, shipment or funded project) is evidence only
+of that initiation, not acceptance, delivery or eventual project completion.
+
+Only a verified one-shot action consumes its external instruction. A blocked
+attempt remains pending until expiry/cancellation or a later eligible review.
+An unverified one-shot is interrupted, not consumed, to avoid silently
+repeating a possibly effective mutation. Native decisions executed outside the
+qualified character review adapter are exposed as unqualified, not verified.
+Character-facing outcomes distinguish native decision_status from
+execution_status and identify the persisted effect when available.
+The current scheduler schema is required; no old save migration is included.
+
 ## Scheduled map verification
 
 A pending, accepted firsthand-verification objective is a normal character

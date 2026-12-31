@@ -9,7 +9,7 @@ import sqlite3
 import sys
 from pathlib import Path
 from unittest.mock import patch
-from rpg_world.runtime import SCHEMA,Scheduler,release_native_camera,advance_native_with_instructions,within_location,enforce_stay_constraints,synchronize_native_role_reviews
+from rpg_world.runtime import SCHEMA,Scheduler,release_native_camera,advance_native_with_instructions,within_location,enforce_stay_constraints,synchronize_native_role_reviews,native_instruction_decision
 from rpg_world.state import digest,commit_world_tick,branch_world_tick,install_world_clock,assert_database_integrity,val
 from engine import simulation,ecology
 
@@ -61,6 +61,7 @@ def qualify(source,destination):
                 assert decision is not None,(actor,'native review did not execute instruction')
                 assert val(c,'select actor_id from decisions where id=?',(decision,))==actor
                 assert val(c,'select selected_candidate_key from decision_evaluations where decision_id=?',(decision,))=='hold:current_commitments'
+                assert tuple(c.execute('select status,effect_kind from sched_native_execution where decision=?',(decision,)).fetchone())==('verified','hold')
             assert val(c,'select count(*) from sched_roster')==0
             assert_database_integrity(c)
             checkpoint=commit_world_tick(c)
@@ -76,6 +77,62 @@ def qualify(source,destination):
         assert branch_world_tick(c,original,'instruction_verify_original')==tick+48
         assert digest(c)==first
         print('PASS native character instructions, exact logical replay, alternative timeline and original restoration',first)
+        assert branch_world_tick(c,initial,'native_effect_qualification')==tick
+        from engine import decisions,decision_runtime,interactions
+        actor,peer=actors
+        hold=decision_runtime.DecisionCandidate('hold:current_commitments','baseline','hold_position',2.6,
+            'Keep existing commitments','hold')
+        blocked=decision_runtime.DecisionCandidate('qualification:stale_training','ordinary_domain','adjust_training_effort',9,
+            'Qualification: enrollment disappeared after candidate discovery','domain_action',
+            payload={'mode':'direct','payload':{'enrollment_id':-1}})
+        contact=decision_runtime.DecisionCandidate('qualification:contact','qualification','request',9,
+            'Qualification: request a conversation','interaction',target_actor_id=peer,interaction_type='request',
+            payload={'purpose':'Native receipt qualification'})
+        refusal=decision_runtime.DecisionCandidate('qualification:refusal','qualification','request',9,
+            'Qualification: repeated refusal','interaction',target_actor_id=peer,interaction_type='request',
+            payload={'purpose':'Native receipt refusal qualification'})
+        unknown=decision_runtime.DecisionCandidate('qualification:unknown','qualification','unknown_effect',9,
+            'Qualification: unrecognized executable consequence','qualification_unknown')
+        def native_effect_run():
+            c.execute('begin immediate')
+            # Calibrate three previous refusals; the actual pinned native
+            # re-approach guard returns an old interaction instead of creating one.
+            refused=[]
+            for _ in range(3):
+                iid=interactions.create_interaction(c,actor,peer,'request',day,terms=refusal.payload)
+                c.execute("update interactions set status='rejected',resolved_day=? where id=?",(day,iid))
+                refused.append(iid)
+            assert len(set(refused))==3
+            for identifier,candidate in (('blocked',blocked),('contact',contact),('refusal',refusal),('unknown',unknown)):
+                scheduler.instruct(c,identifier,actor,'native:'+candidate.key,96,priority=10 if identifier=='blocked' else 20)
+                with patch('rpg_world.runtime.native_decision_candidates',return_value=({},[hold,candidate])):
+                    decision=native_instruction_decision(c,actor,'ACTIVE',day,decisions.decide_actor)
+                receipt=c.execute('select instruction,status,effect_kind,effect_id from sched_native_execution where decision=?',(decision,)).fetchone()
+                assert receipt[0]==identifier
+                assert val(c,'select status from decisions where id=?',(decision,))=='applied'
+                consumed=val(c,'select consumed_decision from sched_instructions where id=?',(identifier,))
+                if identifier=='blocked':
+                    assert receipt[1:3]==('blocked','autonomous_action_attempts'),tuple(receipt)
+                    assert val(c,'select status from autonomous_action_attempts where id=?',(receipt[3],))=='blocked'
+                    assert consumed is None
+                    assert val(c,'select interrupted_tick from sched_instructions where id=?',(identifier,)) is None
+                elif identifier=='contact':
+                    assert receipt[1:3]==('verified','interactions'),tuple(receipt)
+                    assert val(c,'select status from interactions where id=?',(receipt[3],))=='pending'
+                    assert consumed==decision
+                elif identifier=='refusal':
+                    assert receipt[1:3]==('blocked','interactions') and receipt[3] in refused
+                    assert consumed is None
+                else:
+                    assert receipt[1]=='unverified' and consumed is None
+                    assert val(c,'select interrupted_tick from sched_instructions where id=?',(identifier,))==tick
+            assert_database_integrity(c)
+            commit_world_tick(c)
+            return digest(c)
+        effects=native_effect_run()
+        assert branch_world_tick(c,initial,'native_effect_replay')==tick
+        assert native_effect_run()==effects
+        print('PASS actual Caerness blocked domain action and refused re-approach remain pending, real interaction earns receipt, unverified effect interrupts and all replay exactly',effects)
         assert branch_world_tick(c,initial,'stay_qualification')==tick
         # Find a real actor with a usable outbound native route. Start a native
         # plan as test calibration, then exercise the same stay instruction API.
