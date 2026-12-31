@@ -877,6 +877,14 @@ def advance_group_needs(c,before,after,awake,sleep):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=before:raise ValueError('Subset physiology frontier mismatch')
         updated=advance_execution_subsets(states,before,after,awake,sleep,scale,sleep_scale)
+        if schema_installed(c,'sched_group_execution_membership'):
+            identified,identity_tick=load_identified_group_execution(c,cohort)
+            projected=merge_execution_subsets([(sum(last-first+1 for first,last in intervals),state)
+                for intervals,state in identified])
+            if identity_tick==before and projected==states:
+                transformed=transform_identified_execution_subsets(identified,
+                    lambda count,state:advance_execution_subsets([(count,state)],before,after,awake,sleep,scale,sleep_scale))
+                store_identified_group_execution(c,cohort,transformed,after)
         store_execution_subsets(c,cohort,updated,after)
 
 
