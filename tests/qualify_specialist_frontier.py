@@ -238,6 +238,11 @@ def qualify_universal(sources,opening,destination):
             assert runtime.InstructionOperations().set_background_detail(c,*sample,'aggregate')['need_state'] is not None
             assert actor_mind(c,background)==mind
             scheduler.set_detail(c,background,'auto')
+            # Calibrate a real need, not an instruction or a selected action.
+            background_mind=actor_mind(c,background)
+            background_mind['needs']['fatigue']=95
+            persist_actor_mind(c,background,background_mind)
+            assert not row(c,'select 1 from sched_instructions where actor=?',(background,))
             # Food and native enterprise stock are explicit test materials,
             # not production-created inventory.
             eligible=[a for a in natives if runtime.allowed_activity(c,a,'eat') and
@@ -323,6 +328,8 @@ def qualify_universal(sources,opening,destination):
                 and a.status not in ('dead','deceased','historical') and (r.actor is null or b.actor is null)""")
             for a,duration in ((pet,8),(monster,24)):
                 assert row(c,"select 1 from sched_activities where actor=? and kind='sleep' and status='completed' and due_tick-started_tick=?",(a,duration))
+            assert not row(c,'select 1 from sched_instructions where actor=?',(background,))
+            assert row(c,"select 1 from sched_activities where actor=? and kind='sleep' and status='completed'",(background,)), 'Resolved background character never autonomously completed sleep'
             sleepers=val(c,"select count(distinct actor) from sched_activities where kind='sleep' and status='completed'")
             assert sleepers>=len(natives),sleepers
             assert not row(c,"select 1 from sched_activities where kind='idle'"),'Autonomous non-actions fabricated idle receipts'
