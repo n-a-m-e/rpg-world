@@ -958,8 +958,9 @@ class Scheduler(Loop,InstructionOperations):
                 order by uid""",(cohort,)).fetchall()
             actors=[];inheritance=[]
             # Validate the immutable opening frontier once, before native extraction.
-            from .population import load_identified_group_execution
-            states,_=load_identified_group_execution(c,cohort)
+            from .population import load_identified_group_execution,store_identified_group_execution
+            states,frontier=load_identified_group_execution(c,cohort)
+            if members and frontier!=self.clock(c):raise ValueError('Population expansion requires current execution frontier')
             opening=sorted((lo,hi,state) for intervals,state in states for lo,hi in intervals)
             index=0
             for uid, in members:
@@ -969,11 +970,12 @@ class Scheduler(Loop,InstructionOperations):
                 activity=state.get('activity')
                 if activity and activity['due_tick']>self.clock(c) and activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
                     raise ValueError('Cannot expand unsupported running activity')
-                actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance)
+                actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
                 owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
                 if owner is None or owner[0]!='individual':
                     raise ValueError('Native execution fallback did not transfer identity')
                 actors.append(actor)
+            store_identified_group_execution(c,cohort,[],self.clock(c))
             self.refresh_roster(c)
             for actor in actors:self.set_detail(c,actor,'aggregate')
             self.refresh_collective_instructions(c)

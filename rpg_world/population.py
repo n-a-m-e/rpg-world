@@ -833,7 +833,7 @@ def advance_group_needs(c,before,after,awake,sleep):
         store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in transformed],after)
 
 
-def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None):
+def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,opening_state=None):
     """Reveal one anonymous member, then retain its native actor identity.
 
     UIDs are allocated at population creation or birth, never at resolution.
@@ -859,7 +859,10 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None)
     if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
     if identity['actor'] is not None:return identity['actor']
     partition=None
-    if schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
+    if opening_state is not None:
+        if deferred_inheritance is None:raise ValueError('Opening state requires batch resolution')
+        partition=(json.loads(dump(opening_state)),None)
+    elif schema_installed(c,'sched_group_execution_membership') and row(c,'select 1 from sched_group_execution_membership where cohort=?',(cohort,)):
         identified,identity_tick=load_identified_group_execution(c,cohort)
         if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
         partition=extract_identified_execution_member(identified,ordinal)
@@ -877,7 +880,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None)
     if partition is not None:
         selected,survivors=partition
         initial=selected['needs']
-        store_identified_group_execution(c,cohort,survivors,tick)
+        if survivors is not None:store_identified_group_execution(c,cohort,survivors,tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     if deferred_inheritance is None:scheduler.refresh_roster(c)
     if partition is not None:
