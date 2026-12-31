@@ -326,12 +326,26 @@ def disclosure_scores(score,character,world,known_lead,alternative_lead):
     return dict(choice=choice,lead=known_lead if choice=='disclose' else alternative_lead,scores=scores)
 
 
-def read_actor_memory(runtime,c,actor):
-    """Load the actor's existing verified memory without decay or writes."""
-    prior=actor_memory_record(c,actor,required=False)
+def read_memory_snapshot(runtime,prior):
+    """Load the exact verified memory without decay or writes."""
     if prior is None:return None
     with tempfile.TemporaryDirectory() as tmp:
         return runtime.load_memory(prior,Path(tmp)/'memory.json')
+
+
+def read_actor_memory(runtime,c,actor):
+    """Load the actor's existing verified memory without decay or writes."""
+    return read_memory_snapshot(runtime,actor_memory_record(c,actor,required=False))
+
+
+def project_learned_preferences(mind,memory):
+    """Identical learned scoring preferences, independent of snapshot storage."""
+    prefs=dict(mind.get('activity_preferences',{}))
+    if memory is not None:
+        for key,sig in [('prepare','meal:prepared'),('family_duty','family:duty')]:
+            links=memory.get_links_for_event(sig)
+            if links:prefs[key]=100*links[0].predicted_value
+    return dict(mind,activity_preferences=prefs)
 
 
 def observed_outcome_snapshot(runtime,prior,clock,*,event_type,signature,outcome,positive,delay,first_link=True):

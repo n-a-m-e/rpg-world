@@ -2031,7 +2031,6 @@ class SchedulerMigrationTest(unittest.TestCase):
                 "insert into actors values(1,'character','active',5)",
                 "update sched_population_groups set next_tick=41 where cohort=7",
                 "insert into sched_biology_capabilities values('fixture','family')",
-                "insert into sched_collective_food_access values(7,10,1)",
                 "insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick) values('other',7,'family','once',0,40,40)",
             ):
                 c.execute('savepoint denied')
@@ -2039,6 +2038,24 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant),change)
                 c.execute('rollback to denied')
                 c.execute('release denied')
+            # A genuine owner grant is a qualified external resource, not
+            # a reason to expand the entire cohort. Urgent interruption still
+            # falls back to the native scheduler.
+            scheduler.recovery={'consume':('eat',40)}
+            c.execute("insert into actors values(1,'character','active',5)")
+            c.execute("insert into sched_actor_biology values(1,'fixture')")
+            c.execute("insert into possessions values(10,1,2,'held','food')")
+            c.execute('insert into sched_collective_food_access values(7,10,1)')
+            self.assertEqual(scheduler.compressed_basic_plan(c,40,participant,running_only=True),plan)
+            hungry={'needs':{'fatigue':0,'hunger':100}}
+            store_identified_group_execution(c,7,[([(1,2)],hungry)],40)
+            meal=scheduler.compressed_basic_plan(c,40,participant)
+            self.assertEqual(meal[0][1]['activity']['kind'],'eat:10')
+            self.assertEqual(meal[0][1]['activity']['decision']['interruption'],'urgent feasible food action')
+            urgent=dict(plan[0][1],needs={'fatigue':80,'hunger':100})
+            store_identified_group_execution(c,7,[([(1,2)],urgent)],40)
+            self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant))
+            store_identified_group_execution(c,7,plan,40)
             c.execute('create table explore_visits(actor integer)')
             c.execute('insert into explore_visits values(1)')
             self.assertFalse(scheduler.compressed_basic_environment(c,40))

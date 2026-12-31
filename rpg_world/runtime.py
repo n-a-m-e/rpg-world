@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
                          new_activity_mind,project_need_quantities,reward_activity_mind,
-                         observed_outcome_snapshot,
+                         observed_outcome_snapshot,read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
@@ -174,6 +174,18 @@ def choose_frontier_activity(decision, allowed, request):
 def permanent_execution_key(actor,identity=None):
     """Order by permanent origin, never the order of materialisation."""
     return tuple(identity) if identity is not None and identity[0] is not None else ('native',0,actor)
+
+
+def basic_frontier_activity(key):
+    """Activities with the shared compressed settlement kernel."""
+    return key in ('sleep','idle') or key.startswith('eat:')
+
+
+def captured_basic_activity(activity):
+    """A representation-neutral opening decision, not an inferred historical plan."""
+    decision=activity.get('decision',{})
+    return (basic_frontier_activity(activity['kind']) and 'actor' in decision
+        and decision['actor'] is None and decision.get('selected')==activity['kind'])
 
 
 def supported_frontier_activity(key):
@@ -1491,7 +1503,7 @@ class Scheduler(Loop,InstructionOperations):
             if duration!=due-start:raise ValueError('Specialist activity handoff duration mismatch')
         action=f'frontier:{start}:{actor}'
         execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True) if instruction is not None else None
-        if kind in ('sleep','idle') and 'actor' in decision and decision['actor'] is None:
+        if captured_basic_activity(activity):
             # Qualified shared opening decisions have precisely the singleton
             # facts, without any identity-specific field in the shared payload.
             decision['actor']=actor
@@ -1701,25 +1713,30 @@ class Scheduler(Loop,InstructionOperations):
             actions.extend(self.food_activity_candidates(needs,
                 (f['item'] for f in self.collective_food_candidates(c,cohort))))
         actions=[a for a in actions if model_allows_activity(c,model,a['name'])]
-        scores=self.score_activity_candidates(c,mind,actions,threshold)
+        prior=state.get('memory')
+        if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
+        scoring_mind=project_learned_preferences(mind,read_memory_snapshot(self,prior))
+        scores=self.score_activity_candidates(c,scoring_mind,actions,threshold)
         instruction=None;mode=None
-        kind,request,_=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
+        kind,request,urgent=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
             receipts=completed_subset_instructions(state))
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:
             if not capture_basic_decision:return state
             if row(c,"select 1 from sched_biology where id='native/unknown'"):
                 caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
-                wait=idle_waits_for_need_event(dict(needs=needs,scores=scores),caps,threshold,False)
+                wait=idle_waits_for_need_event(dict(needs=needs,scores=scores),caps,threshold,
+                    self.collective_food_access_signal(c,cohort))
                 return dict(state,reconsider_due_tick=idle_reconsider_deadline(tick,wait))
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
         location=val(c,'select location_id from cohorts where id=?',(cohort,))
         decision=None
-        if capture_basic_decision and kind in ('sleep','idle'):
+        if capture_basic_decision and basic_frontier_activity(kind):
             # Admission proves no external candidate provider can contribute.
             # Identical opening facts are recorded by the native singleton path.
             decision=frontier_decision_record(None,tick,location,needs,sha(dump(mind)),kind,scores)
             decision['dc']=12
+            if urgent:decision['interruption']='urgent feasible food action'
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode,
             start_location=location,decision=decision))
 
@@ -1794,8 +1811,17 @@ class Scheduler(Loop,InstructionOperations):
         if phase=='interrupted':
             return [(count,record_subset_receipt(state,activity,tick,
                 {'status':'interrupted','reason':'death, native travel or native location changed'}))]
+        canonical=captured_basic_activity(activity)
+        unavailable='activity no longer feasible' if canonical else 'food is no longer held or edible'
         def consume(item):
             food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
+            if canonical:
+                model=val(c,'select model from sched_population_groups where cohort=?',(cohort,))
+                # The shared candidate gate is the native completion-time
+                # revalidation. Scarce portions are not reserved at opening.
+                if (not food or not self.food_activity_candidates(state['needs'],(item,))
+                    or not model_allows_activity(c,model,activity['kind'])):
+                    return {'status':'invalidated','reason':unavailable}
             portions=min(count,food['portions']) if food else 0
             return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
         outcome=self.settle_activity_effect(activity['kind'],consume)
@@ -1805,7 +1831,7 @@ class Scheduler(Loop,InstructionOperations):
         if portions:
             if portions<count:
                 remainder=[(count-portions,record_subset_receipt(copy.deepcopy(state),activity,tick,
-                    {'status':'invalidated','reason':'food is no longer held or edible'}))]
+                    {'status':'invalidated','reason':unavailable}))]
                 count=portions
             mind=new_activity_mind(state['needs'],state.get('mind'))
             reward_activity_mind(self.recent,mind,tick,'hunger',self.recovery['consume'][1],
@@ -2033,12 +2059,12 @@ class Scheduler(Loop,InstructionOperations):
             for table in ('explore_visits','explore_objectives','explore_position'))
 
     def compressed_basic_plan(self,c,tick,participant,*,running_only=False):
-        """Admit only equivalent sleep and idle intervals; fallback is native execution.
+        """Admit equivalent basic intervals; all other work uses native execution.
 
-        The base subday scheduler has no unlinked kin, accounts, possessions,
-        native decision profiles or map evidence for these permanent identities.
-        There must be no external colocated character or other cohort, no
-        granted food, and no ecological review before this interval closes.
+        Newly reserved identities have no independent kin, accounts, possessions,
+        native decision profiles or map evidence. A colocated external character
+        is admitted only as an explicit food owner; no other cohort or ecological
+        review can participate before this interval closes.
         """
         from .population import load_identified_group_execution
         cohort,model,scale,threshold=participant
@@ -2049,13 +2075,17 @@ class Scheduler(Loop,InstructionOperations):
         if not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
         if row(c,"""select 1 from actors a where a.actor_type='character'
             and a.status not in ('dead','deceased','historical') and a.current_location_id=?
-            and not exists(select 1 from sched_group_identities i where i.cohort=? and i.actor=a.id and i.retired=0) limit 1""",
-            (location,cohort)):return None
+            and not exists(select 1 from sched_group_identities i where i.cohort=? and i.actor=a.id and i.retired=0)
+            and not exists(select 1 from sched_collective_food_access g
+                join sched_actor_biology ab on ab.actor=g.owner
+                where g.cohort=? and g.owner=a.id and not exists(
+                    select 1 from sched_biology_capabilities cap where cap.model=ab.model
+                    and cap.activity not in ('sleep','idle','eat','eat-stock'))) limit 1""",
+            (location,cohort,cohort)):return None
         if row(c,"""select 1 from sched_population_groups g join cohorts x on x.id=g.cohort
             where g.cohort<>? and x.location_id=? and x.status='active' limit 1""",(cohort,location)):return None
-        if row(c,'select 1 from sched_collective_food_access where cohort=? limit 1',(cohort,)):return None
         if row(c,"""select 1 from sched_instructions where cohort=?
-            and (kind not in ('once','prefer','avoid') or choice not in ('sleep','idle')) limit 1""",(cohort,)):return None
+            and (kind not in ('once','prefer','avoid') or (choice not in ('sleep','idle') and choice not like 'eat:%')) limit 1""",(cohort,)):return None
         states,frontier=load_identified_group_execution(c,cohort)
         if not states or frontier!=tick:raise ValueError('Compressed execution requires current identity frontier')
         requests=c.execute('select id,kind from sched_instructions where cohort=?',(cohort,)).fetchall()
@@ -2073,9 +2103,8 @@ class Scheduler(Loop,InstructionOperations):
 
     def compressed_basic_state(self,c,cohort,state,tick,model,scale,threshold,requests,*,running_only):
         """Admit one exact equivalent state, independent of other cohort members."""
-        if set(state)-{'needs','mind','activity','activity_receipts','reconsider_due_tick'}:return None
-        if any(receipt['activity']['kind'] not in ('sleep','idle') or 'actor' not in receipt['activity'].get('decision',{})
-               for receipt in state.get('activity_receipts',[])):return None
+        if set(state)-{'needs','mind','activity','activity_receipts','reconsider_due_tick','memory'}:return None
+        if any(not captured_basic_activity(receipt['activity']) for receipt in state.get('activity_receipts',[])):return None
         # Waiting identities with unconsumed collective requests use native
         # reconsideration until the entire request lifecycle is qualified.
         completed=completed_subset_instructions(state)
@@ -2084,7 +2113,11 @@ class Scheduler(Loop,InstructionOperations):
             due=state['reconsider_due_tick']
             if (state.get('activity') is not None or unresolved
                 or (due is not None and (type(due) is not int or due<0))):return None
-            if due is None or due>tick:return state
+            # An indefinite native waiter is woken by a grant signal once
+            # the food gate opens; a bounded deadline remains unchanged.
+            food_wake=(due is None and state['needs'].get('hunger',0)>=FOOD_NEED_GATE
+                       and self.collective_food_access_signal(c,cohort))
+            if not food_wake and (due is None or due>tick):return state
             if running_only:return None
             state=dict(state)
             state.pop('reconsider_due_tick')
@@ -2093,13 +2126,16 @@ class Scheduler(Loop,InstructionOperations):
             state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_basic_decision=True)
         if 'reconsider_due_tick' in state:return None if unresolved else state
         activity=state.get('activity')
-        if (not activity or activity['kind'] not in ('sleep','idle') or 'actor' not in activity.get('decision',{})
-            or activity['decision']['actor'] is not None
+        if (not activity or not captured_basic_activity(activity)
             or activity['started_tick']>tick
-            or activity['decision'].get('selected')!=activity['kind']
             or self.subset_activity_phase(c,cohort,tick,activity)!='running'
             or instruction_cancelled(c,activity.get('instruction'),tick)):
             return None
+        # Urgent interruption of an existing sleep transfers to native
+        # execution until the interruption/restart lifecycle is qualified.
+        if activity_interruption(activity['kind'],hunger=state['needs'].get('hunger',0),
+            food_feasible=lambda:model_allows_activity(c,model,'eat')
+                and bool(self.collective_food_candidates(c,cohort))):return None
         return state
 
     def expand_native_populations(self,c,*,retain=()):
@@ -2293,13 +2329,8 @@ class Scheduler(Loop,InstructionOperations):
                     join market_goods g on g.id=s.good_id where e.owner_actor_id=? and s.location_id=?
                     and g.category='food' and s.quantity>=1 order by s.id""",(actor,loc)):
                     actions.append(dict(name=f'eat-stock:{stock}',action_type='eat',satisfies={'hunger':self.recovery['consume'][1]}))
-        # Restore learned action preference from the SAME actor's Maxim memory.
-        prefs=dict(ch.get('activity_preferences',{}));n=read_actor_memory(self,c,actor)
-        if n is not None:
-            for key,sig in [('prepare','meal:prepared'),('family_duty','family:duty')]:
-                links=n.get_links_for_event(sig)
-                if links:prefs[key]=100*links[0].predicted_value
-        ch['activity_preferences']=prefs
+        # Restore learned scoring preference from the SAME identity's memory.
+        ch=project_learned_preferences(ch,read_actor_memory(self,c,actor))
         tick=self.clock(c)
         scores=self.score_activity_candidates(c,ch,actions,threshold)
         # Travel cancellation is externally requested; it does not alter autonomous preferences.
@@ -2328,6 +2359,11 @@ class Scheduler(Loop,InstructionOperations):
             for item,owner,quantity in self.collective_food_grants(c,cohort,actor_location(c,actor)):
                 grants.setdefault(item,cohort)
         return grants
+
+    def collective_food_access_signal(self,c,cohort):
+        """Match the native conservative grant signal, even for exhausted stock."""
+        return schema_installed(c,'sched_collective_food_access') and row(c,
+            'select 1 from sched_collective_food_access where cohort=? limit 1',(cohort,)) is not None
 
     def collective_food_candidates(self,c,cohort):
         """Discover explicitly authorized, colocated native food for a cohort."""

@@ -377,12 +377,114 @@ def qualify_counted_food_receipt(c,scheduler):
     print('PASS actual counted food debit, Aevum reward, Maxim snapshot and receipt handoff with scarce portions',flush=True)
 
 
+def logical_frontier_digest(c):
+    """Compare complete logical state after extraction, excluding physical storage only."""
+    import hashlib
+    physical=('explore_minds','sched_actor_detail','sched_detail_events','sched_need_states','sched_need_values')
+    prefixes=tuple(f'INSERT INTO "{name}"' for name in physical)
+    h=hashlib.sha256()
+    for line in sorted(line for line in c.iterdump() if not line.startswith(prefixes)):
+        h.update((line+'\n').encode())
+    h.update(dump([(actor,actor_mind(c,actor)) for actor, in c.execute(
+        'select actor from explore_minds order by actor')]).encode())
+    return h.hexdigest()
+
+
+def qualify_compressed_feeding(c,scheduler,*,instructed=False):
+    """Continuous native scheduler qualification with real grants and scarce food."""
+    from rpg_world.population import (create_group,group_view,load_identified_group_execution,resolve_group_member)
+    from rpg_world.characters import new_activity_mind
+    opening=digest(c);tick=scheduler.clock(c)
+    needs={'hunger':80 if instructed else 100,'fatigue':0}
+    duration=scheduler.activity_duration(c,new_activity_mind(needs),'eat')
+    length=duration+3
+    assert tick%48+length<48
+    location=val(c,"""select l.id from locations l where not exists(
+        select 1 from actors a where a.current_location_id=l.id and a.actor_type='character'
+        and a.status not in ('dead','deceased','historical')) order by l.id limit 1""")
+    assert location is not None
+    c.execute('begin immediate')
+    try:
+        scheduler.define_biology(c,'qualification-compressed-diner',capabilities=('eat',),needs=tuple(needs),initial_needs=needs)
+        scheduler.define_biology(c,'qualification-compressed-food-owner',capabilities=(),needs=tuple(needs),
+            initial_needs={'hunger':0,'fatigue':0})
+        owner=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
+            values('Compressed food owner','character','qualification-compressed-food-owner',?,?,'active')""",(location,location)).lastrowid
+        scheduler.bind_biology(c,owner,'qualification-compressed-food-owner',initial_needs={'hunger':0,'fatigue':0})
+        group=create_group(c,'Compressed feeding qualification',location,'qualification-compressed-diner',4,
+            cadence_ticks=48,birth_ppm=0,death_ppm=0)
+        item=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
+            values(?,?,?,'food',?,'held',?)""",(owner,owner,'Compressed feeding ration',6 if instructed else 2,tick//48)).lastrowid
+        kind=f'eat:{item}'
+        scheduler.authorize_collective_food(c,group,item,owner)
+        if instructed:scheduler.instruct(c,'compressed-eat-request',{'cohort':group},kind,24,priority=99)
+        identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
+        baseline=digest(c)
+        def run(mode):
+            c.execute('savepoint compressed_feed_reference')
+            try:
+                if mode=='singleton':scheduler.expand_population_execution(c,group)
+                extracted=set();snapshots=[]
+                for offset in range(length):
+                    if mode=='mixed':
+                        # Compare mid-meal transfer if the native duration
+                        # permits it, and transfer learned memory after closing.
+                        uid=2 if offset==min(1,duration-1) else 4 if offset==duration+1 else None
+                        if uid is not None:
+                            assert resolve_group_member(scheduler,c,group,uid)==identities[uid]
+                            extracted.add(uid)
+                    scheduler.simulate_tick(c)
+                    expected=0 if mode=='singleton' else 4-len(extracted)
+                    assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
+                    assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
+                        where i.cohort=?""",(group,))==4-expected
+                    if expected and offset==duration-1:
+                        subsets,frontier=load_identified_group_execution(c,group)
+                        assert frontier==tick+duration
+                        for intervals,state in subsets:
+                            receipt=state['activity_receipts'][-1]
+                            assert receipt['activity']['kind']==kind
+                            for first,last in intervals:
+                                for uid in range(first,last+1):
+                                    assert receipt['outcome']['status']==('completed' if instructed or uid<=2 else 'invalidated')
+                            if receipt['outcome']['status']=='completed':
+                                assert state['memory']['sha256']==receipt['learning']['sha256']
+                    snapshots.append(digest(c))
+                scheduler.expand_population_execution(c,group)
+                for uid,actor in identities.items():
+                    receipt=tuple(row(c,"""select kind,started_tick,due_tick,finished_tick,status from sched_activities
+                        where actor=? order by started_tick limit 1""",(actor,)))
+                    assert receipt==(kind,tick,tick+duration,tick+duration,
+                        'completed' if instructed or uid<=2 else 'invalidated'),(mode,uid,receipt)
+                    if instructed:
+                        assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
+                            on m.execution=i.id where i.actor=? and m.instruction='compressed-eat-request'""",(actor,))==f'frontier:{tick}:{actor}'
+                assert val(c,'select quantity from possessions where id=?',(item,))==(0 if not instructed else
+                    6-val(c,"select count(*) from sched_activities where kind=? and status='completed'",(kind,)))
+                assert_database_integrity(c)
+                return logical_frontier_digest(c),snapshots
+            finally:
+                c.execute('rollback to compressed_feed_reference')
+                c.execute('release compressed_feed_reference')
+                assert digest(c)==baseline
+        reference,_=run('singleton')
+        counted,history=run('counted')
+        assert counted==reference,'Compressed feeding changed authoritative logical outcomes'
+        assert run('counted')==(counted,history),'Compressed feeding replay diverged'
+        mixed,_=run('mixed')
+        assert mixed==reference,'Meal extraction changed authoritative logical outcomes'
+    finally:
+        c.rollback()
+        assert digest(c)==opening
+    print('PASS qualified actual compressed feeding '+('collective instruction' if instructed else 'scarce autonomous portions')+
+        ', singleton and mixed extraction parity, exact replay',flush=True)
+
+
 def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
     from rpg_world.characters import sleep_need_gate,project_need_quantities,MIN_SLEEP_NEED_GATE
-    import hashlib
     opening=digest(c);tick=scheduler.clock(c)
     length=6 if idle else 4
     assert tick%48+length<48
@@ -430,20 +532,6 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
             except ValueError as exc:assert 'exact disjoint opening identity intervals' in str(exc)
             else:raise AssertionError('Invalid retention span was accepted')
             assert digest(c)==baseline,'Rejected selective extraction mutated the frontier'
-        # Only physical detail/mind-storage metadata are excluded; compare
-        # all authoritative native and integration rows, including decisions,
-        # activities, receipts, relationships, knowledge, resources and IDs.
-        physical=('explore_minds','sched_actor_detail','sched_detail_events','sched_need_states','sched_need_values')
-        prefixes=tuple(f'INSERT INTO "{name}"' for name in physical)
-        def logical():
-            h=hashlib.sha256()
-            # Row insertion order reflects when representation rows were
-            # written, not the logical keyed relations they represent.
-            for line in sorted(line for line in c.iterdump() if not line.startswith(prefixes)):
-                h.update((line+'\n').encode())
-            h.update(dump([(actor,actor_mind(c,actor)) for actor, in c.execute(
-                'select actor from explore_minds order by actor')]).encode())
-            return h.hexdigest()
         def run(mode):
             c.execute('savepoint compressed_sleep_reference')
             try:
@@ -499,7 +587,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
                         assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
                             on m.execution=i.id where i.actor=? and m.instruction='compressed-sleep-request'""",(actor,))==f'frontier:{tick}:{actor}'
                 assert_database_integrity(c)
-                return logical(),snapshots
+                return logical_frontier_digest(c),snapshots
             finally:
                 c.execute('rollback to compressed_sleep_reference')
                 c.execute('release compressed_sleep_reference')
@@ -590,6 +678,8 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_basic(c,scheduler,idle=True)
         qualify_compressed_basic(c,scheduler,partial=True)
         qualify_counted_food_receipt(c,scheduler)
+        qualify_compressed_feeding(c,scheduler)
+        qualify_compressed_feeding(c,scheduler,instructed=True)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay
