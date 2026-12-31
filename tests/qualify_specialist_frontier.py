@@ -412,6 +412,33 @@ def qualify(sources,opening,destination):
                     assert scheduler.set_group_detail(c,group,1,'detailed')['actor']==actor
                     assert group_view(c,group)['identified_detailed']==1
                     assert actor_mind(c,actor)==mind
+                    if model=='wolf':
+                        # A counted-owned actor may already have a permanent native link.
+                        # Exercise actual pinned lifecycle consequences, then restore the fixture.
+                        from rpg_world.population import advance_groups,load_identified_group_execution,store_identified_group_execution
+                        before_death=digest(c)
+                        c.execute('savepoint counted_death')
+                        mortality=create_group(c,'Counted mortality qualification',location,model,2,cadence_ticks=4,birth_ppm=0,death_ppm=1000000)
+                        doomed=resolve_group_member(scheduler,c,mortality,1)
+                        states,frontier=load_identified_group_execution(c,mortality)
+                        c.execute("update sched_group_identities set execution_owner='counted' where cohort=? and uid=1",(mortality,))
+                        store_identified_group_execution(c,mortality,states+[([(1,1)],{'needs':actor_mind(c,doomed)['needs']})],frontier)
+                        scheduler.refresh_roster(c)
+                        c.execute("insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day) values(?,'ACTIVE',1,?)",(doomed,day+1))
+                        c.execute('update sched_population_groups set next_tick=? where cohort=?',(tick,mortality))
+                        advance_groups(c,tick)
+                        assert val(c,'select status from actors where id=?',(doomed,))=='deceased'
+                        assert not row(c,'select 1 from simulation_profiles where actor_id=?',(doomed,))
+                        assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(doomed,))==1
+                        assert group_view(c,mortality)['population_estimate']==0
+                        assert val(c,'select count(*) from sched_group_identities where cohort=? and retired=1',(mortality,))==2
+                        assert val(c,"select membership_status from cohort_memberships where cohort_id=? and actor_id=?",(mortality,doomed))=='former'
+                        dead_state=digest(c)
+                        advance_groups(c,tick)
+                        assert digest(c)==dead_state,'Counted mortality was applied twice'
+                        c.execute('rollback to counted_death')
+                        c.execute('release counted_death')
+                        assert digest(c)==before_death
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
                 creatures[model]=actor
             c.commit()

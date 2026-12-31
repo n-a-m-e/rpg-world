@@ -1269,16 +1269,17 @@ class Scheduler(Loop,InstructionOperations):
         groups={}
         if include_actors:
             travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
+            has_identities=schema_installed(c,'sched_native_identities')
+            identity_join='left join sched_native_identities i on i.actor=x.actor' if has_identities else ''
+            identity_columns='i.origin,i.partition_id,i.uid' if has_identities else 'null,null,null'
             actors=c.execute(f"""select x.action,x.actor,x.kind,x.started_tick,x.due_tick,x.start_location,
-                    a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql}
-                    from sched_activities x join actors a on a.id=x.actor where x.status='running'
+                    a.current_location_id,a.status not in ('dead','deceased','historical'),{travel_sql},{identity_columns}
+                    from sched_activities x join actors a on a.id=x.actor {identity_join} where x.status='running'
                     and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
                          or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
-            has_identities=schema_installed(c,'sched_native_identities')
-            for activity in actors:
-                actor=activity[1]
-                identity=row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',(actor,)) if has_identities else None
-                key=tuple(identity) if identity is not None else ('native',0,actor)
+            for entry in actors:
+                activity=tuple(entry[:9])
+                key=tuple(entry[9:]) if entry[9] is not None else ('native',0,activity[1])
                 pending.append(((*key,activity[0]),'actor',activity))
         if schema_installed(c,'sched_group_execution_membership'):
             for cohort, in c.execute('select distinct cohort from sched_group_execution_membership order by cohort').fetchall():

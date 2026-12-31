@@ -446,12 +446,19 @@ def allocate_group_identities(c,cohort,count):
 
 
 def reconcile_group_identities(c,cohort,births,deaths):
-    """Retire existing unresolved identities before allocating newborns."""
-    victims=c.execute("""select uid from sched_group_identities
+    """Retire counted identities; linked native actors receive normal death consequences."""
+    victims=c.execute("""select uid,actor from sched_group_identities
         where cohort=? and execution_owner='counted' and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
     if len(victims)!=deaths:raise ValueError('Insufficient living unresolved identities')
+    for uid,actor in victims:
+        if actor is not None:
+            from engine.household_life import mark_actor_deceased
+            mark_actor_deceased(c,actor,reason='ecological population mortality')
+            c.execute("""update cohort_memberships set membership_status='former',
+                left_day=(select current_day from world_state where id=1)
+                where cohort_id=? and actor_id=? and membership_status='member'""",(cohort,actor))
     c.executemany('update sched_group_identities set retired=1 where cohort=? and uid=?',
-        ((cohort,uid) for uid, in victims))
+        ((cohort,uid) for uid,_ in victims))
     allocate_group_identities(c,cohort,births)
 
 
