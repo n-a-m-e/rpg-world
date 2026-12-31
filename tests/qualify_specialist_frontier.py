@@ -188,6 +188,32 @@ def qualify_universal(sources,opening,destination):
         print('PASS universal opening enrolment and actual reversible physiology',len(natives),flush=True)
         qualify_opening_census(c)
         qualify_implicit_identities(c,scheduler,day)
+        # Compare logical outcomes, not physical detail tables or transition logs.
+        # This is a storage-detail reference, not yet counted execution.
+        def detail_reference(policy):
+            c.execute('begin immediate')
+            try:
+                for actor in natives:
+                    scheduler.set_detail(c,actor,policy)
+                outcomes=[]
+                for _ in range(4):
+                    scheduler.simulate_tick(c)
+                    outcomes.append((
+                        scheduler.clock(c),
+                        tuple((actor,actor_mind(c,actor)) for actor in natives),
+                        tuple(tuple(r) for r in c.execute('select * from sched_activities order by action')),
+                        resources(),
+                    ))
+                return outcomes
+            finally:
+                c.rollback()
+        opening_digest=digest(c)
+        detailed=detail_reference('detailed')
+        assert digest(c)==opening_digest
+        aggregate=detail_reference('aggregate')
+        assert digest(c)==opening_digest
+        assert detailed==aggregate,'Physiology storage detail changed logical frontier outcomes'
+        print('PASS four-frontier detailed/aggregate logical outcome equivalence',flush=True)
         start=commit_world_tick(c)
         initial=digest(c)
         def run():
