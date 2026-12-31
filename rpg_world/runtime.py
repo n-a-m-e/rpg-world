@@ -547,7 +547,7 @@ class InstructionOperations:
         c.executemany('insert into sched_biology_needs values(?,?,?)',[(id,x,(initial_needs or {}).get(x)) for x in active])
         c.executemany('insert into sched_biology_subtypes values(?,?)',[(x,id) for x in sorted(set(native_subtypes))])
 
-    def bind_biology(self,c,actor,model,*,initial_needs=None):
+    def bind_biology(self,c,actor,model,*,initial_needs=None,aggregate=False):
         """Bind a native identity to configurable needs without granting possessions."""
         import math
         if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
@@ -561,8 +561,13 @@ class InstructionOperations:
             if not isinstance(initial_needs,dict) or set(initial_needs)!=required or any(
                     type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=100 for v in initial_needs.values()):
                 raise ValueError('New mind requires explicit bounded initial needs')
-            c.execute('insert into explore_minds values(?,?)',(actor,dump({'needs':initial_needs,
-                'traits':{},'activity_preferences':{},'recent_actions':[]})))
+            mind={'traits':{},'activity_preferences':{},'recent_actions':[]}
+            if aggregate:
+                if detail_record(c,actor) is not None:raise ValueError('Direct aggregate enrolment requires new detail state')
+                key=intern_needs(c,initial_needs)
+                c.execute("insert into sched_actor_detail values(?,'aggregate','aggregate',?,?)",(actor,key,self.clock(c)))
+            else:mind['needs']=initial_needs
+            c.execute('insert into explore_minds values(?,?)',(actor,dump(mind)))
         c.execute('insert into sched_actor_biology values(?,?)',(actor,model))
         d=detail_record(c,actor)
         if d and d[1]=='aggregate' and d[2] is None:
@@ -979,7 +984,6 @@ class Scheduler(Loop,InstructionOperations):
                 actors.append(actor)
             store_identified_group_execution(c,cohort,[],self.clock(c))
             self.refresh_roster(c)
-            for actor in actors:self.set_detail(c,actor,'aggregate')
             self.refresh_collective_instructions(c)
             for group,actor,state in inheritance:
                 self.inherit_subset_execution(c,group,actor,state,refresh=False)
