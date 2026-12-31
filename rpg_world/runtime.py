@@ -1056,6 +1056,39 @@ class InstructionOperations:
         self.refresh_collective_instructions(c)
         return dict(id=id,target={'cohort':cohort},choice=choice,kind=kind)
 
+    def project_collective_instruction(self,c,id,actor,*,cohort=None,historical=False):
+        """Use the original request and lifecycle for both live and inherited members."""
+        parent=row(c,"""select cohort,kind,target_location,expires_tick,cancelled_tick,interrupted_tick
+            from sched_instructions where id=? and cohort is not null""",(id,))
+        if parent is None or (cohort is not None and parent[0]!=cohort):
+            raise ValueError('Unknown originating collective instruction')
+        group,kind,location,expiry,cancelled,interrupted=parent
+        if historical and kind not in ('once','prefer','avoid'):
+            raise ValueError('Invalid originating activity instruction')
+        linked=row(c,'select execution from sched_collective_members where instruction=? and actor=?',(id,actor))
+        if linked is not None:return linked[0]
+        tick=val(c,'select tick from explore_clock')
+        if not historical and (cancelled is not None or interrupted is not None or (expiry is not None and expiry<=tick)):
+            return None
+        if not row(c,"""select 1 from cohort_memberships m join actors a on a.id=m.actor_id
+            where m.cohort_id=? and m.actor_id=? and m.membership_status='member'
+            and a.actor_type='character' and a.status not in ('dead','deceased','historical')""",(group,actor)):
+            raise ValueError('Instruction projection requires a living collective member')
+        if kind=='stay' and not within_location(c,actor_location(c,actor),location):return None
+        self.ensure_enrolled(c,actor)
+        execution='collective:'+json.dumps([id,actor],separators=(',',':'))
+        # The parent already passed admission. Copy its original timing and
+        # cancellation data, even after expiry, rather than resubmitting it
+        # with a new lifetime or inventing a new external request.
+        c.execute("""insert into sched_instructions
+            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,
+                window_start,window_end,cancelled_tick,interrupted_tick,interruption_reason)
+            select ?,?,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,
+                window_start,window_end,cancelled_tick,interrupted_tick,interruption_reason
+            from sched_instructions where id=?""",(execution,actor,id))
+        c.execute('insert into sched_collective_members values(?,?,?)',(id,actor,execution))
+        return execution
+
     def refresh_collective_instructions(self,c):
         """Project requests onto identified members without resolving anonymous ones."""
         if not schema_installed(c,'sched_instructions') or not row(c,'select 1 from sched_instructions where cohort is not null limit 1'):return
@@ -1066,19 +1099,13 @@ class InstructionOperations:
                 join sched_instructions i on i.id=x.instruction
                 where not exists(select 1 from cohort_memberships m where m.cohort_id=i.cohort
                     and m.actor_id=x.actor and m.membership_status='member'))""",(tick,))
-        for id,actor,choice,payload,activation,expiry,issued in c.execute("""select i.id,m.actor_id,i.choice,json_object('kind',i.kind,'priority',i.priority,'location',i.target_location,'window',case when i.window_start is null then null else json_array(i.window_start,i.window_end) end,'ticks',null),i.activates_tick,i.expires_tick,i.issued_tick
-            from sched_instructions i join cohort_memberships m on m.cohort_id=i.cohort
-            join actors a on a.id=m.actor_id
-            where i.cancelled_tick is null and (i.expires_tick is null or i.expires_tick>?)
-            and m.membership_status='member' and a.status not in ('dead','deceased','historical')
+        for id,actor in c.execute("""select i.id,m.actor_id from sched_instructions i
+            join cohort_memberships m on m.cohort_id=i.cohort join actors a on a.id=m.actor_id
+            where i.cancelled_tick is null and i.interrupted_tick is null and (i.expires_tick is null or i.expires_tick>?)
+            and m.membership_status='member' and a.actor_type='character' and a.status not in ('dead','deceased','historical')
             and not exists(select 1 from sched_collective_members x where x.instruction=i.id and x.actor=m.actor_id)
             order by i.issued_tick,i.id,m.actor_id""",(tick,)).fetchall():
-            terms=json.loads(payload);terms.pop('ticks');terms['delay']=max(0,activation-tick)
-            if terms['kind']=='stay' and not within_location(c,actor_location(c,actor),terms['location']):continue
-            execution='collective:'+json.dumps([id,actor],separators=(',',':'))
-            self.instruct(c,execution,actor,choice,None if expiry is None else expiry-max(tick,activation),**terms)
-            c.execute('update sched_instructions set issued_tick=?,activates_tick=? where id=?',(issued,activation,execution))
-            c.execute('insert into sched_collective_members values(?,?,?)',(id,actor,execution))
+            self.project_collective_instruction(c,id,actor)
         synchronize_native_goals(c,tick)
 
     def collective_outcomes(self,c,cohort):
@@ -1344,12 +1371,15 @@ class Scheduler(Loop,InstructionOperations):
         if refresh:self.refresh_collective_instructions(c)
         tick=self.clock(c)
         for instruction in state.get('completed_instructions',[]):
-            execution=val(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
-            if execution is None:continue
+            if not row(c,"select 1 from sched_instructions where id=? and cohort=? and kind='once'",(instruction,cohort)):
+                raise ValueError('Invalid completed collective instruction')
+            execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True)
             action='subset-receipt:'+dump([instruction,actor])
             decision=dict(instruction=execution,collective_origin=instruction,inherited=True)
-            c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,tick,dump(decision),dump({'outcome':{'status':'completed','inherited':True}})))
-            c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
+            if row(c,"select 1 from sched_instructions where id=? and (consumed_action is not null or consumed_decision is not null)",(execution,)):
+                raise ValueError('Inherited collective receipt conflicts with existing execution')
+            c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(decision)))
+            self.complete_action(c,action,{'outcome':{'status':'completed','inherited':True}})
         activity=state.get('activity')
         if not activity:return
         if activity['due_tick']<=tick:
@@ -1366,12 +1396,11 @@ class Scheduler(Loop,InstructionOperations):
         if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):
             raise ValueError('Activity ownership transfer conflicts with running actor activity')
         start,due,kind,instruction=activity
+        if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
-        linked=row(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
-        execution=linked[0] if linked is not None else None
+        execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True) if instruction is not None else None
         decision=dict(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
         if execution is not None:decision['instruction']=execution
-        if not start<=tick<due:raise ValueError('Activity handoff outside running interval')
         record=frontier_activity(kind,start,due-start,execution)
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,start,dump(decision)))
         self.persist_frontier_activity(c,action,actor,record)

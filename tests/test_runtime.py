@@ -1628,6 +1628,62 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='member'"))
                 self.assertNotIn('instruction',json.loads(val(c,"select decision from sched_actions where actor=1")))
 
+    def test_expired_collective_requests_preserve_activity_and_receipt_lineage(self):
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active');
+                create table cohorts(id integer primary key);
+                insert into cohorts values(7);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+                insert into cohort_memberships values(7,1,'member'),(7,2,'member'),(7,3,'member');
+                create table explore_clock(tick integer);
+                insert into explore_clock values(12);
+                insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,cancelled_tick)
+                    values('finished',7,'idle','once',4,1,2,8,null),
+                          ('running',7,'sleep','once',4,3,4,11,null),
+                          ('cancelled',7,'sleep','once',4,3,4,11,11);
+            """)
+            c.execute('savepoint handoff')
+            opening=digest(c)
+            with patch.object(runtime,'actor_location',return_value=5):
+                def execute():
+                    # No expired request should be projected to an uninvolved member.
+                    scheduler.refresh_collective_instructions(c)
+                    self.assertEqual(val(c,'select count(*) from sched_collective_members'),0)
+                    scheduler.inherit_subset_execution(c,7,1,{'completed_instructions':['finished'],
+                        'activity':runtime.frontier_activity('sleep',10,8,'running','once')})
+                    scheduler.inherit_subset_execution(c,7,2,{'activity':runtime.frontier_activity('sleep',10,8,'cancelled','once')})
+                    def projected(id,actor):
+                        return c.execute("""select i.* from sched_instructions i join sched_collective_members m on m.execution=i.id
+                            where m.instruction=? and m.actor=?""",(id,actor)).fetchone()
+                    finished=projected('finished',1);running=projected('running',1);cancelled=projected('cancelled',2)
+                    self.assertEqual((finished['issued_tick'],finished['activates_tick'],finished['expires_tick']),(1,2,8))
+                    self.assertEqual(finished['consumed_action'],'subset-receipt:["finished",1]')
+                    self.assertEqual((running['issued_tick'],running['activates_tick'],running['expires_tick']),(3,4,11))
+                    self.assertEqual(cancelled['cancelled_tick'],11)
+                    self.assertTrue(runtime.instruction_cancelled(c,cancelled['id'],12))
+                    self.assertFalse(runtime.instruction_cancelled(c,running['id'],12))
+                    self.assertEqual(val(c,'select count(*) from sched_collective_members where actor=3'),0)
+                    action='cohort-handoff:7:10:1'
+                    self.assertEqual(json.loads(val(c,'select decision from sched_actions where id=?',(action,)))['instruction'],running['id'])
+                    self.assertEqual(tuple(c.execute("select started_tick,due_tick from sched_activities where actor=1").fetchone()),(10,18))
+                    self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
+                    c.execute("update sched_activities set status='completed',finished_tick=18 where action=?",(action,))
+                    scheduler.complete_action(c,action,{'outcome':{'status':'completed'}})
+                    self.assertEqual(projected('running',1)['consumed_action'],action)
+                    before=digest(c)
+                    with self.assertRaisesRegex(ValueError,'Unknown originating collective instruction'):
+                        scheduler.transfer_subset_activity(c,7,3,(10,18,'sleep','missing'))
+                    self.assertEqual(digest(c),before)
+                    return before
+                expected=execute()
+                c.execute('rollback to handoff')
+                self.assertEqual(digest(c),opening)
+                self.assertEqual(execute(),expected)
+
     def test_one_shot_instruction_receipt_requires_completed_effect(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
