@@ -22,6 +22,10 @@ def bind_population_actor(c, actor, cohort):
         raise ValueError('Unknown native actor')
     if not row(c, 'select 1 from cohorts where id=?', (cohort,)):
         raise ValueError('Unknown native cohort')
+    if schema_installed(c, 'sched_roster') and row(c, 'select 1 from sched_roster where actor=?', (actor,)):
+        raise ValueError('Population backing cannot duplicate an enrolled biological actor')
+    if not schema_installed(c, 'sched_population_groups') or not row(c, 'select 1 from sched_population_groups where cohort=?', (cohort,)):
+        raise ValueError('Population backing requires an enrolled cohort')
     existing = row(c, 'select cohort from sched_actor_population_backing where actor=?', (actor,))
     if existing is not None:
         if existing[0] != cohort:
@@ -112,3 +116,51 @@ def actor_execution_count(c, actor, *, participants=None):
     return sum(last-first+1
                for p in actor_execution_participants(c, actor, participants=participants)
                for first,last in p.intervals)
+
+
+def bound_execution_inventory(c):
+    """Resolve all bound population targets once against authoritative owners.
+
+    Return None when no bindings exist, preserving the ordinary scheduler's
+    cost for worlds that have not adopted native population targets.
+    """
+    if not schema_installed(c, 'sched_actor_population_backing'):
+        return None
+    bindings = c.execute('select actor,cohort from sched_actor_population_backing order by actor').fetchall()
+    if not bindings:
+        return None
+    from .population import universal_execution_participants
+    inventory = universal_execution_participants(c)
+    by_cohort = {}
+    individual_handles = set()
+    for p in inventory:
+        if p.origin == 'cohort':
+            by_cohort.setdefault(p.partition, []).append(p)
+        if p.representation == 'actor':
+            individual_handles.add(p.handle)
+    for actor, cohort in bindings:
+        if actor in individual_handles:
+            raise ValueError('Population actor also owns an independent biological identity')
+        if not row(c, 'select 1 from sched_population_groups where cohort=?', (cohort,)):
+            raise ValueError('Population actor lost its enrolled cohort')
+        expected = row(c, 'select count(*) from sched_group_identities where cohort=? and retired=0', (cohort,))[0]
+        actual = sum(hi-lo+1 for p in by_cohort.get(cohort, ()) for lo,hi in p.intervals)
+        if actual != expected:
+            raise ValueError('Native population actor execution coverage mismatch')
+    return inventory
+
+
+def frontier_actor_keys(c):
+    """Reuse existing permanent identity keys for the native frontier.
+
+    For bound worlds validate ownership against the same inventory used by
+    actor target resolution, without expanding counted intervals.
+    """
+    inventory = bound_execution_inventory(c)
+    if inventory is not None:
+        return {p.handle:(p.origin,p.partition,p.intervals[0][0])
+                for p in inventory if p.representation == 'actor'}
+    if not schema_installed(c, 'sched_native_identities'):
+        return {}
+    return {actor:(origin,partition,uid) for actor,origin,partition,uid in c.execute(
+        'select actor,origin,partition_id,uid from sched_native_identities')}
