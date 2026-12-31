@@ -1415,7 +1415,12 @@ class Scheduler(Loop,InstructionOperations):
             values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
 
     def schedule_activity_frontier(self,c,tick):
+        # Correctness-first native execution for every permanent character.
+        # Compression remains a detail-storage policy, not a decision engine.
+        for cohort, *_ in self.collective_activity_participants(c):
+            self.expand_population_execution(c,cohort)
         collective=self.collective_activity_participants(c)
+        if collective:raise ValueError('Population expansion left counted execution participants')
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
