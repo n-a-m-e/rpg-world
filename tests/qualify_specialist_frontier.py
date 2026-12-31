@@ -309,6 +309,86 @@ def describe_replay_difference(expected,actual):
     return changed
 
 
+def qualify_compressed_sleep(c,scheduler):
+    """Compare real native campaign frontiers with and without actor expansion."""
+    from rpg_world.population import create_group,group_view,load_identified_group_execution,resolve_group_member
+    import hashlib
+    opening=digest(c);tick=scheduler.clock(c)
+    assert tick%48+4<48
+    location=val(c,"""select l.id from locations l where not exists(
+        select 1 from actors a where a.current_location_id=l.id and a.actor_type='character'
+        and a.status not in ('dead','deceased','historical')) order by l.id limit 1""")
+    assert location is not None,'No isolated native location for compressed sleep qualification'
+    c.execute('begin immediate')
+    try:
+        scheduler.define_biology(c,'qualification-compressed-sleep',sleep_duration_scale=.25,
+            sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
+            initial_needs={'hunger':20,'fatigue':80})
+        group=create_group(c,'Compressed sleep qualification',location,'qualification-compressed-sleep',
+            4,cadence_ticks=48,birth_ppm=0,death_ppm=0)
+        scheduler.instruct(c,'compressed-sleep-request',{'cohort':group},'sleep',24,priority=99)
+        identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
+        baseline=digest(c)
+        # Only physical detail/mind-storage metadata are excluded; compare
+        # all authoritative native and integration rows, including decisions,
+        # activities, receipts, relationships, knowledge, resources and IDs.
+        physical=('explore_minds','sched_actor_detail','sched_detail_events','sched_need_states','sched_need_values')
+        prefixes=tuple(f'INSERT INTO "{name}"' for name in physical)
+        def logical():
+            h=hashlib.sha256()
+            # Row insertion order reflects when representation rows were
+            # written, not the logical keyed relations they represent.
+            for line in sorted(line for line in c.iterdump() if not line.startswith(prefixes)):
+                h.update((line+'\n').encode())
+            h.update(dump([(actor,actor_mind(c,actor)) for actor, in c.execute(
+                'select actor from explore_minds order by actor')]).encode())
+            return h.hexdigest()
+        def run(mode):
+            c.execute('savepoint compressed_sleep_reference')
+            try:
+                if mode=='singleton':scheduler.expand_population_execution(c,group)
+                snapshots=[]
+                for offset in range(4):
+                    if mode=='mixed' and offset==2:
+                        assert resolve_group_member(scheduler,c,group,3)==identities[3]
+                    scheduler.simulate_tick(c)
+                    expected=0 if mode=='singleton' else 3 if mode=='mixed' and offset>=2 else 4
+                    assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
+                    assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
+                        where i.cohort=?""",(group,))==4-expected
+                    if expected:
+                        subsets,frontier=load_identified_group_execution(c,group)
+                        assert frontier==tick+offset+1
+                        for _,state in subsets:
+                            if offset<3:assert state['activity']['kind']=='sleep'
+                            else:
+                                assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
+                    snapshots.append(digest(c))
+                scheduler.expand_population_execution(c,group)
+                assert group_view(c,group)['anonymous']==0
+                for actor in identities.values():
+                    receipt=row(c,"select kind,started_tick,due_tick,finished_tick,status from sched_activities where actor=?",(actor,))
+                    assert tuple(receipt)==('sleep',tick,tick+4,tick+4,'completed'),(mode,actor,tuple(receipt))
+                    assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
+                        on m.execution=i.id where i.actor=? and m.instruction='compressed-sleep-request'""",(actor,))==f'frontier:{tick}:{actor}'
+                assert_database_integrity(c)
+                return logical(),snapshots
+            finally:
+                c.execute('rollback to compressed_sleep_reference')
+                c.execute('release compressed_sleep_reference')
+                assert digest(c)==baseline
+        reference,_=run('singleton')
+        counted,history=run('counted')
+        assert counted==reference,'Compressed sleep changed authoritative logical outcomes'
+        assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
+        mixed,_=run('mixed')
+        assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
+        print('PASS qualified actual compressed sleep, singleton and mid-activity extraction parity, exact replay',flush=True)
+    finally:
+        c.rollback()
+    assert digest(c)==opening
+
+
 def qualify_universal(sources,opening,destination):
     """Production installation, all opening identities plus new life/species."""
     from rpg_world.state import actor_detail
@@ -378,6 +458,7 @@ def qualify_universal(sources,opening,destination):
         assert digest(c)==opening_digest
         assert detailed==aggregate,'Physiology storage detail changed logical frontier outcomes'
         print('PASS four-frontier detailed/aggregate logical outcome equivalence',flush=True)
+        qualify_compressed_sleep(c,scheduler)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay

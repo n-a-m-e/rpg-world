@@ -190,6 +190,13 @@ def frontier_activity(kind,tick,duration,instruction=None,instruction_kind=None,
     return result
 
 
+def frontier_decision_record(actor,tick,location,needs,mind_hash,selected,scores,*,family=(),meal=None,meal_seller=None,surveys=None,verification_journeys=None):
+    """Opening decision facts; only the permanent actor key is bound on extraction."""
+    return dict(actor=actor,tick=tick,location=location,needs=needs,mind_hash=mind_hash,
+        selected=selected,scores=scores,family=list(family),meal=meal,meal_seller=meal_seller,
+        surveys=surveys or {},verification_journeys=verification_journeys or {})
+
+
 def instruction_cancelled(c,instruction,tick):
     return instruction is not None and row(c,"""select 1 from sched_instructions
         where id=? and (cancelled_tick<=? or interrupted_tick<=?)""",
@@ -1450,7 +1457,12 @@ class Scheduler(Loop,InstructionOperations):
             if duration!=due-start:raise ValueError('Specialist activity handoff duration mismatch')
         action=f'frontier:{start}:{actor}'
         execution=self.project_collective_instruction(c,instruction,actor,cohort=cohort,historical=True) if instruction is not None else None
-        decision.update(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
+        if kind=='sleep' and 'actor' in decision and decision['actor'] is None:
+            # Qualified shared opening decisions have precisely the singleton
+            # facts, without any identity-specific field in the shared payload.
+            decision['actor']=actor
+        else:
+            decision.update(selected=kind,collective_origin=instruction,collective_started_tick=start,collective_cohort=cohort)
         decision.pop('instruction',None)
         if execution is not None:
             decision['instruction']=execution
@@ -1645,7 +1657,7 @@ class Scheduler(Loop,InstructionOperations):
         allowed,request=instruction_selection(c,target,tick,decision['scores'],subset_receipts=receipts)
         return choose_frontier_activity(decision,allowed,request)
 
-    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold):
+    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold,*,capture_sleep_decision=False):
         """Use the common activity scoring and instruction selection for a subset."""
         if state.get('activity') is not None:return state
         needs=state['needs']
@@ -1662,8 +1674,15 @@ class Scheduler(Loop,InstructionOperations):
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:return state
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
+        location=val(c,'select location_id from cohorts where id=?',(cohort,))
+        decision=None
+        if capture_sleep_decision and kind=='sleep':
+            # Admission proves no external candidate provider can contribute.
+            # Identical opening facts are recorded by the native singleton path.
+            decision=frontier_decision_record(None,tick,location,needs,sha(dump(mind)),kind,scores)
+            decision['dc']=12
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode,
-            start_location=val(c,'select location_id from cohorts where id=?',(cohort,))))
+            start_location=location,decision=decision))
 
     def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
         """Native actor adapter for non-basic activity settlement."""
@@ -1949,16 +1968,84 @@ class Scheduler(Loop,InstructionOperations):
         c.execute('release enrol_background_batch')
         return dict(zip(ordered,actors))
 
-    def expand_native_populations(self,c):
+    def compressed_sleep_environment(self,c,tick):
+        """Prove this subday frontier has no unqualified provider or native day event."""
+        if (tick+1)//48!=tick//48:return False
+        # Story settlement, additional candidate providers and layer hooks
+        # have not been qualified against unlinked execution.
+        if any(getattr(type(self),method) is not getattr(Scheduler,method) for method in
+               ('decide','prepare_frontier','close_frontier','finish_frontier_action','advance')):
+            return False
+        # An explorer could discover or address a newly visible character.
+        # Do not infer absence of interaction merely from the current need.
+        return not any(schema_installed(c,table) and row(c,f'select 1 from {table} limit 1')
+            for table in ('explore_visits','explore_objectives','explore_position'))
+
+    def compressed_sleep_plan(self,c,tick,participant,*,running_only=False):
+        """Admit only equivalent sleep intervals; fallback is native execution.
+
+        The base subday scheduler has no unlinked kin, accounts, possessions,
+        native decision profiles or map evidence for these permanent identities.
+        There must be no external colocated character or other cohort, no
+        granted food, and no ecological review before this interval closes.
+        """
+        from .population import load_identified_group_execution
+        cohort,model,scale,threshold=participant
+        location,due=row(c,"""select x.location_id,g.next_tick from cohorts x
+            join sched_population_groups g on g.cohort=x.id where x.id=?""",(cohort,))
+        if location is None or due<=tick+1:return None
+        caps={name for name, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
+        if 'sleep' not in caps or not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
+        if row(c,"""select 1 from actors a where a.actor_type='character'
+            and a.status not in ('dead','deceased','historical') and a.current_location_id=?
+            and not exists(select 1 from sched_group_identities i where i.cohort=? and i.actor=a.id and i.retired=0) limit 1""",
+            (location,cohort)):return None
+        if row(c,"""select 1 from sched_population_groups g join cohorts x on x.id=g.cohort
+            where g.cohort<>? and x.location_id=? and x.status='active' limit 1""",(cohort,location)):return None
+        if row(c,'select 1 from sched_collective_food_access where cohort=? limit 1',(cohort,)):return None
+        if row(c,"""select 1 from sched_instructions where cohort=?
+            and (kind not in ('once','prefer','avoid') or choice not in ('sleep','idle')) limit 1""",(cohort,)):return None
+        states,frontier=load_identified_group_execution(c,cohort)
+        if not states or frontier!=tick:raise ValueError('Compressed sleep requires current identity frontier')
+        plan=[]
+        for intervals,state in states:
+            if set(state)-{'needs','mind','activity','activity_receipts'}:return None
+            if any(receipt['activity']['kind']!='sleep' or 'actor' not in receipt['activity'].get('decision',{})
+                   for receipt in state.get('activity_receipts',[])):return None
+            if state.get('activity') is None:
+                if running_only:return None
+                state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_sleep_decision=True)
+            activity=state.get('activity')
+            if (not activity or activity['kind']!='sleep' or 'actor' not in activity.get('decision',{})
+                or activity['decision']['actor'] is not None
+                or activity['started_tick']>tick
+                or activity['decision'].get('selected')!='sleep'
+                or self.subset_activity_phase(c,cohort,tick,activity)!='running'
+                or instruction_cancelled(c,activity.get('instruction'),tick)):
+                return None
+            plan.append((intervals,state))
+        return plan
+
+    def expand_native_populations(self,c,*,retain=()):
+        retain=set(retain)
         for cohort, *_ in self.collective_activity_participants(c):
-            self.expand_population_execution(c,cohort)
-        if self.collective_activity_participants(c):
-            raise ValueError('Population expansion left counted execution participants')
+            if cohort not in retain:self.expand_population_execution(c,cohort)
+        if {cohort for cohort,*_ in self.collective_activity_participants(c)}-retain:
+            raise ValueError('Population expansion left unqualified counted participants')
 
     def schedule_activity_frontier(self,c,tick):
-        # Correctness-first native execution for every permanent character.
-        # Compression remains a detail-storage policy, not a decision engine.
-        self.expand_native_populations(c)
+        # Qualify a bounded compressed interval before the ordinary native
+        # frontier. Unproven candidates use the existing singleton fallback.
+        from .population import store_identified_group_execution
+        plans={}
+        participants=self.collective_activity_participants(c)
+        if participants and self.compressed_sleep_environment(c,tick):
+            for participant in participants:
+                plan=self.compressed_sleep_plan(c,tick,participant)
+                if plan is not None:plans[participant[0]]=plan
+        self.expand_native_populations(c,retain=plans)
+        for cohort,plan in plans.items():
+            store_identified_group_execution(c,cohort,plan,tick)
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
@@ -2018,6 +2105,16 @@ class Scheduler(Loop,InstructionOperations):
         if n>1 and schema_installed(c,'sched_population_groups') and row(c,'select 1 from sched_population_groups limit 1'):
             raise ValueError('Population events require advancing through the shared frontier one tick at a time')
         assert self.sim.current_day(c)==old//48
+        retained=set()
+        if n and settle_actors:
+            participants=self.collective_activity_participants(c)
+            if participants:
+                if n!=1 or not self.compressed_sleep_environment(c,old):
+                    raise ValueError('Unqualified compressed execution interval')
+                for participant in participants:
+                    if self.compressed_sleep_plan(c,old,participant,running_only=True) is None:
+                        raise ValueError('Unqualified compressed sleep participant')
+                    retained.add(participant[0])
         synchronize_native_goals(c,old)
         enforce_stay_constraints(c,old)
         # Native processes may create minds as well as actors. Capture opening
@@ -2046,19 +2143,17 @@ class Scheduler(Loop,InstructionOperations):
         wake_character_reviews(c,wake,new//48+1)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
-            if settle_actors:
-                # Native autonomous ticks must not execute a second physiology engine.
-                # Newborns are enrolled at the closing boundary, without retroactive drift.
-                if self.collective_activity_participants(c):
-                    raise ValueError('Counted identities appeared during native physiology frontier')
-            else:
-                advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
+            if settle_actors and {cohort for cohort,*_ in self.collective_activity_participants(c)}!=retained:
+                raise ValueError('Unexpected counted identities during physiology frontier')
+            # The two storage partitions are disjoint and use the same cached
+            # physiological kernel. No member receives both integrations.
+            if retained or not settle_actors:advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
             advance_groups(c,new)
             self.settle_activity_frontier(c,new,include_actors=settle_actors)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
-        if settle_actors:self.expand_native_populations(c)
+        if settle_actors:self.expand_native_populations(c,retain=retained)
         if row(c,"select 1 from sched_biology where id='native/unknown'"):self.refresh_roster(c)
         synchronize_native_goals(c,new)
         enforce_stay_constraints(c,new)
@@ -2129,7 +2224,8 @@ class Scheduler(Loop,InstructionOperations):
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
         if travel is not None:scores['travel:cancel']=-101
-        return capability_decision(c,actor,dict(actor=actor,tick=tick,location=loc,needs=ch['needs'],mind_hash=sha(actor_mind_payload(c,actor)),selected=selected,scores=scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey,verification_journeys=verification_journeys))
+        return capability_decision(c,actor,frontier_decision_record(actor,tick,loc,ch['needs'],sha(actor_mind_payload(c,actor)),
+            selected,scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey,verification_journeys=verification_journeys))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
     def collective_food_grants(self,c,cohort,location):
