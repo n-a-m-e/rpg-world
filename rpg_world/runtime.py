@@ -1324,6 +1324,9 @@ class Scheduler(Loop,InstructionOperations):
                 fresh=capability_decision(c,actor,self.decide(c,actor))
                 if kind not in fresh['scores']:
                     return {'status':'invalidated','reason':'activity no longer feasible'}
+                if not row(c,'select 1 from possessions where id=? and holder_actor_id=?',(item,actor)):
+                    cohort=self.actor_collective_food_grants(c,actor).get(item)
+                    if cohort is not None:return self.consume_inherited_food(c,action,actor,cohort,item,now-start)
                 return self.consume_possession(c,action,actor,item,now-start)
             def specialist():
                 fresh=capability_decision(c,actor,self.decide(c,actor))
@@ -1548,6 +1551,8 @@ class Scheduler(Loop,InstructionOperations):
         if ch['needs'].get('hunger',0)>=15:
             actions.extend(self.food_activity_candidates(ch['needs'],(item for item, in c.execute("""select id from possessions where holder_actor_id=? and status='held'
                     and item_type='food' and quantity>=1 order by id""",(actor,)))))
+            existing={a['name'] for a in actions}
+            actions.extend(a for a in self.food_activity_candidates(ch['needs'],self.actor_collective_food_grants(c,actor)) if a['name'] not in existing)
             # Native stock is the authority; private enterprise inventory can
             # feed its owner, never another actor without a native transaction.
             # An explicitly bound account already has its own meal provider.
@@ -1582,6 +1587,14 @@ class Scheduler(Loop,InstructionOperations):
             where g.cohort=? and a.current_location_id=? and a.status not in ('dead','deceased','historical')
             and p.status='held' and p.item_type='food' and p.quantity>=1
             order by p.id""",(cohort,location)).fetchall()
+
+    def actor_collective_food_grants(self,c,actor):
+        """Resolve the same native food permissions regardless of detail."""
+        grants={}
+        for cohort, in c.execute("select cohort_id from cohort_memberships where actor_id=? and membership_status='member' order by cohort_id",(actor,)):
+            for item,owner,quantity in self.collective_food_grants(c,cohort,actor_location(c,actor)):
+                grants.setdefault(item,cohort)
+        return grants
 
     def collective_food_candidates(self,c,cohort):
         """Discover explicitly authorized, colocated native food for a cohort."""
