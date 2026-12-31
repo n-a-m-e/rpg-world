@@ -735,6 +735,26 @@ def merge_identified_execution_subsets(subsets):
             for key,intervals in sorted(merged.items())]
 
 
+def transform_identified_execution_subsets(subsets,transform):
+    """Apply a counted activity transition while retaining exact UID ownership.
+
+    The transition receives one equivalent subset and returns ordered
+    (count,state) outcomes. Its order explicitly determines which members
+    receive scarce resources; it cannot create or remove identities.
+    """
+    result=[]
+    for intervals,state in merge_identified_execution_subsets(subsets):
+        count=sum(last-first+1 for first,last in intervals)
+        remaining=intervals
+        for quantity,outcome in transform(count,json.loads(dump(state))):
+            if type(quantity) is not int or quantity<=0:
+                raise ValueError('Invalid execution outcome quantity')
+            selected,remaining=split_identity_intervals(remaining,quantity)
+            result.append((selected,outcome))
+        if remaining:raise ValueError('Execution transition lost permanent identities')
+    return merge_identified_execution_subsets(result)
+
+
 def extract_identified_execution_member(subsets,uid):
     """Transfer the exact member's complete execution state."""
     if type(uid) is not int or uid<1:raise ValueError('Invalid permanent UID')
