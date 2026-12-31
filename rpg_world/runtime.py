@@ -1239,15 +1239,17 @@ class Scheduler(Loop,InstructionOperations):
         store_identified_group_execution(c,cohort,updated,tick)
         return any(state.get('activity') is not None for _,state in updated)
 
-    def start_collective_activities(self,c,tick):
-        """Schedule each counted execution state once on the common frontier."""
-        if not schema_installed(c,'sched_population_groups'):return
+    def collective_activity_participants(self,c):
+        """Enumerate compressed participants for the common scheduling frontier."""
+        if not schema_installed(c,'sched_population_groups'):return []
+        participants=[]
         for cohort,model,scale,threshold in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold
             from sched_population_groups g join sched_biology b on b.id=g.model
             join cohorts x on x.id=g.cohort
             where x.status='active' order by g.cohort""").fetchall():
             if not group_view(c,cohort)['anonymous']:continue
-            self.schedule_subset_activities(c,cohort,tick,model,scale,threshold)
+            participants.append((cohort,model,scale,threshold))
+        return participants
 
 
     def simulate_tick(self,c):
@@ -1361,7 +1363,9 @@ class Scheduler(Loop,InstructionOperations):
             values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
 
     def schedule_activity_frontier(self,c,tick):
-        self.start_collective_activities(c,tick)
+        collective=self.collective_activity_participants(c)
+        for participant in collective:
+            self.schedule_subset_activities(c,participant[0],tick,*participant[1:])
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
