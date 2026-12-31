@@ -62,3 +62,19 @@ class GroupViewIdentityTest(unittest.TestCase):
                 c.execute('rollback to retirement')
                 c.execute('release retirement')
                 self.assertEqual(list(c.iterdump()),before)
+
+            # Ownership and materialisation are independent dimensions.
+            c.execute('savepoint ownership_transfer')
+            c.execute("update sched_group_identities set execution_owner='individual' where cohort=1 and uid=2")
+            self.assertEqual(group_view(c,1),dict(opening,anonymous=1))
+            self.assertEqual(tuple(c.execute('select uid,actor,retired from sched_group_identities where cohort=1 and uid=2').fetchone()),(2,11,0))
+            self.assertEqual(c.execute('select mode from sched_actor_detail where actor=11').fetchone()[0],'aggregate')
+            c.execute("update sched_group_identities set actor=12,execution_owner='individual' where cohort=1 and uid=3")
+            c.execute("insert into sched_actor_detail values (12,'detailed')")
+            self.assertEqual(group_view(c,1),dict(opening,resolved=3,identified_detailed=2,anonymous=0))
+            self.assertEqual([tuple(r) for r in c.execute('select uid,actor,retired,execution_owner from sched_group_identities order by uid')],[
+                (1,10,0,'individual'),(2,11,0,'individual'),(3,12,0,'individual')])
+            c.execute('rollback to ownership_transfer')
+            c.execute('release ownership_transfer')
+            self.assertEqual(list(c.iterdump()),before)
+            self.assertEqual(group_view(c,1),opening)
