@@ -360,6 +360,12 @@ def native_instruction_decision(c, actor, tier, day, original):
 def advance_native_with_instructions(simulation,c,day):
     """Scope the selector to one native call, preserving the original on failure."""
     release_native_camera(c)
+    # Use the upstream active cadence for characters, not their storage tier.
+    cadence=simulation.DEFAULT_CADENCE['ACTIVE']
+    c.execute("""update simulation_profiles
+        set cadence_days=?,next_review_day=min(next_review_day,last_review_day+?)
+        where actor_id in (select id from actors where actor_type='character'
+            and status not in ('dead','deceased','historical'))""",(cadence,cadence))
     synchronize_native_goals(c,day*48)
     enforce_stay_constraints(c,day*48)
     original=simulation.decide_actor
