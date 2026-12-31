@@ -436,6 +436,36 @@ def apply_background_identity_demography(c,partition,births,deaths):
     if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
+def unresolved_implicit_identity_intervals(c,partition):
+    """Read reserved implicit UIDs not retired or linked to native records.
+
+    Sampled native slots are deliberately excluded: their lifecycle is owned
+    by Caerness's sampled population state, not the implicit range ledger.
+    No UID enumeration, profile creation or demographic mutation is required.
+    """
+    ranges=c.execute("""select first_uid,last_uid from sched_background_uid_ranges
+        where partition_id=? order by first_uid""",(partition,)).fetchall()
+    excluded=c.execute("""select first_uid,last_uid from sched_background_retired_ranges where partition_id=?
+        union all select local_uid,local_uid from background_population_identity_links where partition_id=?
+        order by 1,2""",(partition,partition)).fetchall()
+    result=[]
+    index=0
+    for first,last in ranges:
+        cursor=first
+        while index<len(excluded) and excluded[index][1]<cursor:
+            index+=1
+        j=index
+        while j<len(excluded) and excluded[j][0]<=last:
+            lo,hi=excluded[j]
+            if lo>cursor:result.append((cursor,min(last,lo-1)))
+            cursor=max(cursor,hi+1)
+            if cursor>last:break
+            j+=1
+        if cursor<=last:result.append((cursor,last))
+        index=j
+    return merge_identity_intervals(result)
+
+
 def background_uid_alive(c,partition,uid):
     return background_uid_reserved(c,partition,uid) and not row(c,
         'select 1 from sched_background_retired_ranges where partition_id=? and first_uid<=? and last_uid>=?',
