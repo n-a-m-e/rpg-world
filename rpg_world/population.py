@@ -672,6 +672,34 @@ def reconcile_execution_subsets(states,births,deaths,newborn_state):
     return merge_execution_subsets(result)
 
 
+def merge_identity_intervals(intervals):
+    """Canonical union of disjoint UID intervals; duplicate membership is an error."""
+    result=[]
+    for first,last in sorted(intervals):
+        if type(first) is not int or type(last) is not int or not 0<first<=last:
+            raise ValueError('Invalid permanent identity interval')
+        if result and first<=result[-1][1]:
+            raise ValueError('Duplicate permanent identity membership')
+        if result and first==result[-1][1]+1:
+            result[-1]=(result[-1][0],last)
+        else:result.append((first,last))
+    return result
+
+
+def extract_identity_interval_member(intervals,uid):
+    """Remove exactly the requested permanent identity, not its current rank."""
+    if type(uid) is not int or uid<1:raise ValueError('Invalid permanent UID')
+    result=[];found=False
+    for first,last in merge_identity_intervals(intervals):
+        if first<=uid<=last:
+            found=True
+            if first<uid:result.append((first,uid-1))
+            if uid<last:result.append((uid+1,last))
+        else:result.append((first,last))
+    if not found:raise ValueError('Permanent identity is not a member')
+    return result
+
+
 def split_identity_intervals(intervals,count):
     """Split ordered permanent UID intervals without expanding individuals."""
     if type(count) is not int or count<0:raise ValueError('Invalid identity split count')
