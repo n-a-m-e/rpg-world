@@ -44,6 +44,19 @@ also accepts `--dc DC`. Story and supply support actor-specific views. The
 scheduler uses durable receipts, and retries reuse saved decisions rather than
 rescoring.
 
+## Native background deadlines
+
+The pinned Caerness ProcessRegistry schedules active background processes on
+`last_resolved_day + simulation_profiles.cadence_days`, independently of the
+actor's next decision. Overdue work is eligible at the next native day.
+The existing Caerness resolver performs all metric updates, deterministic
+random draws and event logging. At a common checkpoint the independent
+background process slot follows actor reviews and precedes the other domain
+processes. Early decision wakeups therefore do not resolve background work a
+second time. This uses the configured native profile cadence (not temporary
+tier promotion); native role-experience processing still runs inside actor
+reviews and is not yet independently scheduled.
+
 ## Explicit verification
 
 To check one day and a feasible meal on a scheduler-only parent:

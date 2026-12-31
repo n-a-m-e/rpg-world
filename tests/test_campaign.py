@@ -297,7 +297,8 @@ def unified_fixture(c):
     def unexpected_review(*args):
         raise AssertionError('Clock fixture has no due native reviews or events')
     scheduler.sim=N(current_day=lambda c:c.execute('select day from calendar').fetchone()[0],advance_connection=advance_native,
-                    decide_actor=unexpected_review,_wake_actor_if_needed=unexpected_review)
+                    decide_actor=unexpected_review,_wake_actor_if_needed=unexpected_review,
+                    build_default_process_registry=unexpected_review,_resolve_background_process=unexpected_review,_REGISTRY_BLOCK_A=())
     def awake(character,hours):
         character['needs']['hunger']+=hours
     scheduler.api=N(NAc=Memory,apply_awake_need_drift=awake)

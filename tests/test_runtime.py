@@ -333,6 +333,38 @@ class SharedOperationTests(unittest.TestCase):
             mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
 
 class CanonicalRuntimeOperations(unittest.TestCase):
+    def test_native_background_deadlines_are_independent_of_actor_reviews(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active'),
+                    (3,'character','dead'),(4,'organization','active');
+                create table simulation_profiles(actor_id integer primary key,cadence_days integer,next_review_day integer);
+                insert into simulation_profiles values(1,5,90),(2,10,6),(3,1,6),(4,4,100);
+                create table background_processes(id integer primary key,actor_id integer,last_resolved_day integer,active integer);
+                insert into background_processes values(3,1,1,1),(1,4,1,1),(7,1,2,1),
+                    (2,2,1,1),(4,3,1,1),(5,1,0,0);
+            """)
+            self.assertIsNone(runtime.next_native_background_day(c,1,4))
+            self.assertEqual(runtime.next_native_background_day(c,4,20),5)
+            self.assertEqual(runtime.next_native_background_day(c,6,20),7)
+            c.commit()
+            before=digest(c);resolved=[]
+            def resolve(db,process,day):
+                resolved.append((process['id'],day))
+                db.execute('update background_processes set last_resolved_day=? where id=?',(day,process['id']))
+            c.execute('begin immediate')
+            self.assertEqual(runtime.resolve_due_native_background(c,6,resolve),{'resolved':2})
+            self.assertEqual(resolved,[(1,6),(3,6)])
+            self.assertEqual(runtime.resolve_due_native_background(c,6,resolve),{'resolved':0})
+            self.assertEqual(runtime.next_native_background_day(c,6,20),7)
+            self.assertEqual(runtime.resolve_due_native_background(c,7,resolve),{'resolved':1})
+            self.assertEqual(resolved[-1],(7,7))
+            self.assertEqual([tuple(r) for r in c.execute('select actor_id,next_review_day from simulation_profiles order by actor_id')],
+                [(1,90),(2,6),(3,6),(4,100)])
+            c.rollback()
+            self.assertEqual(digest(c),before)
+
     def test_native_camera_release_preserves_autonomous_character_identity(self):
         with connect(':memory:') as c:
             c.executescript("""

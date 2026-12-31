@@ -357,6 +357,50 @@ def native_instruction_decision(c, actor, tier, day, original):
     return decision
 
 
+# Native reviews previously resolved background processes opportunistically.
+# Keep the upstream process rows and resolver, but advertise their own deadlines
+# to the same registry that schedules every other native world process.
+_NATIVE_BACKGROUND_PROCESSES = """from background_processes b
+    join simulation_profiles p on p.actor_id=b.actor_id
+    join actors a on a.id=b.actor_id
+    where b.active=1 and not (a.actor_type='character' and
+        lower(a.status) in ('dead','deceased','historical'))"""
+
+
+def next_native_background_day(c,after_day,end_day):
+    due=val(c,"select min(max(b.last_resolved_day+p.cadence_days,?)) "+
+        _NATIVE_BACKGROUND_PROCESSES+" and b.last_resolved_day+p.cadence_days<=?",(after_day+1,end_day))
+    return due if due is not None and due<=end_day else None
+
+
+def resolve_due_native_background(c,day,resolve):
+    due=c.execute("select b.* "+_NATIVE_BACKGROUND_PROCESSES+
+        " and b.last_resolved_day+p.cadence_days<=? order by b.last_resolved_day+p.cadence_days,b.id",(day,)).fetchall()
+    for process in due:
+        resolve(c,process,day)
+    return {'resolved':len(due)}
+
+
+@contextlib.contextmanager
+def native_background_registry(simulation):
+    """Extend the pinned native registry without copying its scheduler or resolver."""
+    build=simulation.build_default_process_registry
+    resolve=simulation._resolve_background_process
+    key='actor_background'
+    def build_registry(*args,**kwargs):
+        from engine.process_registry import ProcessSpec
+        registry=build(*args,**kwargs)
+        registry.register(ProcessSpec(key,next_native_background_day,
+            lambda c,day:resolve_due_native_background(c,day,resolve),needs_event_logger=False))
+        return registry
+    # Resolve once at the first domain-process slot, never as a side effect
+    # of a review. Cadence comes from the configured native profile, not wakeups.
+    with patch.object(simulation,'build_default_process_registry',new=build_registry), \
+         patch.object(simulation,'_REGISTRY_BLOCK_A',new=(key,)+simulation._REGISTRY_BLOCK_A), \
+         patch.object(simulation,'_resolve_background_process',new=lambda *args:None):
+        yield
+
+
 def advance_native_with_instructions(simulation,c,day):
     """Scope the selector to one native call, preserving the original on failure."""
     release_native_camera(c)
@@ -383,7 +427,7 @@ def advance_native_with_instructions(simulation,c,day):
         # Preserve the native severity threshold without tier-dependent promotion.
         db.execute("""update simulation_profiles set next_review_day=min(next_review_day,?)
             where actor_id=? and wake_threshold<=?""",(date+1,actor,severity))
-    with patch.object(simulation,'decide_actor',new=select), patch.object(simulation,'_wake_actor_if_needed',new=wake):
+    with native_background_registry(simulation), patch.object(simulation,'decide_actor',new=select), patch.object(simulation,'_wake_actor_if_needed',new=wake):
         events=advance_native_day(simulation,c,day)
     for plan,actor,location in travelling:
         current=row(c,'select status,current_location_id from travel_plans where id=?',(plan,))

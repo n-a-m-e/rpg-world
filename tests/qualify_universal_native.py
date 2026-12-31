@@ -108,6 +108,35 @@ def qualify(source,destination):
         assert val(c,'select expires_tick from sched_instructions where id=?',('stay-seven-days',))==tick+336
         print('PASS seven native world days with outbound travel cancelled and location retained',actor,location)
 
+        # Native background resolution has its own deadline, rather than the
+        # owning actor's next review or the presence of an external instruction.
+        assert branch_world_tick(c,initial,'background_qualification')==tick
+        waiting,reviewed=actors
+        c.execute('update simulation_profiles set cadence_days=10,last_review_day=?,next_review_day=? where actor_id=?',(day,day+30,waiting))
+        c.execute('update simulation_profiles set cadence_days=10,last_review_day=?,next_review_day=? where actor_id=?',(day,day+1,reviewed))
+        def add_process(actor,last):
+            return c.execute("""insert into background_processes(actor_id,name,process_type,rate_per_30_days,volatility,event_threshold,last_resolved_day)
+                values(?,'qualification','qualification',30,0,1000,?)""",(actor,last)).lastrowid
+        due=add_process(waiting,day-9)
+        early=add_process(reviewed,day)
+        background_initial=commit_world_tick(c)
+        def background_step():
+            c.execute('begin immediate')
+            advance_native_with_instructions(simulation,c,day+1)
+            c.execute('update explore_clock set tick=?',(tick+48,))
+            assert val(c,'select last_review_day from simulation_profiles where actor_id=?',(waiting,))==day
+            assert val(c,'select last_review_day from simulation_profiles where actor_id=?',(reviewed,))==day+1
+            assert tuple(c.execute('select last_resolved_day,accumulator from background_processes where id=?',(due,)).fetchone())==(day+1,10)
+            assert tuple(c.execute('select last_resolved_day,accumulator from background_processes where id=?',(early,)).fetchone())==(day,0)
+            assert_database_integrity(c)
+            commit_world_tick(c)
+            return digest(c)
+        background_result=background_step()
+        assert branch_world_tick(c,background_initial,'background_replay')==tick
+        assert background_step()==background_result
+        print('PASS independent native background deadlines, no early resolution, and exact replay',background_result)
+
+
 
 
 if __name__=='__main__':
