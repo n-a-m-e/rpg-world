@@ -1001,7 +1001,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         self.assertEqual(sum(n for n,s in reconcile_execution_subsets(fed,5,10,{'needs':{'fatigue':0}})),95)
 
     def test_counted_physiology_partition_storage_and_replay(self):
-        from rpg_world.population import GROUP_SCHEMA,partition_physiology,store_physiological_subsets,load_physiological_subsets
+        from rpg_world.population import GROUP_SCHEMA,partition_physiology,store_identified_group_execution,load_identified_group_execution,transform_identified_execution_subsets
         from unittest.mock import patch
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
@@ -1009,26 +1009,27 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('begin')
             with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
                 def recover(needs):needs['hunger']=max(0,needs['hunger']-40)
-                initial=[(100,{'hunger':80})]
-                store_physiological_subsets(c,7,initial,0)
+                c.executemany('insert into sched_group_identities(cohort,uid) values(7,?)',[(uid,) for uid in range(1,101)])
+                initial=[([(1,100)],{'needs':{'hunger':80}})]
+                store_identified_group_execution(c,7,initial,0)
                 c.execute('savepoint feeding')
                 def execute():
-                    states,tick=load_physiological_subsets(c,7)
+                    states,tick=load_identified_group_execution(c,7)
                     self.assertEqual(tick,0)
-                    fed=partition_physiology(states,60,recover)
-                    self.assertEqual(sorted((n,x['hunger']) for n,x in fed),[(40,80),(60,40)])
-                    store_physiological_subsets(c,7,fed,1)
-                    self.assertEqual(load_physiological_subsets(c,7),(fed,1))
-                    merged=partition_physiology(fed,40,recover)
-                    self.assertEqual(merged,[(100,{'hunger':40})])
-                    store_physiological_subsets(c,7,merged,2)
+                    fed=transform_identified_execution_subsets(states,lambda n,x:[(q,{'needs':v}) for q,v in partition_physiology([(n,x['needs'])],60,recover)])
+                    self.assertEqual(sorted((sum(b-a+1 for a,b in members),x['needs']['hunger']) for members,x in fed),[(40,80),(60,40)])
+                    store_identified_group_execution(c,7,fed,1)
+                    self.assertEqual(load_identified_group_execution(c,7),(fed,1))
+                    merged=transform_identified_execution_subsets(fed,lambda n,x:[(n,{'needs':{'hunger':40}})])
+                    self.assertEqual(merged,[([(1,100)],{'needs':{'hunger':40}})])
+                    store_identified_group_execution(c,7,merged,2)
                     with self.assertRaises(ValueError):
-                        store_physiological_subsets(c,7,[(99,{'hunger':40})],2)
-                    self.assertEqual(load_physiological_subsets(c,7),(merged,2))
+                        store_identified_group_execution(c,7,[([(1,99)],{'needs':{'hunger':40}})],2)
+                    self.assertEqual(load_identified_group_execution(c,7),(merged,2))
                     return digest(c)
                 expected=execute()
                 c.execute('rollback to feeding')
-                self.assertEqual(load_physiological_subsets(c,7),(initial,0))
+                self.assertEqual(load_identified_group_execution(c,7),(initial,0))
                 self.assertEqual(execute(),expected)
 
     def test_quantity_aware_food_debit_conserves_native_inventory(self):
@@ -1135,12 +1136,13 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into sched_biology values('fixture',1,2,1,10);
                 insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
                     values(7,'fixture',48,48,0,0);
-                insert into sched_group_subsets(cohort,payload,count,observed_tick) values(7,'{"needs":{"fatigue":80},"activity":{"kind":"sleep","started_tick":0,"due_tick":2}}',100,0);
+                insert into sched_group_execution_membership(cohort,payload,first_uid,last_uid,observed_tick) values(7,'{"needs":{"fatigue":80},"activity":{"kind":"sleep","started_tick":0,"due_tick":2}}',1,100,0);
             """)
+            c.executemany('insert into sched_group_identities(cohort,uid) values(7,?)',[(uid,) for uid in range(1,101)])
             def awake(mind,hours):mind['needs']['fatigue']+=hours*4
             def sleep(mind,hours):mind['needs']['fatigue']-=hours*10
             def fatigue():
-                return json.loads(val(c,'select payload from sched_group_subsets where cohort=7'))['needs']['fatigue']
+                return json.loads(val(c,'select payload from sched_group_execution_membership where cohort=7'))['needs']['fatigue']
             with patch('rpg_world.population.group_view',return_value={'anonymous':100}):
                 c.execute('savepoint physiology')
                 def execute():
@@ -1148,7 +1150,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     self.assertEqual(fatigue(),70)
                     advance_group_needs(c,1,2,awake,sleep)
                     self.assertEqual(fatigue(),60)
-                    c.execute("update sched_group_subsets set payload=json_remove(payload,'$.activity') where cohort=7")
+                    c.execute("update sched_group_execution_membership set payload=json_remove(payload,'$.activity') where cohort=7")
                     advance_group_needs(c,2,3,awake,sleep)
                     self.assertEqual(fatigue(),62)
                     return digest(c)
