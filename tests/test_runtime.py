@@ -413,6 +413,26 @@ class CanonicalRuntimeOperations(unittest.TestCase):
             c.rollback()
             self.assertEqual(digest(c),before)
 
+    def test_character_event_wakes_native_and_subday_review_without_delaying_earlier_work(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table simulation_profiles(actor_id integer primary key,next_review_day integer not null);
+                insert into simulation_profiles values(1,20),(2,3),(3,40);
+                create table sched_reconsider(actor integer primary key,due_tick integer not null);
+                insert into sched_reconsider values(1,200),(2,210),(3,220),(4,230);
+            """)
+            before=digest(c)
+            c.execute('begin immediate')
+            runtime.wake_character_reviews(c,[4,2,1,2],5)
+            self.assertEqual([tuple(r) for r in c.execute('select * from simulation_profiles order by actor_id')],
+                [(1,5),(2,3),(3,40)])
+            self.assertEqual([tuple(r) for r in c.execute('select * from sched_reconsider order by actor')],[(3,220)])
+            after=digest(c)
+            runtime.wake_character_reviews(c,[1,2,4],5)
+            self.assertEqual(digest(c),after)
+            c.rollback()
+            self.assertEqual(digest(c),before)
+
     def test_native_camera_release_preserves_autonomous_character_identity(self):
         with connect(':memory:') as c:
             c.executescript("""

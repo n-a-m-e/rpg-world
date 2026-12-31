@@ -125,6 +125,12 @@ def qualify(source,destination):
         # resolver calls, delegating all role eligibility and effects upstream.
         synchronize_native_role_reviews(c,day)
         c.execute('update sched_native_role_reviews set last_resolved_day=? where actor=?',(day-9,waiting))
+        # A real native clock event targets an idle character. The event should
+        # preserve native daily scheduling, but invalidate a later subday review.
+        c.execute('update simulation_profiles set wake_threshold=3 where actor_id=?',(waiting,))
+        c.execute('insert into sched_reconsider values(?,?)',(waiting,tick+96))
+        c.execute("""insert into clocks(title,due_day,owner_actor_id,severity,resolution_type,created_day)
+            values('Idle wake qualification',?,?,5,'qualification_wake',?)""",(day+1,waiting,day))
         background_initial=commit_world_tick(c)
         def background_step():
             c.execute('begin immediate')
@@ -136,6 +142,10 @@ def qualify(source,destination):
             with patch.object(simulation,'process_role_experience_review',new=observe_role):
                 advance_native_with_instructions(simulation,c,day+1)
             assert role_calls==[(waiting,10)],role_calls
+            assert val(c,'select count(*) from sched_reconsider where actor=?',(waiting,))==0
+            assert val(c,'select next_review_day from simulation_profiles where actor_id=?',(waiting,))<=day+2
+            assert val(c,"""select count(*) from events e join event_targets t on t.event_id=e.id
+                where e.event_type='clock:qualification_wake' and e.day=? and t.actor_id=?""",(day+1,waiting))==1
             assert val(c,'select last_resolved_day from sched_native_role_reviews where actor=?',(waiting,))==day+1
             assert val(c,'select last_resolved_day from sched_native_role_reviews where actor=?',(reviewed,))==day
             c.execute('update explore_clock set tick=?',(tick+48,))
@@ -149,7 +159,7 @@ def qualify(source,destination):
         background_result=background_step()
         assert branch_world_tick(c,background_initial,'background_replay')==tick
         assert background_step()==background_result
-        print('PASS independent native background and role deadlines, exact elapsed role exposure, and exact replay',background_result)
+        print('PASS independent native background/role deadlines, targeted subday wake, and exact replay',background_result)
 
 
 

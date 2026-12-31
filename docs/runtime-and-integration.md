@@ -67,6 +67,14 @@ The upstream role eligibility rules (including its dormant-tier restriction)
 and configured profile cadences remain unchanged; this is not yet a proof of
 tier-independent role outcomes.
 
+Native targeted events above their existing wake threshold, physiological
+threshold crossings, travel transitions and non-idle activity settlement or
+interruption now also invalidate the addressed character's subday idle review
+deadline. They share the same wake operation and never advance the clock.
+The next native review is shortened only if it was later than the requested
+day. The four-tick idle fallback remains until every candidate provider has
+reliable change events and time-dependent eligibility deadlines.
+
 ## Explicit verification
 
 To check one day and a feasible meal on a scheduler-only parent:

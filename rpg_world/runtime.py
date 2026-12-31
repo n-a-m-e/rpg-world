@@ -443,6 +443,21 @@ def native_background_registry(simulation):
         yield
 
 
+def wake_character_reviews(c,actors,review_day):
+    """Wake both decision frontiers without duplicating an event or advancing time.
+
+    Native reviews use the next supported day; the subday scheduler may
+    reconsider at the next shared frontier, rather than waiting on idle polling.
+    """
+    actors=sorted(set(actors))
+    if not actors:return
+    if schema_installed(c,'simulation_profiles'):
+        c.executemany('update simulation_profiles set next_review_day=min(next_review_day,?) where actor_id=?',
+            ((review_day,actor) for actor in actors))
+    if schema_installed(c,'sched_reconsider'):
+        c.executemany('delete from sched_reconsider where actor=?',((actor,) for actor in actors))
+
+
 def advance_native_with_instructions(simulation,c,day):
     """Scope the selector to one native call, preserving the original on failure."""
     release_native_camera(c)
@@ -468,14 +483,14 @@ def advance_native_with_instructions(simulation,c,day):
         if not row(db,"select 1 from actors where id=? and actor_type='character'",(actor,)):
             return native_wake(db,actor,severity,date)
         # Preserve the native severity threshold without tier-dependent promotion.
-        db.execute("""update simulation_profiles set next_review_day=min(next_review_day,?)
-            where actor_id=? and wake_threshold<=?""",(date+1,actor,severity))
+        if row(db,'select 1 from simulation_profiles where actor_id=? and wake_threshold<=?',(actor,severity)):
+            wake_character_reviews(db,(actor,),date+1)
     with native_background_registry(simulation), patch.object(simulation,'decide_actor',new=select), patch.object(simulation,'_wake_actor_if_needed',new=wake):
         events=advance_native_day(simulation,c,day)
     for plan,actor,location in travelling:
         current=row(c,'select status,current_location_id from travel_plans where id=?',(plan,))
         if current is None or current[0]!='active' or current[1]!=location:
-            c.execute('update simulation_profiles set next_review_day=min(next_review_day,?) where actor_id=?',(day+1,actor))
+            wake_character_reviews(c,(actor,),day+1)
     enforce_stay_constraints(c,day*48)
     return events
 
@@ -1465,11 +1480,9 @@ class Scheduler(Loop,InstructionOperations):
         self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
             tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
         # Idle polling is not a meaningful event. Other settled activities wake
-        # the native decision scheduler at its next supported daily boundary.
-        if alive and kind!='idle' and schema_installed(c,'simulation_profiles'):
-            review_day=now//48+1
-            c.execute("""update simulation_profiles set next_review_day=min(next_review_day,?)
-                where actor_id=?""",(review_day,actor))
+        # both review frontiers at their next supported boundaries.
+        if alive and kind!='idle':
+            wake_character_reviews(c,(actor,),now//48+1)
 
     def settle_activity_frontier(self,c,now,*,include_actors=True):
         from .population import load_identified_group_execution,store_identified_group_execution,transform_identified_execution_subsets
@@ -1526,6 +1539,8 @@ class Scheduler(Loop,InstructionOperations):
             self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=tick,
                 native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':reason,'duration':tick-start},
                 needs=actor_mind(c,actor)['needs']))
+            if alive and kind!='idle':
+                wake_character_reviews(c,(actor,),tick//48+1)
 
     def schedule_frontier_actor(self,c,tick,actor,universal):
         if active_native_travel(c,actor):
@@ -1630,8 +1645,7 @@ class Scheduler(Loop,InstructionOperations):
         # Disposable frontier-local kernel results shared by every representation.
         awake_kernel,sleep_kernel=frontier_physiology_kernels(self.api.apply_awake_need_drift,self.sleep)
         wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
-        if wake:
-            c.executemany('update simulation_profiles set next_review_day=min(next_review_day,?) where actor_id=?',((new//48+1,actor) for actor in wake))
+        wake_character_reviews(c,wake,new//48+1)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
             if settle_actors:
