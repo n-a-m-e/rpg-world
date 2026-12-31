@@ -978,13 +978,13 @@ def group_view(c,cohort):
     group=row(c,"""select c.id,c.name,c.location_id,c.population_estimate,c.status,g.model,g.next_tick
         from cohorts c join sched_population_groups g on g.cohort=c.id where c.id=?""",(cohort,))
     if group is None:raise ValueError('Unknown ecological cohort')
-    members=val(c,"select count(*) from cohort_memberships where cohort_id=? and membership_status='member'",(cohort,))
+    members=val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is not null",(cohort,))
     if members>group['population_estimate']:raise ValueError('Resolved members exceed native population')
     # Both identified representations are included in the native count.
     # Neither can be sampled a second time by anonymous mortality.
-    aggregate=val(c,"""select count(*) from cohort_memberships m
-        join sched_actor_detail d on d.actor=m.actor_id
-        where m.cohort_id=? and m.membership_status='member' and d.mode='aggregate'""",(cohort,)) if schema_installed(c,'sched_actor_detail') else 0
+    aggregate=val(c,"""select count(*) from sched_group_identities m
+        join sched_actor_detail d on d.actor=m.actor
+        where m.cohort=? and m.retired=0 and d.mode='aggregate'""",(cohort,)) if schema_installed(c,'sched_actor_detail') else 0
     return dict(group)|{'resolved':members,'identified_aggregate':aggregate,'identified_detailed':members-aggregate,
         'anonymous':val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and execution_owner='counted'",(cohort,))}
 
