@@ -881,7 +881,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None)
         store_identified_group_execution(c,cohort,survivors,tick)
         store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in survivors],tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
-    scheduler.refresh_roster(c)
+    if deferred_inheritance is None:scheduler.refresh_roster(c)
     if partition is not None:
         if deferred_inheritance is None:scheduler.inherit_subset_execution(c,cohort,actor,selected)
         else:deferred_inheritance.append((cohort,actor,selected))

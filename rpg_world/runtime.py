@@ -973,8 +973,9 @@ class Scheduler(Loop,InstructionOperations):
                 owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
                 if owner is None or owner[0]!='individual':
                     raise ValueError('Native execution fallback did not transfer identity')
-                self.set_detail(c,actor,'aggregate')
                 actors.append(actor)
+            self.refresh_roster(c)
+            for actor in actors:self.set_detail(c,actor,'aggregate')
             self.refresh_collective_instructions(c)
             for group,actor,state in inheritance:
                 self.inherit_subset_execution(c,group,actor,state,refresh=False)
