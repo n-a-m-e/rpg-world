@@ -166,6 +166,38 @@ def retire_background_uid_range(c,partition,first,last):
     c.execute('insert into sched_background_retired_ranges values(?,?,?)',(partition,first,last))
 
 
+def apply_background_identity_demography(c,partition,births,deaths):
+    """Apply explicit anonymous demographic counts, never inferred net growth.
+
+    Native demographic callers must exclude sampled and materialised deaths.
+    Lowest available implicit UIDs are retired in deterministic order.
+    """
+    if not c.in_transaction or any(type(n) is not int or n<0 for n in (births,deaths)):
+        raise ValueError('Invalid background demographic counts')
+    ranges=c.execute('select first_uid,last_uid from sched_background_uid_ranges where partition_id=? order by first_uid',(partition,)).fetchall()
+    excluded=c.execute("""select first_uid,last_uid from sched_background_retired_ranges where partition_id=?
+        union all select local_uid,local_uid from background_population_identity_links where partition_id=?
+        order by 1,2""",(partition,partition)).fetchall()
+    remaining=deaths
+    victims=[]
+    for first,last in ranges:
+        cursor=first
+        for lo,hi in excluded:
+            if hi<cursor:continue
+            if lo>last:break
+            take=min(remaining,max(0,lo-cursor))
+            if take:victims.append((cursor,cursor+take-1));remaining-=take
+            cursor=max(cursor,hi+1)
+            if not remaining:break
+        if remaining and cursor<=last:
+            take=min(remaining,last-cursor+1)
+            victims.append((cursor,cursor+take-1));remaining-=take
+        if not remaining:break
+    if remaining:raise ValueError('Anonymous deaths exceed living implicit identities')
+    for first,last in victims:retire_background_uid_range(c,partition,first,last)
+    if births:reserve_background_uids(c,partition,births)
+
+
 def background_uid_alive(c,partition,uid):
     return background_uid_reserved(c,partition,uid) and not row(c,
         'select 1 from sched_background_retired_ranges where partition_id=? and first_uid<=? and last_uid>=?',
