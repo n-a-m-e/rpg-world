@@ -1187,7 +1187,6 @@ class Scheduler(Loop,InstructionOperations):
             return updated
         updated=transform_identified_execution_subsets(states,transition)
         store_identified_group_execution(c,cohort,updated,tick)
-        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in updated],tick)
 
 
     def schedule_subset_activities(self,c,cohort,tick,model,scale,threshold):
@@ -1211,7 +1210,6 @@ class Scheduler(Loop,InstructionOperations):
             return updated
         updated=transform_identified_execution_subsets(states,transition)
         store_identified_group_execution(c,cohort,updated,tick)
-        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in updated],tick)
         return any(state.get('activity') is not None for _,state in updated)
 
     def start_collective_activities(self,c,tick):
@@ -1264,8 +1262,8 @@ class Scheduler(Loop,InstructionOperations):
                 and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
                      or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall()
         pending=[((1,activity[1],activity[0]),activity) for activity in actors] if include_actors else []
-        if schema_installed(c,'sched_group_subsets'):
-            pending.extend(((0,cohort,''),cohort) for cohort, in c.execute('select distinct cohort from sched_group_subsets order by cohort').fetchall())
+        if schema_installed(c,'sched_group_execution_membership'):
+            pending.extend(((0,cohort,''),cohort) for cohort, in c.execute('select distinct cohort from sched_group_execution_membership order by cohort').fetchall())
         for key,participant in sorted(pending,key=lambda entry:entry[0]):
             if key[0]==0:self.finish_subset_activities(c,participant,now)
             else:self.settle_frontier_actor(c,participant,now)
