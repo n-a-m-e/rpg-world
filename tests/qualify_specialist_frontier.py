@@ -153,6 +153,11 @@ def qualify_implicit_identities(c,scheduler,day):
             c.execute('rollback to sampled_mortality')
             c.execute('release sampled_mortality')
         assert unresolved_sampled_identity_intervals(c,partition)==opening
+        from rpg_world.population import latent_population_attribution
+        opening_attribution=latent_population_attribution(c)
+        opening_promotion_digest=digest(c)
+        source_id=val(c,'select source_id from background_population_partitions where id=?',(partition,))
+        source_population=val(c,'select population_estimate from background_population_sources where id=?',(source_id,))
         c.execute('savepoint sampled_promotion')
         try:
             uid=opening[0][0]
@@ -160,6 +165,13 @@ def qualify_implicit_identities(c,scheduler,day):
             link=row(c,"""select local_uid,latent_entity_id,actor_id
                 from background_population_identity_links where partition_id=? and local_uid=?""",(partition,uid))
             assert tuple(link)==(uid,latent,None)
+            before_attribution=digest(c)
+            attribution=next(r for r in latent_population_attribution(c) if r['latent']==latent)
+            assert attribution['classification']=='background_linked'
+            assert attribution['count']==1
+            assert attribution['background_links']==((partition,uid,'latent',None),)
+            assert digest(c)==before_attribution
+            assert val(c,'select population_estimate from background_population_sources where id=?',(source_id,))==source_population
             remaining=unresolved_sampled_identity_intervals(c,partition)
             assert not any(lo<=uid<=hi for lo,hi in remaining)
             assert sum(hi-lo+1 for lo,hi in remaining)==sum(hi-lo+1 for lo,hi in opening)-1
@@ -175,10 +187,14 @@ def qualify_implicit_identities(c,scheduler,day):
                 (resolved_actor,)))==('background',partition,uid)
             assert val(c,'select count(*) from sched_roster where actor=?',(resolved_actor,))==1
             assert unresolved_sampled_identity_intervals(c,partition)==remaining
+            assert all(r['latent']!=latent for r in latent_population_attribution(c))
+            assert val(c,'select population_estimate from background_population_sources where id=?',(source_id,))==source_population
             assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
         finally:
             c.execute('rollback to sampled_promotion')
             c.execute('release sampled_promotion')
+        assert latent_population_attribution(c)==opening_attribution
+        assert digest(c)==opening_promotion_digest
         assert unresolved_sampled_identity_intervals(c,partition)==opening
         first,last=reserve_background_uids(c,partition,128)
         assert first==sample+1
