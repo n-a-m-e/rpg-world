@@ -750,8 +750,18 @@ def qualify(sources,opening,destination):
                     assert opening_uids==[(uid,0) for uid in range(1,12)]
                     assert tuple(row(c,'select actor,execution_owner from sched_group_identities where cohort=? and uid=1',(group,)))==(None,'counted')
 
+                    from rpg_world.population import load_identified_group_execution,extract_identified_execution_member
+                    before_state_read=digest(c)
+                    opening_subsets,opening_tick=load_identified_group_execution(c,group)
+                    selected_state,expected_survivors=extract_identified_execution_member(opening_subsets,1)
+                    assert selected_state['needs']==initial_needs
+                    assert digest(c)==before_state_read
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
+                    assert actor_mind(c,actor)['needs']==selected_state['needs']
+                    surviving_subsets,surviving_tick=load_identified_group_execution(c,group)
+                    assert surviving_tick==opening_tick
+                    assert surviving_subsets==expected_survivors
                     assert scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)==instruction
                     before_resolution_repeat=digest(c)
                     assert resolve_group_member(scheduler,c,group,1)==actor
