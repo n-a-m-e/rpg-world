@@ -873,7 +873,8 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None)
     add_cohort_member(c,cohort,actor,role=role,joined_day=tick//48)
     c.execute("update sched_group_identities set actor=?,execution_owner='individual' where cohort=? and uid=?",(actor,cohort,ordinal))
     verify_group_identities(c,cohort)
-    reconcile_native_identities(c)
+    # Batch resolution registers all permanent origins during the final roster refresh.
+    if deferred_inheritance is None:reconcile_native_identities(c)
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
     if partition is not None:
         selected,survivors=partition
