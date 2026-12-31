@@ -156,6 +156,15 @@ def choose_frontier_activity(decision, allowed, request):
     return selected,None,False
 
 
+def frontier_completion_status(kind,start,due,now,*,alive=True,location_unchanged=True,travel=False):
+    """Shared temporal completion gate, before resource settlement."""
+    if not alive or not location_unchanged or (kind!='travel:cancel' and travel):
+        return 'interrupted'
+    if now<due:return 'running'
+    if kind in ('sleep','idle'):return 'completed'
+    return 'settle'
+
+
 def frontier_physiology_kernels(awake,sleep):
     """Share pure physiological results for one frontier only."""
     cache={}
@@ -1033,6 +1042,14 @@ class Scheduler(Loop,InstructionOperations):
         if cache is not None and len(cache)<4096:cache[key]=int(duration)
         return int(duration)
 
+    def frontier_duration(self,kind,decision,duration_for):
+        """Resolve duration identically; adapters supply the participant mind."""
+        if kind in ('sleep','family'):return duration_for(kind)
+        if kind.startswith(('eat:','eat-stock:')):return duration_for('eat')
+        if kind in ('idle','market:bid','market:delivery','aid:collect','travel:cancel') or kind.startswith(('work:','social:','news:exchange:')):return 1
+        if kind=='meal':return len(decision['meal']['steps'])
+        raise ValueError(f'Activity {kind} has not been converted to frontier scheduling')
+
     def basic_activity_candidates(self,needs):
         # The basic candidate set depends only on this feasibility predicate.
         # Construct fresh mutable records from shared immutable descriptions.
@@ -1069,12 +1086,8 @@ class Scheduler(Loop,InstructionOperations):
         instruction=None;mode=None
         kind,request,_=choose_frontier_activity(dict(needs=needs,scores=scores),allowed,request)
         if request is not None:instruction,kind,mode=request
-        if kind=='sleep':duration=self.activity_duration(c,mind,kind,scale)
-        elif kind and kind.startswith('eat:'):duration=self.activity_duration(c,mind,'eat')
-        elif kind=='idle':
-            if instruction is None:return state
-            duration=1
-        else:raise ValueError(f'Unsupported subset activity {kind}')
+        if kind=='idle' and instruction is None:return state
+        duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
         return dict(state,activity=dict(kind=kind,started_tick=tick,due_tick=tick+duration,instruction=instruction,instruction_kind=mode))
 
     def finish_subset_activities(self,c,cohort,tick):
@@ -1082,7 +1095,8 @@ class Scheduler(Loop,InstructionOperations):
         if frontier!=tick:raise ValueError('Subset completion frontier mismatch')
         updated=[]
         for count,state in states:
-            if state.get('activity') is not None and state['activity']['due_tick']<=tick:
+            activity=state.get('activity')
+            if activity is not None and frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)!='running':
                 completed=state.pop('activity')
                 success=True
                 if completed['kind'].startswith('eat:'):
@@ -1199,11 +1213,7 @@ class Scheduler(Loop,InstructionOperations):
                 c.execute('insert into sched_reconsider values(?,?) on conflict(actor) do update set due_tick=excluded.due_tick',(actor,tick+4))
                 continue
             c.execute('delete from sched_reconsider where actor=?',(actor,))
-            if selected in ('sleep','family'):duration=self.waking_duration(c,actor,selected)
-            elif selected.startswith(('eat:','eat-stock:')):duration=self.waking_duration(c,actor,'eat')
-            elif selected in ('idle','market:bid','market:delivery','aid:collect','travel:cancel') or selected.startswith(('work:','social:','news:exchange:')):duration=1
-            elif selected=='meal':duration=len(d['meal']['steps'])
-            else:raise ValueError(f'Activity {selected} has not been converted to frontier scheduling')
+            duration=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
             c.execute("""insert into sched_activities
                 (action,actor,kind,started_tick,due_tick,start_location,status)
                 values(?,?,?,?,?,?,'running')""",(action,actor,selected,tick,tick+duration,actor_location(c,actor)))
@@ -1216,11 +1226,12 @@ class Scheduler(Loop,InstructionOperations):
                 and (x.due_tick<=? or a.status in ('dead','deceased','historical') or a.current_location_id is not x.start_location
                      or (x.kind<>'travel:cancel' and {travel_sql})) order by x.actor,x.action""",(now,)).fetchall():
             action,actor,kind,start,due,location,current,alive,travel=activity
-            if not alive or current!=location or (kind!='travel:cancel' and travel):
+            phase=frontier_completion_status(kind,start,due,now,alive=bool(alive),location_unchanged=current==location,travel=bool(travel))
+            if phase=='interrupted':
                 outcome={'status':'interrupted','reason':'death, native travel or native location changed'}
-            elif now<due:
+            elif phase=='running':
                 continue
-            elif kind in ('sleep','idle'):
+            elif phase=='completed':
                 outcome={'status':'completed'}
             else:
                 # Revalidate at completion; earlier actors' committed allocations
