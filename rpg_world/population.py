@@ -150,6 +150,28 @@ def reserve_opening_background_identities(c):
     return plan_background_identity_coverage(c)
 
 
+def retire_background_uid_range(c,partition,first,last):
+    """Retire a contiguous implicit identity interval without recycling UIDs."""
+    if not c.in_transaction or type(first) is not int or type(last) is not int or not 0<first<=last:
+        raise ValueError('Invalid identity retirement')
+    if not row(c,"""select 1 from sched_background_uid_ranges
+        where partition_id=? and first_uid<=? and last_uid>=?""",(partition,first,last)):
+        raise ValueError('Retirement must be inside an allocated implicit range')
+    if row(c,"""select 1 from sched_background_retired_ranges
+        where partition_id=? and first_uid<=? and last_uid>=?""",(partition,last,first)):
+        raise ValueError('Identity already retired')
+    if row(c,"""select 1 from background_population_identity_links
+        where partition_id=? and local_uid between ? and ? and status<>'dead'""",(partition,first,last)):
+        raise ValueError('Materialised identities require native death reconciliation')
+    c.execute('insert into sched_background_retired_ranges values(?,?,?)',(partition,first,last))
+
+
+def background_uid_alive(c,partition,uid):
+    return background_uid_reserved(c,partition,uid) and not row(c,
+        'select 1 from sched_background_retired_ranges where partition_id=? and first_uid<=? and last_uid>=?',
+        (partition,uid,uid))
+
+
 def background_uid_reserved(c,partition,uid):
     """Distinguish allocated implicit UIDs from unallocated integers."""
     return bool(row(c,'select 1 from sched_background_uid_ranges where partition_id=? and first_uid<=? and last_uid>=?',(partition,uid,uid)))
@@ -281,6 +303,11 @@ create table if not exists sched_native_identities(
     uid integer not null check(uid>0),
     unique(origin,partition_id,uid));
 create table if not exists sched_background_uid_ranges(
+    partition_id integer not null references background_population_partitions(id),
+    first_uid integer not null check(first_uid>0),
+    last_uid integer not null check(last_uid>=first_uid),
+    primary key(partition_id,first_uid));
+create table if not exists sched_background_retired_ranges(
     partition_id integer not null references background_population_partitions(id),
     first_uid integer not null check(first_uid>0),
     last_uid integer not null check(last_uid>=first_uid),
