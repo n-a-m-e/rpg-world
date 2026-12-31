@@ -105,6 +105,28 @@ def reserve_background_uids(c,partition,count):
     return first,last
 
 
+def plan_background_identity_coverage(c):
+    """Calculate opening reservation requirements, without inventing births.
+
+    Existing named actors without a reservoir link must be assigned to a
+    source before its residual population can be reserved safely.
+    """
+    if not schema_installed(c,'background_population_sources'):return []
+    result=[]
+    for entry in background_identity_coverage(c):
+        source=entry['source_id']
+        partition=entry['partition_id']
+        reserved=val(c,'select coalesce(sum(last_uid-first_uid+1),0) from sched_background_uid_ranges where partition_id=?',(partition,))
+        source_location=val(c,'select location_id from background_population_sources where id=?',(source,))
+        named=val(c,"""select count(*) from actors a join sched_native_identities i on i.actor=a.id
+            where i.origin='native' and a.status not in ('dead','deceased','historical')
+            and a.current_location_id=?""",(source_location,)) if source_location is not None else 0
+        residual=entry['population']-entry['allocated_slots']+entry['retired_slots']-reserved-named
+        result.append({**entry,'reserved_slots':reserved,'unlinked_local_actors':named,
+            'provisional_residual':residual})
+    return result
+
+
 def background_uid_reserved(c,partition,uid):
     """Distinguish allocated implicit UIDs from unallocated integers."""
     return bool(row(c,'select 1 from sched_background_uid_ranges where partition_id=? and first_uid<=? and last_uid>=?',(partition,uid,uid)))
