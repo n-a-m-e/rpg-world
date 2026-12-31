@@ -362,18 +362,10 @@ def advance_native_with_instructions(simulation,c,day):
     release_native_camera(c)
     synchronize_native_goals(c,day*48)
     enforce_stay_constraints(c,day*48)
-    pending=row(c,"""select 1 from sched_instructions where actor is not null and choice like 'native:%'
-            and activates_tick<=? and (expires_tick is null or expires_tick>?)
-            and cancelled_tick is null and consumed_action is null and consumed_decision is null limit 1""",(day*48,day*48))
-    occupied=row(c,"""select 1 from sched_activities where status='running' and kind<>'idle'
-        and started_tick<? and due_tick>=? limit 1""",(day*48,day*48))
-    if pending or occupied or row(c,'select 1 from sched_actor_biology limit 1'):
-        original=simulation.decide_actor
-        def select(db,actor,tier,date):
-            return native_instruction_decision(db,actor,tier,date,original)
-        with patch.object(simulation,'decide_actor',new=select):
-            events=advance_native_day(simulation,c,day)
-    else:
+    original=simulation.decide_actor
+    def select(db,actor,tier,date):
+        return native_instruction_decision(db,actor,tier,date,original)
+    with patch.object(simulation,'decide_actor',new=select):
         events=advance_native_day(simulation,c,day)
     enforce_stay_constraints(c,day*48)
     return events
