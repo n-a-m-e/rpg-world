@@ -710,7 +710,12 @@ def load_identified_group_execution(c,cohort):
     rows=c.execute('select payload,first_uid,last_uid,observed_tick from sched_group_execution_membership where cohort=? order by first_uid',(cohort,)).fetchall()
     ticks={r[3] for r in rows}
     if len(ticks)>1:raise ValueError('Execution membership has inconsistent frontiers')
-    return merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows]),next(iter(ticks),None)
+    subsets=merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows])
+    actual=merge_identity_intervals([interval for members,_ in subsets for interval in members])
+    expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
+        'select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid',(cohort,))])
+    if actual!=expected:raise ValueError('Execution membership differs from permanent identity census')
+    return subsets,next(iter(ticks),None)
 
 
 def merge_identified_execution_subsets(subsets):
