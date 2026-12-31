@@ -1,5 +1,12 @@
 # Canonical runtime
 
+All integration and optimisation work is subordinate to the
+[representation-independent simulation architecture](universal-population-execution.md).
+Close differences between individual and population execution, preserve
+native singleton fallback for unqualified batches, and prioritise a paired
+production campaign over adding new integration layers. The integration
+sequence below is not a competing project priority order.
+
 The runtime uses Caerness as the owner of objective world state, identities,
 time and transactions. Specialist projections use shared state and explicit
 ownership. No specialist projection settles an independent authoritative

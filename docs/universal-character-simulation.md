@@ -1,5 +1,12 @@
 # Universal character simulation
 
+The governing requirement is [representation-independent simulation](universal-population-execution.md).
+An individual is a population of one. Biological differences can determine
+eligible behaviour, but observation detail, population representation and
+external control must not determine simulation semantics. The population
+architecture document defines the project priority order and campaign
+qualification gate; this guide describes current character mechanisms.
+
 ## State authority
 
 Caerness remains authoritative for native identity, character location,

@@ -1,6 +1,8 @@
 # Universal population execution — primary architectural priority
 
-An individual is a population of one. This supersedes the objective of completing separate counted/individual ownership transfers. Caerness remains authoritative; reuse upstream implementations before adding custom logic.
+**Representation independence is the highest architectural priority for RPG World.** An individual is a population of one. This supersedes the objective of completing separate counted/individual ownership transfers, and governs priorities across autonomy, action execution, determinism, feedback loops, external control and subjective knowledge. Caerness remains authoritative; reuse upstream implementations before adding custom logic.
+
+The success criterion is unchanged: ChatGPT translates intentions into inputs and reports verified outcomes. The simulation determines what happens, regardless of which characters are observed or the level of detail used to store them.
 
 ## Invariants
 
@@ -9,6 +11,26 @@ An individual is a population of one. This supersedes the objective of completin
 - Share state losslessly; split before divergent effects and merge only equivalent state. Preserve identity-specific knowledge, relationships, possessions, instructions and activity progress.
 - No execution ownership transfer in the target architecture. Observation detail is independent of execution.
 - Deterministic replay and rollback must preserve authoritative outcomes across batching choices.
+
+## Project priority order
+
+This is a dependency order, not a collection of independent demonstrations.
+A continuous autonomous campaign must exercise the first seven priorities together.
+
+| Priority | Milestone | Acceptance objective |
+| --- | --- | --- |
+| 1 | Representation-independent simulation | Equal logical opening state, seed and instructions produce equal identity-level simulation outcomes under different population partitions, materialisation orders and observation detail. |
+| 2 | Universal autonomy | Every character independently decides, acts and experiences consequences through the common mechanisms. |
+| 3 | Complete action execution | Every admitted intention uses a qualified executor and produces a real consequence, verified failure or interruption. |
+| 4 | Determinism and rollback | Identical inputs reproduce the same outcomes; every committed point can be restored exactly. |
+| 5 | Closed simulation feedback loops | Economy, ecology, psychology, relationships, knowledge and conflict affect subsequent autonomous decisions. |
+| 6 | Universal character control | Any identity or population receives normal instructions without special player rules or disabling autonomy. |
+| 7 | Subjective knowledge and perception | Decisions are limited to accessible evidence; narration distinguishes observations from objective truth. |
+| 8 | Complete population participation | All background identities, animals and monsters participate, not just reserved or observable members. |
+| 9 | Conversational gameplay interface | ChatGPT supplies structured intentions and narrates actual receipts and perceptions. |
+| 10 | Lossless population compression | Proven-equivalent state and work are shared without unnecessary individual expansion. |
+| 11 | Event-driven advancement | Skip unnecessary processing without changing decision or event times. |
+| 12 | Performance optimisation | Scale to large populations and centuries without weakening any preceding invariant. |
 
 ## Implementation order
 
@@ -21,6 +43,33 @@ An individual is a population of one. This supersedes the objective of completin
 
 Do not introduce another authoritative engine or parallel scheduler. Defer additional upstream integrations until these invariants hold. This document specifies the target, not a claim that it is implemented.
 
+## Required qualification
+
+Use the existing production scheduler and pinned upstream engines, with the
+same logical opening world, permanent identities, seed, time and normalized
+instructions. Compare an ordered native singleton reference against multiple
+population splits, merging orders and observation/detail changes, including
+mid-activity changes. Apply comparable individual and collective instructions
+to the same target identity set. Include different species, native reviews,
+social and environmental interactions, resource contention, interrupted and
+infeasible actions, births and deaths, and subjective information transfer.
+
+- Match identity-level selected intentions, activity timing, random outcomes,
+  verified receipts, physiology, knowledge, learning, relationships,
+  possessions, native life events and other world consequences. Compare a
+  canonical logical projection rather than representation-specific storage
+  metadata. Do not exclude authoritative values to make the comparison pass.
+- Advance across native day and subday boundaries, then independently replay
+  and restore checkpoints in both directions. Require exact per-run state
+  restoration including allocation and scheduler state.
+- Demonstrate that the compressed run actually retains eligible identities in
+  compressed execution and does not merely expand everyone. Unqualified
+  candidates fall back to the native reference, not an approximate simulator.
+- Draw no equivalence conclusion from isolated kernels, a census, a change of
+  client focus alone, or passing CI without the paired production campaign.
+
+No new feature or optimisation may make the two paths semantically diverge.
+
 ## Current implementation boundary
 
 - Native autonomous scheduling uses a correctness-first singleton fallback for counted cohort members; that is not yet lossless compressed execution. Do not claim behavioural equivalence from pure-kernel tests alone.
@@ -30,4 +79,4 @@ Do not introduce another authoritative engine or parallel scheduler. Defer addit
 - The counted state can preserve the complete subjective activity mind (including preferences, traits, recent decisions and other mind fields) separately from needs. It uses the same mind constructor and physiological projection as native actors. Extraction refuses unsupported top-level execution fields instead of dropping them. Pure Aevum activity-duration calculations share a cache across representations and ignore presentation-only names.
 - Ecological identities reserve their eventual native actor IDs at creation or birth through Caerness's existing AUTOINCREMENT namespace. Extraction uses the reserved ID without claiming a new key; retired reservations are never reused. This makes the pinned actor-keyed random streams independent of ecological member reveal order. It does not yet guarantee equality of all world effects across different reveal timings.
 - Counted activity settlement now uses the same temporal/location completion gate as individual settlement. Counted history records original start, due and closing ticks, closing needs, interruptions and per-member outcomes; inherited receipts use the native activity key and do not resettle resources or invent a completion at the extraction tick. Completed one-shot requests are derived from actual recorded effects. This is necessary for compression, but native specialist effects and learning still require native execution.
-- Next gate: exercise specialist enrolment with real native decisions and effects in an integrated campaign, then compare identity-level outcomes across population partitions. The counted planner still only admits basic actions; do not add a separate specialist counted action engine.
+- Next gate: qualify an actual compressed execution interval using the existing shared frontier, initially only for demonstrably equivalent activities and circumstances. Retain native singleton fallback wherever external effects, knowledge, learning, events or native reviews cannot be preserved. Compare at least two partitions with the native singleton run across the same campaign, with real effects, exact rollback and observed compression. The counted planner still only admits basic actions; do not add a separate specialist counted action engine.

@@ -2,8 +2,23 @@
 
 Python-only integration of Caerness and specialist RPG engines using a shared headless runtime. The objective is the smallest maintainable repository that delivers the fullest possible simulation.
 
-## Primary goals
+## Highest architectural priority
 
+**Representation-independent simulation:** an individual is a population of
+one. Every character follows the same autonomous rules, receives instructions
+through the same mechanism, and experiences the same consequences irrespective
+of group size, level of detail or player focus. Compression changes storage
+and work performed, not what happens in the world.
+
+Caerness remains authoritative. Reuse native and existing specialist
+mechanisms; retain singleton execution wherever lossless batching is not yet
+qualified. See the [architecture and acceptance roadmap](docs/universal-population-execution.md)
+and the [development policy](AGENTS.md).
+
+## Supporting goals
+
+- Universal autonomous execution with verified consequences and subjective knowledge.
+- Lossless population compression and one event-driven simulation clock.
 - DoltLite-backed SQLite persistence and native version history.
 - Relational state with as little JSON as practical.
 - Deterministic simulation and independently verifiable replay.
