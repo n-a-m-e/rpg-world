@@ -262,6 +262,18 @@ create table if not exists sched_background_uid_ranges(
     first_uid integer not null check(first_uid>0),
     last_uid integer not null check(last_uid>=first_uid),
     primary key(partition_id,first_uid));
+create trigger if not exists sched_background_range_no_overlap
+before insert on sched_background_uid_ranges
+when exists(select 1 from sched_background_uid_ranges r where r.partition_id=new.partition_id
+    and r.first_uid<=new.last_uid and r.last_uid>=new.first_uid)
+    or new.first_uid<=(select sample_size from background_population_partitions where id=new.partition_id)
+begin select raise(abort,'Overlapping permanent background UID range'); end;
+create trigger if not exists sched_background_range_immutable
+before update on sched_background_uid_ranges
+begin select raise(abort,'Permanent UID range cannot be changed'); end;
+create trigger if not exists sched_background_range_no_delete
+before delete on sched_background_uid_ranges
+begin select raise(abort,'Permanent UID range cannot be deleted'); end;
 create table if not exists sched_group_reviews(
     cohort integer references sched_population_groups(cohort), tick integer,
     anonymous_before integer not null, births integer not null, deaths integer not null,
