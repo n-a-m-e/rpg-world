@@ -69,3 +69,46 @@ def validate_actor_composition(c):
         left join actors a on a.id=b.actor left join cohorts p on p.id=b.cohort
         where a.id is null or p.id is null limit 1"""):
         raise ValueError('Invalid native actor population backing')
+
+
+def actor_execution_participants(c, actor, *, participants=None):
+    """Resolve native actor targets to existing owners, never to new identities.
+
+    A population backing selects its entire permanent cohort namespace,
+    including promoted members. Social membership alone grants no ownership.
+    A caller resolving multiple targets may reuse one inventory snapshot.
+    """
+    from .population import universal_execution_participants
+    if not row(c, 'select 1 from actors where id=?', (actor,)):
+        raise ValueError('Unknown native actor')
+    backing = row(c, 'select cohort from sched_actor_population_backing where actor=?',
+                  (actor,)) if schema_installed(c, 'sched_actor_population_backing') else None
+    inventory = universal_execution_participants(c) if participants is None else participants
+    if backing is not None:
+        return tuple(p for p in inventory if p.origin == 'cohort' and p.partition == backing[0])
+    return tuple(p for p in inventory if p.representation == 'actor' and p.handle == actor)
+
+
+def actor_execution_targets(c, actors):
+    """Resolve multiple native targets as a union of existing execution owners.
+
+    Selecting both a cohort actor and a promoted member must not execute that
+    member twice. No UID interval is expanded.
+    """
+    from .population import universal_execution_participants, validate_execution_ownership
+    inventory = universal_execution_participants(c)
+    selected = {}
+    for actor in sorted(set(actors)):
+        for p in actor_execution_participants(c, actor, participants=inventory):
+            key = (p.origin, p.partition, p.intervals, p.representation, p.handle)
+            selected[key] = p
+    result = tuple(selected[k] for k in sorted(selected))
+    validate_execution_ownership(result)
+    return result
+
+
+def actor_execution_count(c, actor, *, participants=None):
+    """Count actual enrolled living participants, not social memberships."""
+    return sum(last-first+1
+               for p in actor_execution_participants(c, actor, participants=participants)
+               for first,last in p.intervals)
