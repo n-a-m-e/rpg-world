@@ -75,6 +75,18 @@ def qualify_native_singleton_latent(c,scheduler,day):
         assert identity not in native_singleton_latent_participants(c)
         assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
         verify_native_identity_links(c)
+        settled=digest(c)
+        actor_count=val(c,'select count(*) from actors')
+        for _ in range(3):
+            # Reload native state: a stale pre-crystallization row is not a
+            # valid resolution request after the first materialization.
+            record=c.execute('select * from latent_entities where id=?',(latent,)).fetchone()
+            assert _materialize_latent_person(c,record,day,100.0,{})==actor
+            reconcile_native_identities(c)
+            assert val(c,'select count(*) from actors')==actor_count
+            assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
+            assert identity not in native_singleton_latent_participants(c)
+            assert digest(c)==settled,'Repeated native singleton resolution changed state'
     finally:
         c.execute('rollback to native_singleton_qualification')
         c.execute('release native_singleton_qualification')
