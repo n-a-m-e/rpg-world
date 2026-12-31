@@ -1392,7 +1392,11 @@ class Scheduler(Loop,InstructionOperations):
                     and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null)) and not exists
                 (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
                 order by r.actor""",(tick,tick,tick)).fetchall()
-        for actor, in free:self.schedule_frontier_actor(c,tick,actor,universal)
+        # Use the same permanent identity ordering as activity settlement.
+        identities=dict((actor,(origin,partition,uid)) for actor,origin,partition,uid in c.execute(
+            'select actor,origin,partition_id,uid from sched_native_identities')) if schema_installed(c,'sched_native_identities') else {}
+        for actor, in sorted(free,key=lambda entry:identities.get(entry[0],('native',0,entry[0]))):
+            self.schedule_frontier_actor(c,tick,actor,universal)
 
     def _simulate_tick(self,c):
         """Start free actors' converted activities, then move one shared frontier.
