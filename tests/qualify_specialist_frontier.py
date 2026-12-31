@@ -751,10 +751,22 @@ def qualify(sources,opening,destination):
                     assert tuple(row(c,'select actor,execution_owner from sched_group_identities where cohort=? and uid=1',(group,)))==(None,'counted')
 
                     from rpg_world.population import load_identified_group_execution,extract_identified_execution_member
+                    # Calibrate an evolved opening state using the production kernel,
+                    # without advancing unrelated characters or the campaign clock.
+                    from rpg_world.population import (advance_execution_subsets,
+                        transform_identified_execution_subsets,store_identified_group_execution,
+                        store_execution_subsets)
+                    subsets,frontier=load_identified_group_execution(c,group)
+                    evolved=transform_identified_execution_subsets(subsets,
+                        lambda count,state:advance_execution_subsets([(count,state)],frontier-2,frontier,
+                            scheduler.api.apply_awake_need_drift,scheduler.sleep,awake,recovery))
+                    store_identified_group_execution(c,group,evolved,frontier)
+                    store_execution_subsets(c,group,[(sum(b-a+1 for a,b in members),state)
+                        for members,state in evolved],frontier)
                     before_state_read=digest(c)
                     opening_subsets,opening_tick=load_identified_group_execution(c,group)
                     selected_state,expected_survivors=extract_identified_execution_member(opening_subsets,1)
-                    assert selected_state['needs']==initial_needs
+                    assert selected_state['needs']!=initial_needs
                     assert digest(c)==before_state_read
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
