@@ -29,12 +29,18 @@ class FrontierSelectionTests(unittest.TestCase):
             def consume(item):
                 seen.append(item)
                 return {'status':'completed','food_consumed':count}
-            self.assertEqual(Scheduler.complete_basic_activity(None,'eat:42',consume),
+            self.assertEqual(Scheduler.settle_activity_effect(None,'eat:42',consume),
                 {'status':'completed','food_consumed':count})
             self.assertEqual(seen,[42])
-            self.assertEqual(Scheduler.complete_basic_activity(None,'sleep',consume),
+            self.assertEqual(Scheduler.settle_activity_effect(None,'sleep',consume),
                 {'status':'completed'})
             self.assertEqual(seen,[42])
+
+    def test_specialist_effect_requires_explicit_executor(self):
+        with self.assertRaises(ValueError):
+            Scheduler.settle_activity_effect(None,'work:1',None)
+        self.assertEqual(Scheduler.settle_activity_effect(None,'work:1',None,
+            lambda: {'status':'completed'}), {'status':'completed'})
 
     def test_activity_duration_must_be_positive_integer(self):
         for duration in (0,-1,1.5,True):
