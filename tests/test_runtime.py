@@ -1354,6 +1354,73 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_representation_independent_instruction_admission_and_order(self):
+        scheduler=runtime.InstructionOperations()
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(10);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+            """)
+            c.execute('begin immediate')
+            group={'cohort':7}
+            candidates={'sleep','idle'}
+            with patch.object(runtime,'group_view',return_value={'location_id':1}):
+                for choice,ticks,terms in (
+                    ('sleep',0,{}),('sleep',8,{'priority':True}),
+                    ('sleep',8,{'delay':-1}),('sleep',8,{'kind':'unknown'}),
+                    ('idle',8,{'kind':'avoid'}),('sleep',8,{'window':(4,4)}),
+                    ('sleep',8,{'kind':'goal','priority':101}),
+                ):
+                    errors=[]
+                    for target in (1,group):
+                        with self.assertRaises(ValueError) as failure:
+                            scheduler.instruct(c,'invalid',target,choice,ticks,**terms)
+                        errors.append(str(failure.exception))
+                    self.assertEqual(errors[0],errors[1])
+                self.assertEqual(val(c,'select count(*) from sched_instructions'),0)
+                scheduler.instruct(c,'z-group',group,'sleep',8,priority=4)
+                scheduler.instruct(c,'m-direct',1,'idle',8,priority=4)
+                scheduler.instruct(c,'b-direct',2,'idle',8,priority=4)
+                scheduler.instruct(c,'a-group',group,'sleep',8,priority=4)
+                self.assertEqual(runtime.instruction_selection(c,group,10,candidates,subset_receipts=[])[1],
+                                 ('a-group','sleep','once'))
+                c.execute('savepoint promotion')
+                before=digest(c)
+                def promote():
+                    c.executemany("insert into cohort_memberships values(7,?,'member')",[(1,),(2,)])
+                    scheduler.refresh_collective_instructions(c)
+                    for actor in (1,2):
+                        _,request=runtime.instruction_selection(c,actor,10,candidates)
+                        self.assertEqual(request[1],'sleep')
+                        self.assertEqual(val(c,'select instruction from sched_collective_members where execution=?',(request[0],)),'a-group')
+                    scheduler.cancel_instruction(c,'a-group',group)
+                    self.assertEqual(runtime.instruction_selection(c,1,10,candidates)[1],('m-direct','idle','once'))
+                    self.assertEqual(runtime.instruction_selection(c,2,10,candidates)[1],('b-direct','idle','once'))
+                    return digest(c)
+                expected=promote()
+                c.execute('rollback to promotion')
+                self.assertEqual(digest(c),before)
+                self.assertEqual(promote(),expected)
+
+    def test_collective_stay_retry_preserves_original_area(self):
+        scheduler=runtime.InstructionOperations()
+        with sqlite3.connect(':memory:') as c:
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                create table explore_clock(tick integer);insert into explore_clock values(10);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+            """)
+            c.execute('begin')
+            group={'cohort':7}
+            with patch.object(runtime,'group_view',return_value={'location_id':1}), patch.object(runtime,'within_location',return_value=True):
+                scheduler.instruct(c,'stay',group,ticks=8,kind='stay')
+            with patch.object(runtime,'group_view',return_value={'location_id':2}):
+                scheduler.instruct(c,'stay',group,ticks=8,kind='stay')
+            self.assertEqual(val(c,"select target_location from sched_instructions where id='stay'"),1)
+
     def test_population_partition_activity_policy_equivalence(self):
         def run(partition):
             result=[]

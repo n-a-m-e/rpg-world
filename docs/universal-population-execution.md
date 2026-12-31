@@ -20,3 +20,9 @@ An individual is a population of one. This supersedes the objective of completin
 6. Add differential tests comparing singleton and compressed execution, mixed species, external instructions, active activities, scarce resources, mortality, split/merge, rollback and replay. Run GitHub CI before claiming completion.
 
 Do not introduce another authoritative engine or parallel scheduler. Defer additional upstream integrations until these invariants hold. This document specifies the target, not a claim that it is implemented.
+
+## Current implementation boundary
+
+- Native autonomous scheduling uses a correctness-first singleton fallback for counted cohort members; that is not yet lossless compressed execution. Do not claim behavioural equivalence from pure-kernel tests alone.
+- Individual and collective instruction admission uses the same validation and normalized request fields. Equal-priority requests are ordered by their original request identities, not projection-specific member receipt IDs. New and inherited native activities use the same persisted activity record writer.
+- Next gate: carry every supported running activity and its complete decision/effect context across representation changes, then exercise real native execution with different population partitions and compare identity-level outcomes. Do not add a specialist counted action engine.
