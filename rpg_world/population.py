@@ -363,6 +363,8 @@ create table if not exists sched_group_identities(
     uid integer not null check(uid>0),
     actor integer unique references actors(id),
     retired integer not null default 0 check(retired in (0,1)),
+    execution_owner text not null default 'counted' check(execution_owner in ('counted','individual')),
+    check(execution_owner='counted' or actor is not null),
     primary key(cohort,uid));
 create table if not exists sched_group_execution_membership(
     cohort integer not null references sched_population_groups(cohort),
@@ -919,7 +921,7 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
         values(?,'character',?,?,?,'active')""",(name,model,view['location_id'],view['location_id'])).lastrowid
     c.execute("""insert into cohort_memberships(cohort_id,actor_id,role,joined_day,membership_status)
         values(?,?,?,?,'member')""",(cohort,actor,role,tick//48))
-    c.execute('update sched_group_identities set actor=? where cohort=? and uid=?',(actor,cohort,ordinal))
+    c.execute("update sched_group_identities set actor=?,execution_owner='individual' where cohort=? and uid=?",(actor,cohort,ordinal))
     verify_group_identities(c,cohort)
     reconcile_native_identities(c)
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
