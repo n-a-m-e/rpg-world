@@ -1365,9 +1365,7 @@ class Scheduler(Loop,InstructionOperations):
                 activity=tuple(entry[:9])
                 key=tuple(entry[9:]) if entry[9] is not None else ('native',0,activity[1])
                 pending.append(((*key,activity[0]),'actor',activity))
-        # Autonomous settlement is native-only. Newborn counted records at
-        # this frontier have no elapsed activity and are enrolled on closure.
-        if not include_actors and schema_installed(c,'sched_group_execution_membership'):
+        if schema_installed(c,'sched_group_execution_membership'):
             for cohort, in c.execute('select distinct cohort from sched_group_execution_membership order by cohort').fetchall():
                 states,frontier=load_identified_group_execution(c,cohort)
                 if frontier!=now:raise ValueError('Subset completion frontier mismatch')
