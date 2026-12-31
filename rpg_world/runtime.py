@@ -11,7 +11,7 @@ from .characters import (CharacterOperations, advance_actor_minds, read_actor_me
                          observed_outcome_snapshot,read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
-from .actor_composition import ACTOR_COMPOSITION_SCHEMA, validate_actor_composition, bound_execution_inventory, frontier_actor_keys
+from .actor_composition import ACTOR_COMPOSITION_SCHEMA, validate_actor_composition, bound_execution_inventory, frontier_actor_keys, create_population_actor
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
 from .state import release_native_camera, branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
@@ -2820,8 +2820,9 @@ def scheduler_cli(argv, factories, *, default_layer):
                 w.refresh_roster(c)
                 result={'model':a.id}
             elif a.cmd=='create-group':
-                result={'cohort':create_group(c,a.name,a.location,a.model,a.population,
-                    cadence_ticks=a.cadence_ticks,birth_ppm=a.birth_ppm,death_ppm=a.death_ppm)}
+                actor=create_population_actor(c,a.name,a.location,a.model,a.population,
+                    cadence_ticks=a.cadence_ticks,birth_ppm=a.birth_ppm,death_ppm=a.death_ppm)
+                result={'actor':actor,'cohort':val(c,'select cohort from sched_actor_population_backing where actor=?',(actor,))}
             else:result={'actor':resolve_group_member(w,c,a.cohort,a.ordinal)}
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return

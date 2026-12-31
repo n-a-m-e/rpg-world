@@ -164,3 +164,57 @@ def frontier_actor_keys(c):
         return {}
     return {actor:(origin,partition,uid) for actor,origin,partition,uid in c.execute(
         'select actor,origin,partition_id,uid from sched_native_identities')}
+
+
+def population_actor_for_cohort(c, cohort):
+    """Read the native address of an enrolled population, if assigned."""
+    if not schema_installed(c, 'sched_actor_population_backing'):
+        return None
+    result = row(c, 'select actor from sched_actor_population_backing where cohort=?', (cohort,))
+    return result[0] if result else None
+
+
+def ensure_population_actor(c, cohort):
+    """Assign a stable native collective address without creating a biological member."""
+    if not c.in_transaction:
+        raise ValueError('Population actor creation requires a transaction')
+    existing = population_actor_for_cohort(c, cohort)
+    if existing is not None:
+        return existing
+    from .population import group_view
+    view = group_view(c, cohort)
+    if not schema_installed(c, 'sched_actor_population_backing'):
+        c.execute(ACTOR_COMPOSITION_SCHEMA.strip().rstrip(';'))
+    name = f"Population cohort {cohort}: {view['name']}"
+    while row(c, 'select 1 from actors where name=?', (name,)):
+        name += ' [population]'
+    c.execute('savepoint native_population_actor')
+    try:
+        cursor = c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
+            values(?,'institution','population',?,?,'active')""",
+            (name, view['location_id'], view['location_id']))
+        actor = cursor.lastrowid
+        bind_population_actor(c, actor, cohort)
+        c.execute('release native_population_actor')
+        return actor
+    except BaseException:
+        c.execute('rollback to native_population_actor')
+        c.execute('release native_population_actor')
+        raise
+
+
+def create_population_actor(c, name, location, model, population, **rates):
+    """Create a native population target using the existing cohort lifecycle."""
+    if not c.in_transaction:
+        raise ValueError('Population creation requires a transaction')
+    from .population import create_group
+    c.execute('savepoint create_native_population')
+    try:
+        cohort = create_group(c, name, location, model, population, **rates)
+        actor = ensure_population_actor(c, cohort)
+        c.execute('release create_native_population')
+        return actor
+    except BaseException:
+        c.execute('rollback to create_native_population')
+        c.execute('release create_native_population')
+        raise
