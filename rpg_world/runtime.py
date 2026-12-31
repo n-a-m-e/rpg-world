@@ -1414,13 +1414,16 @@ class Scheduler(Loop,InstructionOperations):
             (action,actor,kind,started_tick,due_tick,start_location,status)
             values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
 
+    def expand_native_populations(self,c):
+        for cohort, *_ in self.collective_activity_participants(c):
+            self.expand_population_execution(c,cohort)
+        if self.collective_activity_participants(c):
+            raise ValueError('Population expansion left counted execution participants')
+
     def schedule_activity_frontier(self,c,tick):
         # Correctness-first native execution for every permanent character.
         # Compression remains a detail-storage policy, not a decision engine.
-        for cohort, *_ in self.collective_activity_participants(c):
-            self.expand_population_execution(c,cohort)
-        collective=self.collective_activity_participants(c)
-        if collective:raise ValueError('Population expansion left counted execution participants')
+        self.expand_native_populations(c)
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
             enforce_stay_constraints(c,tick)
@@ -1503,6 +1506,7 @@ class Scheduler(Loop,InstructionOperations):
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
         # this frontier, not charged physiology for time before they existed.
+        if settle_actors:self.expand_native_populations(c)
         if row(c,"select 1 from sched_biology where id='native/unknown'"):self.refresh_roster(c)
         synchronize_native_goals(c,new)
         enforce_stay_constraints(c,new)
