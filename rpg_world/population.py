@@ -21,7 +21,7 @@ def reconcile_partition(c, partition, day, *, advance_due=False):
     changed=False
     for uid,actor,status,actor_status,life_status in links:
         if actor_status is None:raise ValueError('Resolved population identity lost its native actor')
-        if uid in resolved:raise ValueError('Duplicate background resolution')
+        if int(uid)-1 in resolved:raise ValueError('Duplicate background resolution')
         slot=int(uid)-1
         implicit=uid>state.uid.size
         if implicit:
@@ -300,6 +300,10 @@ def resolve_background(c,partition,uid,*,reason):
         verify_native_identity_links(c)
         return actor
     _,state=native.load_partition(c,partition)
+    if uid>state.uid.size:
+        if not background_uid_alive(c,partition,uid):
+            raise ValueError('Implicit background identity is not living and allocated')
+        raise NotImplementedError('Implicit identity requires a persistent native materialisation provider')
     if not state.snapshot(uid)['alive'] or (profile is not None and profile['status']!='background') or (link and link['status'] in ('dead','retired')):
         raise ValueError('Background identity is not living and available')
     # Unprofiled sample identities and adolescents use Caerness's other
