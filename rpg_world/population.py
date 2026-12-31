@@ -436,6 +436,21 @@ def apply_background_identity_demography(c,partition,births,deaths):
     if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
+def latent_background_participants(c):
+    """Read native latent ownership as (origin, partition, intervals, latent_id).
+
+    This is an ownership inventory, not a claim that latent decisions execute.
+    Keep latent handles separate from actor handles until dispatch is explicit.
+    """
+    if not schema_installed(c,'background_population_identity_links'):return []
+    return [('background',partition,((uid,uid),),latent)
+        for partition,uid,latent in c.execute("""select l.partition_id,l.local_uid,e.id
+            from background_population_identity_links l join latent_entities e on e.id=l.latent_entity_id
+            where l.status='latent' and l.actor_id is null and e.latent_kind='person'
+            and e.status in ('latent','partially_crystallized')
+            order by l.partition_id,l.local_uid""")]
+
+
 def unresolved_background_participants(c):
     """Read unlinked background identity sets without allocating native actors.
 
