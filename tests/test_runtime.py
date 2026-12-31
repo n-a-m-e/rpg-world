@@ -1162,29 +1162,68 @@ class SchedulerMigrationTest(unittest.TestCase):
                     advance_group_needs(c,2,3,awake,sleep)
 
     def test_unified_target_selection_and_collective_activity_replay(self):
+        from rpg_world.population import (store_identified_group_execution,load_identified_group_execution,
+            transform_identified_execution_subsets,advance_execution_subsets)
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        scheduler.score_action=lambda mind,world,action:0
+        scheduler.activity_duration=lambda c,mind,kind,scale=1:8
         with sqlite3.connect(':memory:') as c:
-            c.executescript(runtime.SCHEMA+"""
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key);
                 create table cohorts(id integer primary key);
+                create table explore_clock(tick integer);
+                insert into explore_clock values(40);
                 insert into actors values(7);
                 insert into cohorts values(7);
+                insert into sched_biology values('fixture',1,1,1,70);
+                insert into sched_biology_capabilities values('fixture','sleep');
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
+                    values(7,'fixture',48,88,0,0);
+                insert into sched_group_identities(cohort,uid) values(7,1),(7,2);
                 insert into sched_instructions(id,actor,choice,kind,priority,issued_tick,activates_tick)
                     values('individual',7,'idle','once',4,0,0);
                 insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,window_start,window_end)
                     values('collective',7,'sleep','once',4,0,0,36,12);
             """)
+            c.execute('begin')
+            store_identified_group_execution(c,7,[([(1,1)],{'needs':{'fatigue':80}}),
+                ([(2,2)],{'needs':{'fatigue':0}})],40)
             candidates={'idle','sleep'}
             self.assertEqual(runtime.instruction_selection(c,{'actor':7},40,candidates)[1][0],'individual')
-            self.assertEqual(runtime.instruction_selection(c,{'cohort':7},40,candidates)[1][0],'collective')
-            self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},20,candidates)[1])
+            self.assertEqual(runtime.instruction_selection(c,{'cohort':7},40,candidates,subset_receipts=[])[1][0],'collective')
+            self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},20,candidates,subset_receipts=[])[1])
+            with self.assertRaisesRegex(ValueError,'requires subset receipts'):
+                runtime.instruction_selection(c,{'cohort':7},40,candidates)
             before=digest(c)
             c.execute('savepoint replay')
+            def state(uid):
+                subsets,tick=load_identified_group_execution(c,7)
+                return next(s for intervals,s in subsets if any(a<=uid<=b for a,b in intervals))
             def execute():
-                c.execute("""insert into sched_activities(action,cohort,instruction,kind,started_tick,due_tick,status)
-                    values('group-sleep',7,'collective','sleep',40,48,'running')""")
-                self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},41,candidates)[1])
+                scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
+                first=state(1)
+                self.assertEqual(first['activity'],runtime.frontier_activity('sleep',40,8,'collective','once'))
+                self.assertNotIn('activity',state(2))
+                scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
+                self.assertEqual(state(1),first)
+                self.assertNotIn('completed_instructions',state(1))
                 self.assertEqual(runtime.instruction_selection(c,{'actor':7},41,candidates)[1][0],'individual')
-                c.execute("update sched_activities set status='completed',finished_tick=48 where action='group-sleep'")
+                subsets,_=load_identified_group_execution(c,7)
+                def awake(mind,hours):mind['needs']['fatigue']+=4*hours
+                def sleep(mind,hours):mind['needs']['fatigue']-=10*hours
+                advanced=transform_identified_execution_subsets(subsets,lambda count,st:
+                    advance_execution_subsets([(count,st)],40,48,awake,sleep))
+                store_identified_group_execution(c,7,advanced,48)
+                c.execute('update explore_clock set tick=48')
+                scheduler.finish_subset_activities(c,7,48)
+                self.assertEqual(state(1)['completed_instructions'],['collective'])
+                self.assertNotIn('activity',state(1))
+                self.assertNotIn('completed_instructions',state(2))
+                self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=state(1)['completed_instructions'])[1])
+                self.assertEqual(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=[])[1][0],'collective')
+                scheduler.schedule_subset_activities(c,7,48,'fixture',1,70)
+                self.assertNotIn('activity',state(1))
+                self.assertEqual(state(2)['activity'],runtime.frontier_activity('sleep',48,8,'collective','once'))
                 return digest(c)
             after=execute()
             c.execute('rollback to replay')

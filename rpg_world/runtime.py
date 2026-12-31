@@ -66,18 +66,14 @@ create table if not exists sched_collective_food_access(
     primary key(cohort,item,owner)
 );
 create table if not exists sched_activities(
-    action text primary key, actor integer references actors(id),
-    cohort integer references cohorts(id), instruction text references sched_instructions(id),
+    action text primary key, actor integer not null references actors(id),
     kind text not null,
     started_tick integer not null, due_tick integer not null,
     start_location integer, status text not null check(status in ('running','completed','interrupted','invalidated')),
-    finished_tick integer, unique(actor,started_tick), unique(cohort,started_tick),
-    check((actor is null) <> (cohort is null)),
-    check(actor is null or instruction is null),
+    finished_tick integer, unique(actor,started_tick),
     check(due_tick>started_tick),
     check((status='running' and finished_tick is null) or (status<>'running' and finished_tick>=started_tick)));
 create unique index if not exists sched_one_running_activity on sched_activities(actor) where status='running';
-create unique index if not exists sched_one_running_cohort_activity on sched_activities(cohort) where status='running';
 create index if not exists sched_activity_due on sched_activities(status,due_tick,actor);
 create table if not exists sched_clock_events(tick integer primary key,day integer,native_events integer);
 create table if not exists sched_economy_journal(action text references sched_actions(id),seq integer,payload text,primary key(action,seq));
@@ -233,11 +229,9 @@ def instruction_selection(c, actor, tick, candidates, *, subset_receipts=None):
             and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
                  or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
             order by priority desc,issued_tick,id""",(actor,cohort,tick,tick,tick,tick,tick,tick)).fetchall()
-    if cohort is not None and subset_receipts is not None:
+    if cohort is not None:
+        if subset_receipts is None:raise ValueError('Counted instruction selection requires subset receipts')
         requests=[(id,choice,kind) for id,choice,kind in requests if kind!='once' or id not in subset_receipts]
-    elif cohort is not None:
-        requests=[(id,choice,kind) for id,choice,kind in requests
-            if kind!='once' or not row(c,"select 1 from sched_activities where instruction=? and status in ('running','completed')",(id,))]
     return select_instruction(candidates,requests)
 
 
