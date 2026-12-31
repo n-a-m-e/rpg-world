@@ -961,6 +961,25 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(runtime.instruction_selection(c,2,12,{'sleep','idle'})[1][1],'idle')
                 self.assertIsNone(runtime.instruction_selection(c,1,12,{'sleep','idle'})[1])
 
+    def test_population_partition_activity_policy_equivalence(self):
+        def run(partition):
+            result=[]
+            for count in partition:
+                decision={'needs':{'fatigue':80,'hunger':20},'scores':{'sleep':10,'idle':-100}}
+                request=('rest','sleep','once')
+                kind,selected,urgent=runtime.choose_frontier_activity(decision,set(decision['scores']),request)
+                activity=runtime.frontier_activity(kind,40,8,selected[0] if selected else None,selected[2] if selected else None)
+                phases=[runtime.frontier_completion_status(kind,40,48,tick) for tick in range(40,49)]
+                result.extend([dump([activity,phases,urgent])]*count)
+            return result
+        expected=run([100])
+        self.assertEqual(len(expected),100)
+        self.assertEqual(run([1]*100),expected)
+        self.assertEqual(run([17,33,50]),expected)
+        activity,phases,urgent=json.loads(expected[0])
+        self.assertEqual(activity['kind'],'sleep')
+        self.assertEqual(phases,['running']*8+['completed'])
+
     def test_population_partition_physiology_equivalence_across_frontiers(self):
         from rpg_world.population import advance_execution_subsets
         def awake(mind,hours):mind['needs']['fatigue']+=4*hours
