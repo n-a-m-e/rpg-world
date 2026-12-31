@@ -957,11 +957,14 @@ class Scheduler(Loop,InstructionOperations):
                 where cohort=? and retired=0 and execution_owner='counted'
                 order by uid""",(cohort,)).fetchall()
             actors=[]
+            # Validate the immutable opening frontier once, before native extraction.
+            from .population import load_identified_group_execution
+            states,_=load_identified_group_execution(c,cohort)
+            opening=sorted((lo,hi,state) for intervals,state in states for lo,hi in intervals)
+            index=0
             for uid, in members:
-                # Do not silently discard an activity that the native handoff cannot inherit.
-                from .population import load_identified_group_execution
-                states,_=load_identified_group_execution(c,cohort)
-                state=next((state for intervals,state in states if any(lo<=uid<=hi for lo,hi in intervals)),None)
+                while index<len(opening) and opening[index][1]<uid:index+=1
+                state=opening[index][2] if index<len(opening) and opening[index][0]<=uid<=opening[index][1] else None
                 if state is None:raise ValueError('Missing permanent identity execution state')
                 activity=state.get('activity')
                 if activity and activity['due_tick']>self.clock(c) and activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
