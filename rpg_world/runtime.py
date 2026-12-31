@@ -1348,15 +1348,20 @@ class Scheduler(Loop,InstructionOperations):
             c.execute('insert into sched_actions values(?,?,?,?,?)',(action,actor,tick,dump(decision),dump({'outcome':{'status':'completed','inherited':True}})))
             c.execute("update sched_instructions set consumed_action=? where id=? and kind='once'",(action,execution))
         activity=state.get('activity')
-        if not activity or activity['due_tick']<=tick:return
-        if activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):return
+        if not activity:return
+        if activity['due_tick']<=tick:
+            raise ValueError('Settle due subset activity before ownership transfer')
+        if activity['kind'] not in ('sleep','idle') and not activity['kind'].startswith('eat:'):
+            raise ValueError('Unsupported subset activity ownership transfer')
         self.transfer_subset_activity(c,cohort,actor,(activity['started_tick'],activity['due_tick'],activity['kind'],activity.get('instruction')))
 
     def transfer_subset_activity(self,c,cohort,actor,activity):
         """Transfer a running activity without replaying elapsed physiology."""
-        if not schema_installed(c,'sched_activities'):return
+        if not schema_installed(c,'sched_activities'):
+            raise ValueError('Activity ownership transfer requires activity schema')
         tick=self.clock(c)
-        if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):return
+        if row(c,"select 1 from sched_activities where actor=? and status='running'",(actor,)):
+            raise ValueError('Activity ownership transfer conflicts with running actor activity')
         start,due,kind,instruction=activity
         action=f'cohort-handoff:{cohort}:{start}:{actor}'
         linked=row(c,'select execution from sched_collective_members where instruction=? and actor=?',(instruction,actor))
