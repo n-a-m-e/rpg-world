@@ -436,6 +436,27 @@ def apply_background_identity_demography(c,partition,births,deaths):
     if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
+def unresolved_sampled_identity_intervals(c,partition):
+    """Read living unlinked sampled identities from Caerness's native state."""
+    from engine import background_population as native
+    import numpy as np
+    record,state=native.load_partition(c,partition)
+    if record['status']!='active':return []
+    # active_uids contains zero-based slots, not permanent identity values.
+    slots=state.active_uids
+    uids=state.uid[slots[state.alive[slots]]]
+    linked=np.asarray([uid for uid, in c.execute(
+        'select local_uid from background_population_identity_links where partition_id=?',
+        (partition,))],dtype=state.uid.dtype)
+    uids=np.sort(uids[~np.isin(uids,linked)])
+    if not uids.size:return []
+    if np.any(uids[1:]<=uids[:-1]):raise ValueError('Duplicate sampled identity')
+    breaks=np.flatnonzero(uids[1:]-uids[:-1]!=1)
+    starts=np.concatenate((uids[:1],uids[breaks+1]))
+    ends=np.concatenate((uids[breaks],uids[-1:]))
+    return [(int(first),int(last)) for first,last in zip(starts,ends)]
+
+
 def unresolved_implicit_identity_intervals(c,partition):
     """Read reserved implicit UIDs not retired or linked to native records.
 
