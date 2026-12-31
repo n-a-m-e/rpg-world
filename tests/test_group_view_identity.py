@@ -37,3 +37,28 @@ class GroupViewIdentityTest(unittest.TestCase):
             before=list(c.iterdump())
             self.assertEqual(group_view(c,1),opening)
             self.assertEqual(list(c.iterdump()),before)
+
+            # Detail changes do not transfer execution ownership.
+            c.execute('savepoint detail_transition')
+            c.execute("update sched_actor_detail set mode='aggregate' where actor=10")
+            self.assertEqual(group_view(c,1),dict(opening,identified_aggregate=2,identified_detailed=0))
+            c.execute("update sched_actor_detail set mode='detailed' where actor=11")
+            self.assertEqual(group_view(c,1),opening)
+            c.execute('rollback to detail_transition')
+            c.execute('release detail_transition')
+            self.assertEqual(list(c.iterdump()),before)
+
+            # Calibrate settled retirement state, including native census decrement.
+            for uid,expected in (
+                (1,dict(opening,population_estimate=2,resolved=1,identified_detailed=0)),
+                (2,dict(opening,population_estimate=2,resolved=1,identified_aggregate=0,anonymous=1)),
+                (3,dict(opening,population_estimate=2,anonymous=1)),
+            ):
+                c.execute('savepoint retirement')
+                c.execute('update sched_group_identities set retired=1 where cohort=1 and uid=?',(uid,))
+                c.execute('update cohorts set population_estimate=2 where id=1')
+                self.assertEqual(group_view(c,1),expected)
+                self.assertEqual(c.execute('select count(*) from sched_group_identities').fetchone()[0],3)
+                c.execute('rollback to retirement')
+                c.execute('release retirement')
+                self.assertEqual(list(c.iterdump()),before)
