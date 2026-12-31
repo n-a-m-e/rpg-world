@@ -451,6 +451,8 @@ class InstructionOperations:
 
     def refresh_roster(self,c):
         """Enrol all living identities, including births and newly resolved members."""
+        from .population import reconcile_native_identities
+        reconcile_native_identities(c)
         default=row(c,"select 1 from sched_biology where id='native/unknown'")
         tick=val(c,'select tick from explore_clock')
         if default:
