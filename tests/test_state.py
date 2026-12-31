@@ -363,6 +363,30 @@ class WorldClockTests(unittest.TestCase):
             for invalid in (-1, True, 1.5):
                 with self.assertRaises(ValueError): install_world_clock(c,invalid)
 
+    def test_checkpoint_rebinds_connection_clock_after_speculative_rollback(self):
+        from rpg_world.state import commit_world_tick,install_world_clock
+        with closing(sqlite3.connect(':memory:')) as c:
+            # Exercise the already-checkpointed fast path, with the same
+            # SQLite CURRENT_TIMESTAMP override used on the native connection.
+            c.executescript("""
+                create table explore_clock(tick integer);insert into explore_clock values(0);
+                create table world_state(id integer primary key,current_day integer);insert into world_state values(1,0);
+                create table dolt_status(table_name text);
+                create table dolt_log(commit_hash text,message text);
+                insert into dolt_log values('opening','world tick 0');
+                create table event(stamp text default CURRENT_TIMESTAMP);
+            """)
+            install_world_clock(c,0)
+            c.execute('begin')
+            c.execute('update explore_clock set tick=4')
+            install_world_clock(c,4)
+            c.rollback()
+            self.assertEqual(c.execute('select tick from explore_clock').fetchone()[0],0)
+            self.assertEqual(c.execute('select CURRENT_TIMESTAMP').fetchone()[0],'2000-01-01 02:00:00')
+            self.assertEqual(commit_world_tick(c),'opening')
+            c.execute('insert into event default values')
+            self.assertEqual(c.execute('select stamp from event').fetchone()[0],'2000-01-01 00:00:00')
+
     def test_reopen_uses_persisted_tick(self):
         from rpg_world.state import connect
         with tempfile.TemporaryDirectory() as d:

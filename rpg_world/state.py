@@ -359,6 +359,10 @@ def commit_world_tick(c):
     day,tick=exploration_time(c)
     if val(c,"SELECT current_day FROM world_state WHERE id=1") != day:
         raise ValueError("Native and campaign clocks disagree")
+    # SQL functions are connection-local, not transactional. A rolled-back
+    # speculative advance can leave CURRENT_TIMESTAMP bound to a later tick
+    # even when all persisted rows have been restored.
+    install_world_clock(c,tick)
     assert_database_integrity(c)
     if row(c,"SELECT table_name FROM dolt_status LIMIT 1") is None:
         head=row(c,"SELECT commit_hash,message FROM dolt_log LIMIT 1")

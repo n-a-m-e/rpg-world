@@ -1923,6 +1923,9 @@ class Scheduler(Loop,InstructionOperations):
         """
         if not c.in_transaction:raise ValueError('Simulation tick requires a transaction')
         tick=self.clock(c)
+        # A caller may have rolled back a prior frontier without closing the
+        # connection; SQL timestamps must start from the persisted clock.
+        install_world_clock(c,tick)
         self.refresh_roster(c)
         self.refresh_collective_instructions(c)
         self.schedule_activity_frontier(c,tick)
