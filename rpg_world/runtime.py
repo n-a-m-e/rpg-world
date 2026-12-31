@@ -1808,6 +1808,31 @@ class Scheduler(Loop,InstructionOperations):
             (action,actor,kind,started_tick,due_tick,start_location,status)
             values(?,?,?,?,?,?,'running')""",(action,actor,activity['kind'],activity['started_tick'],activity['due_tick'],actor_location(c,actor)))
 
+    def enrol_background_batch(self,c,identities):
+        """Explicit bounded correctness path for permanent background identities.
+
+        Callers select the identities; no census-wide expansion or invented
+        autonomous history. All resolved actors use the normal roster.
+        """
+        from .population import resolve_background
+        if not c.in_transaction:raise ValueError('Background enrolment requires a transaction')
+        if not row(c,"select 1 from sched_biology where id='native/unknown'"):
+            raise ValueError('Universal biology must be installed')
+        ordered=sorted(set(identities))
+        c.execute('savepoint enrol_background_batch')
+        try:
+            actors=[resolve_background(c,partition,uid,reason='autonomous execution enrolment')
+                for partition,uid in ordered]
+            self.refresh_roster(c)
+            if any(not row(c,'select 1 from sched_roster where actor=?',(actor,)) for actor in actors):
+                raise ValueError('Background identity lacks autonomous execution ownership')
+        except BaseException:
+            c.execute('rollback to enrol_background_batch')
+            c.execute('release enrol_background_batch')
+            raise
+        c.execute('release enrol_background_batch')
+        return dict(zip(ordered,actors))
+
     def expand_native_populations(self,c):
         for cohort, *_ in self.collective_activity_participants(c):
             self.expand_population_execution(c,cohort)
