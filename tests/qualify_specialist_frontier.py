@@ -393,7 +393,7 @@ def qualify(sources,opening,destination):
                         values(?,'ACTIVE',1,?)""",(actor,day+1))
                 else:
                     group=create_group(c,f'Qualification {model}',location,model,11,cadence_ticks=4,
-                        birth_ppm=100000 if model=='ogre' else 0,death_ppm=100000 if model=='wolf' else 0)
+                        birth_ppm=100000 if model=='ogre' else 0,death_ppm=0)
                     groups[model]=group
                     instruction=scheduler.instruct_group(c,f'sleep:{model}',group,1,'sleep',48,priority=50)
                     actor=instruction['actor']
@@ -417,16 +417,15 @@ def qualify(sources,opening,destination):
                     assert group_view(c,group)['identified_detailed']==1
                     assert actor_mind(c,actor)==mind
                     if model=='wolf':
-                        # A counted-owned actor may already have a permanent native link.
+                        # Native and counted identities must share mortality eligibility.
                         # Exercise actual pinned lifecycle consequences, then restore the fixture.
-                        from rpg_world.population import advance_groups,load_identified_group_execution,store_identified_group_execution
+                        from rpg_world.population import advance_groups
                         before_death=digest(c)
                         c.execute('savepoint counted_death')
                         mortality=create_group(c,'Counted mortality qualification',location,model,2,cadence_ticks=4,birth_ppm=0,death_ppm=1000000)
                         doomed=resolve_group_member(scheduler,c,mortality,1)
-                        states,frontier=load_identified_group_execution(c,mortality)
-                        c.execute("update sched_group_identities set execution_owner='counted' where cohort=? and uid=1",(mortality,))
-                        store_identified_group_execution(c,mortality,states+[([(1,1)],{'needs':actor_mind(c,doomed)['needs']})],frontier)
+                        # Mortality must include the native actor and the counted identity.
+                        assert group_view(c,mortality)['resolved']==1
                         scheduler.refresh_roster(c)
                         c.execute("insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day) values(?,'ACTIVE',1,?)",(doomed,day+1))
                         c.execute('update sched_population_groups set next_tick=? where cohort=?',(tick,mortality))
@@ -469,9 +468,9 @@ def qualify(sources,opening,destination):
             assert set(actor_mind(c,creatures['ogre'])['needs'])=={'hunger','fatigue'}
             assert current_world_population(c)==human_total
             before=digest(c)
-            for model,expected in [('wolf',10),('ogre',13)]:
+            for model,expected in [('wolf',11),('ogre',13)]:
                 view=group_view(c,groups[model])
-                assert (view['population_estimate'],view['resolved'],view['anonymous'])==(expected,1,expected-1)
+                assert (view['population_estimate'],view['resolved'],view['anonymous'])==(expected,expected,0)
                 assert val(c,'select count(*) from sched_group_reviews where cohort=?',(groups[model],))==2
             assert digest(c)==before
             # A native detailed death is debited once, not independently by
@@ -480,10 +479,10 @@ def qualify(sources,opening,destination):
             last_mind=actor_mind(c,creatures['wolf'])
             c.execute("update actors set status='deceased' where id=?",(creatures['wolf'],))
             scheduler.simulate_tick(c);c.commit()
-            assert group_view(c,groups['wolf'])['resolved']==0
-            assert group_view(c,groups['wolf'])['population_estimate']==9
+            assert group_view(c,groups['wolf'])['resolved']==10
+            assert group_view(c,groups['wolf'])['population_estimate']==10
             c.execute('begin immediate');scheduler.simulate_tick(c);c.commit()
-            assert group_view(c,groups['wolf'])['population_estimate']==9
+            assert group_view(c,groups['wolf'])['population_estimate']==10
             assert actor_mind(c,creatures['wolf'])==last_mind
             assert_database_integrity(c)
             return creatures,groups,digest(c)
