@@ -1138,6 +1138,28 @@ def universal_execution_participants(c):
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
 
+def verify_living_latent_coverage(c,participants):
+    """Detect living native latent people omitted from execution membership.
+
+    Unlinked native latent people are reported rather than assigned invented
+    background identities. Multi-person latent records require separate coverage.
+    """
+    validate_execution_ownership(participants)
+    if not schema_installed(c,'latent_entities'):return
+    owners={p.handle:(p.origin,p.partition,p.intervals[0][0])
+            for p in participants if p.representation=='latent'}
+    for latent,count,partition,uid,actor,status in c.execute("""select e.id,e.count_estimate,
+        l.partition_id,l.local_uid,l.actor_id,l.status
+        from latent_entities e left join background_population_identity_links l on l.latent_entity_id=e.id
+        where e.latent_kind='person' and e.status in ('latent','partially_crystallized')
+        order by e.id,l.partition_id,l.local_uid"""):
+        if actor is not None:continue
+        if count!=1 or partition is None or status!='latent':
+            raise ValueError(f'Native latent person {latent} lacks supported permanent identity ownership')
+        if owners.get(latent)!=('background',partition,uid):
+            raise ValueError(f'Living latent person {latent} missing execution ownership')
+
+
 def verify_living_actor_coverage(c,participants):
     """Check native living actors independently of roster membership.
 
