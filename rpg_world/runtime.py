@@ -1109,6 +1109,12 @@ class Scheduler(Loop,InstructionOperations):
         duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode))
 
+    def complete_basic_activity(self,kind,consume):
+        """Dispatch basic outcomes without knowing participant representation."""
+        if kind in ('sleep','idle'):return {'status':'completed'}
+        if kind.startswith('eat:'):return consume(int(kind.split(':',1)[1]))
+        return None
+
     def finish_subset_activities(self,c,cohort,tick):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Subset completion frontier mismatch')
@@ -1117,20 +1123,20 @@ class Scheduler(Loop,InstructionOperations):
             activity=state.get('activity')
             if activity is not None and frontier_completion_status(activity['kind'],activity['started_tick'],activity['due_tick'],tick)!='running':
                 completed=state.pop('activity')
-                status='completed'
-                if completed['kind'].startswith('eat:'):
-                    item=int(completed['kind'].split(':',1)[1])
+                def consume(item):
                     food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
                     portions=min(count,food['portions']) if food else 0
-                    outcome=self.settle_food_possession(c,item,food['owner'] if food else None,portions)
-                    status=outcome['status']
-                    if status=='completed':
-                        if portions<count:
-                            updated.append((count-portions,json.loads(dump(state))))
-                            count=portions
-                        state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
-                elif completed['kind'] not in ('sleep','idle'):
+                    return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
+                outcome=self.complete_basic_activity(completed['kind'],consume)
+                if outcome is None:
                     raise ValueError(f"Unsupported counted completion {completed['kind']}")
+                status=outcome['status']
+                portions=outcome.get('food_consumed',0)
+                if portions:
+                    if portions<count:
+                        updated.append((count-portions,json.loads(dump(state))))
+                        count=portions
+                    state['needs']['hunger']=max(0,state['needs'].get('hunger',0)-self.recovery['consume'][1])
                 if activity_earns_receipt(status) and completed.get('instruction_kind')=='once':
                     state['completed_instructions']=sorted(set(state.get('completed_instructions',[]))|{completed['instruction']})
             updated.append((count,state))
@@ -1253,7 +1259,7 @@ class Scheduler(Loop,InstructionOperations):
             elif phase=='running':
                 continue
             elif phase=='completed':
-                outcome={'status':'completed'}
+                outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,now-start))
             else:
                 # Revalidate at completion; earlier actors' committed allocations
                 # take precedence in deterministic actor order.
@@ -1267,7 +1273,7 @@ class Scheduler(Loop,InstructionOperations):
                         outcome={'status':'invalidated','reason':'meal plan changed before completion'}
                     else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
                 elif kind.startswith('eat:'):
-                    outcome=self.consume_possession(c,action,actor,int(kind.split(':',1)[1]),now-start)
+                    outcome=self.complete_basic_activity(kind,lambda item:self.consume_possession(c,action,actor,item,now-start))
                 elif kind.startswith('eat-stock:'):
                     outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),now-start)
                 elif kind=='family':
