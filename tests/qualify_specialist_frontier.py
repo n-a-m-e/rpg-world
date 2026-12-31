@@ -105,6 +105,15 @@ def qualify_implicit_identities(c,scheduler,day):
             before_repeat=digest(c)
             assert native.promote_identity_to_latent(c,partition,uid,reason='membership qualification')==latent
             assert digest(c)==before_repeat
+            enrolled_sample=scheduler.enrol_background_batch(c,[(partition,uid)])
+            resolved_actor=enrolled_sample[(partition,uid)]
+            assert tuple(row(c,"""select local_uid,latent_entity_id,actor_id
+                from background_population_identity_links where partition_id=? and local_uid=?""",
+                (partition,uid)))==(uid,latent,resolved_actor)
+            assert tuple(row(c,'select origin,partition_id,uid from sched_native_identities where actor=?',
+                (resolved_actor,)))==('background',partition,uid)
+            assert val(c,'select count(*) from sched_roster where actor=?',(resolved_actor,))==1
+            assert unresolved_sampled_identity_intervals(c,partition)==remaining
             assert val(c,'select sum(population_estimate) from background_population_sources')==source_total
         finally:
             c.execute('rollback to sampled_promotion')
