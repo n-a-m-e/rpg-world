@@ -1138,6 +1138,35 @@ def universal_execution_participants(c):
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
 
+def verify_living_actor_coverage(c,participants):
+    """Check native living actors independently of roster membership.
+
+    Counted-owned materialised actors must appear in their cohort intervals,
+    not as individual execution handles.
+    """
+    from bisect import bisect_right
+    validate_execution_ownership(participants)
+    individual={p.handle:(p.origin,p.partition,p.intervals[0][0])
+                for p in participants if p.representation=='actor'}
+    counted={}
+    for p in participants:
+        if p.representation=='counted':
+            counted.setdefault(p.partition,[]).extend(p.intervals)
+    counted={key:merge_identity_intervals(intervals) for key,intervals in counted.items()}
+    starts={key:[lo for lo,_ in intervals] for key,intervals in counted.items()}
+    for actor,origin,partition,uid,cohort,group_uid in c.execute("""select a.id,i.origin,i.partition_id,i.uid,g.cohort,g.uid
+        from actors a left join sched_native_identities i on i.actor=a.id
+        left join sched_group_identities g on g.actor=a.id and g.retired=0 and g.execution_owner='counted'
+        where a.actor_type='character' and a.status not in ('dead','deceased','historical')
+        order by a.id"""):
+        if cohort is not None:
+            index=bisect_right(starts.get(cohort,[]),group_uid)-1
+            if (origin,partition,uid)!=('cohort',cohort,group_uid) or index<0 or group_uid>counted[cohort][index][1] or actor in individual:
+                raise ValueError(f'Living counted actor {actor} missing exclusive execution ownership')
+        elif origin is None or individual.get(actor)!=(origin,partition,uid):
+            raise ValueError(f'Living actor {actor} missing execution ownership')
+
+
 def verify_universal_execution_participants(c,participants=None):
     """Validate a participant snapshot against current authoritative owners.
 
