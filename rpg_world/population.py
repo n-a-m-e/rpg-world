@@ -519,7 +519,18 @@ def advance_groups(c,tick):
             states,frontier=load_execution_subsets(c,cohort)
             if frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
-            subsets=reconcile_execution_subsets(states,births,deaths,{'needs':newborn})
+            identified,identity_tick=load_identified_group_execution(c,cohort)
+            if identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
+            victims={uid for uid, in c.execute('select uid from sched_group_identities where cohort=? and actor is null and retired=0 order by uid limit ?',(cohort,deaths))}
+            subsets=[]
+            for intervals,state in identified:
+                for uid in sorted(victims):
+                    if any(a<=uid<=b for a,b in intervals):
+                        intervals=extract_identity_interval_member(intervals,uid)
+                if intervals:subsets.append((intervals,state))
+            if births:
+                first=1+val(c,'select coalesce(max(uid),0) from sched_group_identities where cohort=?',(cohort,))
+                subsets.append(([(first,first+births-1)],{'needs':newborn}))
         reconcile_group_identities(c,cohort,births,deaths)
         after=view['population_estimate']+births-deaths
         if n+births-deaths==0:bc=dc=0
@@ -527,7 +538,9 @@ def advance_groups(c,tick):
         c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
             (tick+g['cadence_ticks'],bc,dc,cohort))
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
-        if subsets is not None:store_execution_subsets(c,cohort,subsets,tick)
+        if subsets is not None:
+            store_identified_group_execution(c,cohort,subsets,tick)
+            store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in subsets],tick)
         verify_group_identities(c,cohort)
 
 
@@ -917,9 +930,9 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     if schema_installed(c,'sched_group_subsets') and row(c,'select 1 from sched_group_subsets where cohort=?',(cohort,)):
         states,frontier=load_execution_subsets(c,cohort)
         if frontier!=tick:raise ValueError('Resolution requires current subset physiology')
-        rank=val(c,"""select count(*) from sched_group_identities
-            where cohort=? and uid<=? and retired=0 and actor is null""",(cohort,ordinal))
-        partition=extract_execution_member(states,rank)
+        identified,identity_tick=load_identified_group_execution(c,cohort)
+        if identity_tick!=tick:raise ValueError('Resolution requires current identity membership')
+        partition=extract_identified_execution_member(identified,ordinal)
     model=view['model']
     name=f"{view['name']} [{cohort}:{ordinal}]"
     actor=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
@@ -933,7 +946,8 @@ def resolve_group_member(scheduler,c,cohort,ordinal):
     if partition is not None:
         selected,survivors=partition
         initial=selected['needs']
-        store_execution_subsets(c,cohort,survivors,tick)
+        store_identified_group_execution(c,cohort,survivors,tick)
+        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in survivors],tick)
     scheduler.bind_biology(c,actor,model,initial_needs=initial)
     scheduler.refresh_roster(c)
     if partition is not None:scheduler.inherit_subset_execution(c,cohort,actor,selected)
