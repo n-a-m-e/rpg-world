@@ -333,6 +333,22 @@ class SharedOperationTests(unittest.TestCase):
             mediation_challenge(social,'bad',{'type':'other'},140,'Reeve','Investigator',lambda s:0,7)
 
 class CanonicalRuntimeOperations(unittest.TestCase):
+    def test_native_camera_release_preserves_autonomous_character_identity(self):
+        with connect(':memory:') as c:
+            c.executescript("""
+                create table actors(id integer primary key);
+                insert into actors values(7),(8);
+                create table player_state(id integer primary key,player_actor_id integer,current_location_id integer);
+                insert into player_state values(1,7,12);
+            """)
+            c.execute('savepoint camera')
+            runtime.release_native_camera(c)
+            self.assertEqual(tuple(c.execute('select player_actor_id,current_location_id from player_state').fetchone()),(None,None))
+            self.assertEqual([r[0] for r in c.execute('select id from actors order by id')],[7,8])
+            runtime.release_native_camera(c)
+            c.execute('rollback to camera')
+            self.assertEqual(tuple(c.execute('select player_actor_id,current_location_id from player_state').fetchone()),(7,12))
+
     def test_action_score_tie_break_is_order_independent(self):
         from rpg_world.characters import best_scored_action
         self.assertEqual(best_scored_action({'z':4,'a':4,'higher':5}),'higher')
