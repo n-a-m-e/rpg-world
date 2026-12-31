@@ -1144,6 +1144,21 @@ def validate_execution_ownership(participants):
     for participant in participants:
         if not participant.intervals:
             raise ValueError('Empty execution participant membership')
+        representation=participant.representation
+        if representation in ('actor','latent'):
+            if type(participant.handle) is not int or participant.handle<=0:
+                raise ValueError('Invalid execution participant handle')
+            if len(participant.intervals)!=1 or participant.intervals[0][0]!=participant.intervals[0][1]:
+                raise ValueError('Individual execution participant requires singleton membership')
+        elif representation in ('counted','background'):
+            if participant.handle is not None:
+                raise ValueError('Compressed execution participant cannot have an individual handle')
+        else:
+            raise ValueError('Unknown execution participant representation')
+        if representation in ('background','latent') and participant.origin!='background':
+            raise ValueError('Invalid background execution participant origin')
+        if representation=='counted' and participant.origin!='cohort':
+            raise ValueError('Invalid counted execution participant origin')
         namespaces.setdefault((participant.origin,participant.partition),[]).extend(participant.intervals)
     for namespace,intervals in sorted(namespaces.items()):
         try:
