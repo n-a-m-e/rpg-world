@@ -944,6 +944,34 @@ class Scheduler(Loop,InstructionOperations):
         result=self.set_detail(c,identity['actor'],'aggregate')
         return dict(result)|{'cohort':cohort,'uid':ordinal,'actor':identity['actor']}
 
+    def expand_population_execution(self,c,cohort):
+        """Explicit correctness-first singleton fallback for a compressed population.
+
+        Retain permanent identities and aggregate detail storage; reuse native
+        actor creation, physiology and activity inheritance. Atomic on failure.
+        """
+        if not c.in_transaction:raise ValueError('Population expansion requires a transaction')
+        c.execute('savepoint expand_population_execution')
+        try:
+            members=c.execute("""select uid from sched_group_identities
+                where cohort=? and retired=0 and execution_owner='counted'
+                order by uid""",(cohort,)).fetchall()
+            actors=[]
+            for uid, in members:
+                actor=resolve_group_member(self,c,cohort,uid)
+                owner=row(c,'select execution_owner from sched_group_identities where cohort=? and uid=?',(cohort,uid))
+                if owner is None or owner[0]!='individual':
+                    raise ValueError('Native execution fallback did not transfer identity')
+                self.set_detail(c,actor,'aggregate')
+                actors.append(actor)
+            self.refresh_collective_instructions(c)
+        except BaseException:
+            c.execute('rollback to expand_population_execution')
+            c.execute('release expand_population_execution')
+            raise
+        c.execute('release expand_population_execution')
+        return actors
+
     def resolve_instruction_member(self,c,cohort,ordinal):
         actor=resolve_group_member(self,c,cohort,ordinal)
         self.refresh_collective_instructions(c)
