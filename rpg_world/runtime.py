@@ -11,7 +11,6 @@ from .characters import (CharacterOperations, advance_actor_minds, read_actor_me
                          observed_outcome_snapshot,read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
-from .actor_composition import ACTOR_COMPOSITION_SCHEMA, validate_actor_composition, bound_execution_inventory, frontier_actor_keys, create_population_actor
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
 from .state import release_native_camera, branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
@@ -1551,7 +1550,7 @@ class Scheduler(Loop,InstructionOperations):
             if schema_installed(c,'explore_clock'):
                 integrity(c)
                 assert self.clock(c)//48==self.sim.current_day(c)
-        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA+GROUP_SCHEMA+ACTOR_COMPOSITION_SCHEMA,verify_parent)
+        parent=begin_layer_install(c,ENVIRONMENT_SCHEMA+SCHEMA+GROUP_SCHEMA,verify_parent)
         if not row(c,'select 1 from explore_clock'):
             # A pristine native world needs no artificial exploration scenario.
             tick=self.sim.current_day(c)*48
@@ -1580,8 +1579,6 @@ class Scheduler(Loop,InstructionOperations):
     def check(self,c):
         integrity(c);tick=self.clock(c)
         validate_detail_storage(c)
-        validate_actor_composition(c)
-        bound_execution_inventory(c)
         from .population import verify_native_identity_links
         verify_native_identity_links(c)
         if schema_installed(c,'sched_group_identities'):
@@ -2174,7 +2171,8 @@ class Scheduler(Loop,InstructionOperations):
                 left join sched_actor_detail d on d.actor=x.actor left join sched_need_values n on n.state=d.need_state and n.need='hunger'
                 where x.status='running' order by x.actor""").fetchall()
         # Interruptions, starts and completions share permanent identity order.
-        identities=frontier_actor_keys(c)
+        identities={actor:(origin,partition,uid) for actor,origin,partition,uid in c.execute(
+            'select actor,origin,partition_id,uid from sched_native_identities')} if schema_installed(c,'sched_native_identities') else {}
         def key(actor):return permanent_execution_key(actor,identities.get(actor))
         for participant in sorted(running,key=lambda entry:(key(entry[1]),entry[0])):
             self.interrupt_frontier_actor(c,tick,participant,urgent_food)
@@ -2820,9 +2818,8 @@ def scheduler_cli(argv, factories, *, default_layer):
                 w.refresh_roster(c)
                 result={'model':a.id}
             elif a.cmd=='create-group':
-                actor=create_population_actor(c,a.name,a.location,a.model,a.population,
-                    cadence_ticks=a.cadence_ticks,birth_ppm=a.birth_ppm,death_ppm=a.death_ppm)
-                result={'actor':actor,'cohort':val(c,'select cohort from sched_actor_population_backing where actor=?',(actor,))}
+                result={'cohort':create_group(c,a.name,a.location,a.model,a.population,
+                    cadence_ticks=a.cadence_ticks,birth_ppm=a.birth_ppm,death_ppm=a.death_ppm)}
             else:result={'actor':resolve_group_member(w,c,a.cohort,a.ordinal)}
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
