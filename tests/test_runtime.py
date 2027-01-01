@@ -62,17 +62,11 @@ class SharedCLITests(unittest.TestCase):
         with connect(self.db) as c:
             c.executescript('create table receipts(id text primary key,actor integer,dc integer);')
 
-    def factory(self,layer,fail=None):
+    def factory(self,layer):
         outer=self
         class Stub:
             def __init__(self,sources):
                 outer.assertEqual(sources,'not-native')
-            def step(self,c,action,actor=None,dc=12):
-                outer.assertTrue(c.in_transaction)
-                if c.execute('select 1 from receipts where id=?',(action,)).fetchone() is None:
-                    c.execute('insert into receipts values(?,?,?)',(action,actor,dc))
-                if action==fail:raise RuntimeError('injected failure')
-                return dict(id=action,actor=actor,dc=dc,layer=layer)
             def verify_full(self,c):outer.assertFalse(c.in_transaction)
             check=verify_full
             def summary_(self,c):return {'layer':layer,'receipts':val(c,'select count(*) from receipts')}
@@ -89,14 +83,35 @@ class SharedCLITests(unittest.TestCase):
                           factories or {layer:self.factory(layer)},default_layer=layer)
         return [json.loads(v) for v in out.getvalue().splitlines()]
 
-    def test_run_resume_and_failed_action_rollback(self):
-        with self.assertRaisesRegex(RuntimeError,'injected failure'):
-            self.invoke('work',['run','--count','3','--prefix','day'],
-                        factories={'work':self.factory('work','day:1')})
+    def test_advance_resumes_after_failed_frontier_rollback(self):
+        # Exercise the real checkpointed_tick and scheduler advance loop;
+        # only DoltLite publication and the domain tick are injected here.
         with connect(self.db) as c:
-            self.assertEqual([r[0] for r in c.execute('select id from receipts')],['day:0'])
-        self.assertEqual([r['id'] for r in self.invoke('work',['run','--count','2','--prefix','day'])],
-                         ['day:0','day:1'])
+            c.executescript('create table world_state(id integer primary key,current_day integer);'
+                'insert into world_state values(1,0);create table explore_clock(tick integer);'
+                'insert into explore_clock values(0);')
+        scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+        factory={'work':Mock(return_value=scheduler)}
+        fail_at=1
+        def simulate(c):
+            self.assertTrue(c.in_transaction)
+            tick=scheduler.clock(c)
+            c.execute('insert into receipts values(?,?,?)',(f'frontier:{tick}',None,12))
+            c.execute('update explore_clock set tick=tick+1')
+            if tick==fail_at:raise RuntimeError('injected failure')
+        def publish(c):
+            tick=scheduler.clock(c);c.commit()
+            return f'checkpoint:{tick}'
+        scheduler.simulate_tick=simulate
+        with patch('rpg_world.state.commit_world_tick',side_effect=publish):
+            with self.assertRaisesRegex(RuntimeError,'injected failure'):
+                self.invoke('work',['advance','3'],factories=factory)
+            with connect(self.db) as c:
+                self.assertEqual(val(c,'select tick from explore_clock'),1)
+                self.assertEqual([r[0] for r in c.execute('select id from receipts')],['frontier:0'])
+            fail_at=None
+            self.assertEqual(self.invoke('work',['advance','1'],factories=factory),
+                [{'commits':['checkpoint:2'],'tick':2}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
 
     def test_removed_isolated_commands_rejected_without_copy_or_engine_loading(self):
@@ -105,7 +120,7 @@ class SharedCLITests(unittest.TestCase):
             before=digest(c)
         factory=Mock(side_effect=AssertionError('Removed command must not load engines'))
         for command in (['daily-meal-probe','--base',str(self.db),'--actor','645'],
-                        ['step','chosen','--actor','645','--choice','idle']):
+                        ['step','chosen','--actor','645','--choice','idle'],['run','--count','1','--prefix','obsolete']):
             with self.subTest(command=command[0]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 self.invoke('scheduler',command,factories={'scheduler':factory},db=destination)
             self.assertEqual(error.exception.code,2)
@@ -2992,7 +3007,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 with sqlite3.connect(path) as c:
                     c.execute(f'create table {table}(id integer)')
                     before = digest(c)
-                for command in (['run', '--prefix', 'probe'], ['advance', '1'], ['verify']):
+                for command in (['advance', '1'], ['verify']):
                     with self.subTest(table=table, command=command[0]), \
                          patch.object(runtime, 'Scheduler') as scheduler, \
                          contextlib.redirect_stderr(io.StringIO()) as err:

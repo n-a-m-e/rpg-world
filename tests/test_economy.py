@@ -1007,8 +1007,7 @@ class WorkMigrationTest(unittest.TestCase):
                 with sqlite3.connect(path) as c:
                     c.execute(f'create table {table}(id integer)')
                     before = digest(c)
-                for command in (['run', '--prefix', 'probe'],
-                                ['advance', '1'], ['verify']):
+                for command in (['advance', '1'], ['verify']):
                     with self.subTest(table=table, command=command[0]), \
                          patch.object(economy, 'WorkScheduler') as scheduler, \
                          contextlib.redirect_stderr(io.StringIO()) as err:

@@ -171,7 +171,7 @@ class SchedulerDouble:
         parent=digest(c)
         c.executescript("""
         create table sched_config(parent_checksum text);
-        create table sched_actions(id text primary key,result text);
+        create table sched_actions(id text primary key,tick_before integer,result text);
         create table sched_learning(action text);
         create table sched_economy_journal(action text);
         create table sched_perceptions(action text);
@@ -189,40 +189,41 @@ class SchedulerDouble:
     def check(self,c):
         integrity(c)
         assert all(t==self.clock(c) for t, in c.execute('select observed_tick from sched_roster'))
-    def step(self,c,ident):
-        old=row(c,'select result from sched_actions where id=?',(ident,))
-        if old:return json.loads(old[0])
-        actor=142;selected='sleep';out={'status':'completed'}
-        if ident=='autonomous:0':
+    def action_receipt(self,c,ident):
+        return json.loads(val(c,'select result from sched_actions where id=?',(ident,)))
+    def simulate_tick(self,c):
+        assert c.in_transaction
+        opening=self.clock(c);actor=645 if opening in (3,5) else 142
+        ident=f'frontier:{opening}:{actor}';selected='sleep';out={'status':'completed'}
+        if opening==0:
             selected='old';out=dict(status='challenge_failed',objective='old')
-        elif ident=='autonomous:1':
+        elif opening==1:
             selected='old';out=dict(status='confirmed',objective='old')
-        elif ident in ('autonomous:2','autonomous:4'):
+        elif opening in (2,4):
             oid='verify:'+ident
             c.execute("insert into explore_objectives values(?,'pending')",(oid,))
             selected='survey';out=dict(status='objective_created',objective=oid,recipient=645)
-        elif ident in ('autonomous:3','autonomous:5'):
-            actor=645;selected='verify:autonomous:'+str(int(ident[-1])-1)
+        elif opening in (3,5):
+            selected=f'verify:frontier:{opening-1}:142'
             out=dict(status='confirmed',objective=selected)
-        elif ident=='autonomous:6':
+        elif opening==6:
             selected='meal'
             c.execute("insert into merchant_trade_contracts values(1,'fulfilled')")
             c.execute('insert into sched_economy_journal values(?)',(ident,))
             out.update(chain=[dict(recipe='purchase',native_contract=1,external_supplier={'enterprise':999}),
                               dict(recipe='prepare')],coin_conserved=True,food_consumed=1)
-        elif ident in ('autonomous:7','autonomous:8'):
+        elif opening in (7,8):
             selected='family';c.execute('insert into sched_perceptions values(?)',(ident,))
         if out['status']=='confirmed':
             c.execute("update explore_objectives set status='confirmed' where id=?",(selected,))
             c.execute('insert into explore_learning values(?,?)',('scheduler:'+ident,selected))
-        old_tick=self.clock(c);tick=old_tick+3
+        old_tick=opening;tick=old_tick+1
         if tick//48>old_tick//48:c.execute('insert into sched_clock_events values(?)',(tick,))
         c.execute('update clock set tick=?',(tick,))
         c.execute('update sched_roster set observed_tick=?',(tick,))
         c.execute('insert into sched_learning values(?)',(ident,))
         result=dict(id=ident,actor=actor,selected=selected,outcome=out)
-        c.execute('insert into sched_actions values(?,?)',(ident,dump(result)))
-        return result
+        c.execute('insert into sched_actions values(?,?,?)',(ident,opening,dump(result)))
 
 
 class RecoveredReplayTests(unittest.TestCase):
@@ -281,9 +282,9 @@ class RecoveredReplayTests(unittest.TestCase):
             # check_output normally calls run, so use an independently created process for the fresh check.
             with patch.object(replay,'fresh_verify',lambda p,s,d: self.fresh_via_popen(d)):
                 out=replay.run_replay('scheduler',self.sources,base,outdir,self.provenance)
-        self.assertEqual(len(out['results']),42);self.assertEqual(out['summary']['market_contracts'],1)
+        self.assertEqual(len(out['results']),3*48);self.assertEqual(out['summary']['market_contracts'],1)
         self.assertEqual(out['summary']['external_market_contracts'],1)
-        self.assertEqual(out['summary']['day'],2)
+        self.assertEqual(out['summary']['day'],3)
         self.assertIn('SQLite crash recovery restored exact checkpoint',out['checks'])
         self.assertEqual(base.read_bytes(),raw)
     @staticmethod

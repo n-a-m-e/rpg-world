@@ -268,25 +268,36 @@ def loop_checks(c,L):
 
 
 def scheduler_checks(c,S,original,original_runs):
-    tests=[];results=[]
+    tests=[]
     def check(name,x):
         assert x,name;tests.append(name)
     S.install(c);check('Parent is exact previous checkpoint, not a rebuilt campaign',val(c,'select parent_checksum from sched_config')==original)
-    for prefix,n in [('autonomous',22),('supply',20)]:
-        for i in range(n):
-            ident=f'{prefix}:{i}';h=digest(c)
-            if prefix=='autonomous' and i in (0,2,6,11):
-                c.execute('begin immediate');trial=S.step(c,ident);trial_digest=scheduler_replay_digest(c);c.rollback()
-                check(f'{ident}: complete action rollback restores exact logical database',digest(c)==h)
-                c.execute('begin immediate');out=S.step(c,ident)
-                check(f'{ident}: deterministic receipt replay',trial==out)
-                check(f'{ident}: deterministic gameplay state replay (native audit times excluded)',scheduler_replay_digest(c)==trial_digest)
-                c.commit()
-            else:
-                c.execute('begin immediate');out=S.step(c,ident);c.commit()
-            results.append(out)
-            if prefix=='autonomous' and i in (0,6,11):
-                h=digest(c);check(f'{ident}: duplicate is exact no-op',S.step(c,ident)==out and digest(c)==h);c.commit()
+    # Qualify elapsed world time, not a fixed number of isolated actors.
+    # Three days includes at least two native calendar crossings regardless
+    # of how many activities are open, interrupted or settled at a frontier.
+    opening=S.clock(c)
+    previous=dict(c.execute('select id,result from sched_actions'))
+    for offset in range(3*48):
+        tick=opening+offset
+        assert S.clock(c)==tick, f'Frontier {tick}: opening clock mismatch'
+        if offset in (0,2,47,48,95):
+            h=digest(c);c.execute('begin immediate');S.simulate_tick(c)
+            trial=scheduler_replay_digest(c);c.rollback()
+            check(f'Frontier {tick}: rollback restores exact logical database',digest(c)==h)
+            c.execute('begin immediate');S.simulate_tick(c)
+            check(f'Frontier {tick}: deterministic receipts and gameplay replay (native audit times excluded)',scheduler_replay_digest(c)==trial)
+        else:
+            c.execute('begin immediate');S.simulate_tick(c)
+        assert S.clock(c)==tick+1, f'Frontier {tick}: expected exactly one tick'
+        c.commit()
+    check('Three days advanced in one-tick concurrent transactions',S.clock(c)==opening+3*48)
+    results=[json.loads(r[0]) for r in c.execute(
+        'select result from sched_actions where result is not null and tick_before>=? order by tick_before,id',(opening,))]
+    check('Previously completed scheduler receipts preserved',all(val(c,'select result from sched_actions where id=?',(i,))==v
+        for i,v in previous.items() if v is not None))
+    check('Concurrent campaign completed real activities',bool(results))
+    h=digest(c)
+    check('Reading completed receipts is an exact no-op',all(S.action_receipt(c,r['id'])==r for r in results) and digest(c)==h)
     check('Previous exploration receipts preserved byte-for-byte',all(val(c,'select result from explore_runs where id=?',(i,))==v for i,v in original_runs.items()))
     failed=[r for r in results if r['outcome']['status']=='challenge_failed']
     check('Actual unsuccessful verification retained objective',bool(failed))
@@ -322,13 +333,12 @@ def fresh_verify(profile,sources,db):
 
 
 def crash_scheduler(sources,db,factory=Scheduler):
-    """Internal subprocess only: force death after one real uncommitted native action."""
+    """Internal subprocess only: force death after one real uncommitted world frontier."""
     S=factory(sources)
     with closing(connect(db)) as c:
-        before=digest(c);c.execute('begin immediate')
-        S.step(c,'crash-probe')
-        assert c.in_transaction and digest(c)!=before
-        assert row(c,'select 1 from sched_actions where id=?',('crash-probe',))
+        before=digest(c);tick=S.clock(c);c.execute('begin immediate')
+        S.simulate_tick(c)
+        assert c.in_transaction and S.clock(c)==tick+1 and digest(c)!=before
         os._exit(77)
 
 

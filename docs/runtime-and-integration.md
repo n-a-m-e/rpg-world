@@ -53,9 +53,12 @@ Optional `--expected-tick` and `--expected-state` on instruction submission
 reject stale observations before any new request or materialisation; identical
 instruction retries retain their existing authorisation. Every actor still
 uses the same decision frontier. Story and supply support actor-specific views.
-The isolated explicit step command and its custom difficulty override are
-removed. Historical non-universal continuation verifiers still use sequential
-`run`; do not use it for universal campaigns.
+Both isolated scheduler commands (`step` and sequential `run`) are removed.
+Fresh-process continuation checks use `advance` with native interaction or
+contract deadlines rather than action counts. The recovered scheduler replay
+uses three elapsed days of the concurrent frontier and retains exact rollback,
+receipt and gameplay comparisons. Historical direct step calls remain only
+in the older native fixture verifiers and their differential tests.
 
 ## Sparse permanent background identities
 
@@ -232,8 +235,11 @@ invalidated meal does not consume the one-shot request or fabricate an effect.
 
 Layer installation locks and validates the supplied current-schema parent, records its exact logical digest, and installs its schema transactionally. It does not require a previously published campaign digest.
 
-Native verifiers use matching source revisions and trusted checkpoint pairs,
-with the stated continuations:
+Historical native verifiers use matching source revisions and trusted
+checkpoint pairs, with the recorded sequential continuation sizes below.
+These are historical assertions, not current advancement policies. Fresh-process
+advancement requires DoltLite; those verifiers still require migration of their
+direct isolated setup actions and requalification against the concurrent frontier:
 
 | Verifier | Parent | Continuation |
 |---|---|---|

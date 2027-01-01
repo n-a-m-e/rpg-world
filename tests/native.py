@@ -83,14 +83,14 @@ def check_work(a):
         # Idempotency of both production start and fulfillment on the final checkpoint.
         for ident in ['work:0','work:2','work:20','work:28']:
             previous=val(c,'select result from sched_actions where id=?',(ident,))
-            check(ident+' exact no-op retry',s.step(c,ident)==json.loads(previous) and digest(c)==final)
+            check(ident+' exact no-op retry',s.action_receipt(c,ident)==json.loads(previous) and digest(c)==final)
         c.commit()
         check('Prior continuation has not been overwritten',digest(c)==final)
     fresh=json.loads(subprocess.check_output([*cli,'--sources',a.sources,'--db',a.db,'verify'],text=True))
     check('Fresh process restores exact canonical digest',fresh['digest']==final)
     for name,module in (('scheduler.py','rpg_world.runtime'),('loop.py','rpg_world.environment')):
-        cmd=[sys.executable,'-m',module,'--sources',a.sources,'--db',a.db,'run']
-        cmd+=['--count','1','--prefix','bypass'] if name=='scheduler.py' else ['bypass']
+        cmd=[sys.executable,'-m',module,'--sources',a.sources,'--db',a.db]
+        cmd+=['advance','1'] if name=='scheduler.py' else ['run','bypass']
         ret=subprocess.run(cmd,capture_output=True,text=True)
         with connect(a.db) as c:check('Obsolete '+name+' CLI refuses to mutate current campaign',ret.returncode==2 and digest(c)==final)
     with tempfile.TemporaryDirectory() as tmp:
@@ -198,13 +198,13 @@ def check_story(a):
   check('100 native narrative packets, exactly five distinct newly delivered verified cues',len(packets)==100 and sum(len(z['new_cues']) for z in packets)==5==val(c,'select count(*) from story_deliveries') and all(x['text'] in p['narration'] for p in packets for x in p['new_cues']))
   check('Packets do not contain global dramatic index or reverse relationship data',all('story_patterns' not in dump(p) and 'own_trust' not in dump(p) and 'asymmetric_attitudes:' not in dump(p) for p in packets))
   for i in ('story:0','story:1','story:65','story:99','work:0'):
-   check(i+' duplicate retry is exact no-op',s.step(c,i)==json.loads(val(c,'select result from sched_actions where id=?',(i,))) and digest(c)==final)
+   check(i+' duplicate retry is exact no-op',s.action_receipt(c,i)==json.loads(val(c,'select result from sched_actions where id=?',(i,))) and digest(c)==final)
   s.scene(c,142);s.scene(c,141);check('Read-only scene views preserve exact entire DB',digest(c)==final)
   check('One Sim moodlets decay instead of permanently freezing affect',not s.mood(c,645)['moodlets'] and s.mood(c,142)['pad'][0]>0)
   check('SQLite integrity and reference constraints',val(c,'pragma integrity_check')=='ok' and not c.execute('pragma foreign_key_check').fetchall())
  fresh=json.loads(subprocess.check_output([*cli,'--sources',a.sources,'--db',a.db,'verify'],text=True))
  check('Fresh process restores exact canonical digest',fresh['digest']==final)
- for name,module,cmd in [('work.py','rpg_world.economy',['run','--count','1','--prefix','bypass']),('scheduler.py','rpg_world.runtime',['run','--count','1','--prefix','bypass']),('loop.py','rpg_world.environment',['run','bypass'])]:
+ for name,module,cmd in [('work.py','rpg_world.economy',['advance','1']),('scheduler.py','rpg_world.runtime',['advance','1']),('loop.py','rpg_world.environment',['run','bypass'])]:
   res=subprocess.run([sys.executable,'-m',module,'--sources',a.sources,'--db',a.db,*cmd],capture_output=True,text=True)
   with connect(a.db) as c:check('Obsolete '+name+' cannot mutate canonical campaign',res.returncode==2 and digest(c)==final)
  with tempfile.TemporaryDirectory() as tmp:
@@ -262,7 +262,8 @@ def check_story(a):
   with connect(pending) as c:
    item=row(c,"select x.*,i.response_due_day from story_contacts x join interactions i on i.id=x.interaction where i.status='pending'");assert item
    check('Pending invitation survives checkpoint restore without premature evidence',item['claim'] is None and item['reply_tick'] is None and not row(c,'select 1 from story_appraisals where interaction=?',(item['interaction'],)))
-  subprocess.run([*cli,'--sources',a.sources,'--db',str(pending),'run','--count','24','--prefix','continued'],check=True,stdout=subprocess.DEVNULL)
+   tick=s.clock(c);ticks=max(item['response_due_day'],tick//48+1)*48-tick
+  subprocess.run([*cli,'--sources',a.sources,'--db',str(pending),'advance',str(ticks)],check=True,stdout=subprocess.DEVNULL)
   with connect(pending) as c:
    s.verify_full(c)
    check('Pending native invitation resolves normally after fresh process continuation',val(c,'select status from interactions where id=?',(item['interaction'],)) in ('accepted','rejected') and row(c,'select 1 from story_appraisals where interaction=?',(item['interaction'],)))
@@ -328,10 +329,10 @@ def check_supply(a):
   check('Paid stationary deliveries do not pretend the food has been eaten',len(deliv)>0 and all(d['outcome']['meal_eaten'] is False and d['outcome']['before']['cash']-d['outcome']['after']['cash']==4 and d['outcome']['after']['food']-d['outcome']['before']['food']==2 for d in deliv))
   check('Questless daily classification distinguishes observed poverty from unaffordable non-scarcity',len(summary['need_days'])>0 and sum(r['poverty'] for r in summary['need_days'])>0 and all(r['scarcity']==0 for r in summary['need_days']) and all(json.loads(r['records'])['persistent']==[] for r in summary['need_days']))
   check('New story packets remain observation-specific and preserve prior knowledge',val(c,'select count(*) from story_packets')==360 and val(c,'select count(*) from story_appraisals')>=6)
-  check('Read-only view and exact no-op retries',all(s.step(c,i)==json.loads(val(c,'select result from sched_actions where id=?',(i,))) and digest(c)==final for i in ['renewal:0','renewal:97','story:65','work:0']) and s.scene(c,142)['actor']==142 and digest(c)==final)
+  check('Read-only view and exact no-op retries',all(s.action_receipt(c,i)==json.loads(val(c,'select result from sched_actions where id=?',(i,))) and digest(c)==final for i in ['renewal:0','renewal:97','story:65','work:0']) and s.scene(c,142)['actor']==142 and digest(c)==final)
   check('SQLite integrity and foreign keys',val(c,'pragma integrity_check')=='ok' and not c.execute('pragma foreign_key_check').fetchall())
  fresh=json.loads(subprocess.check_output([*cli,'--sources',a.sources,'--db',a.db,'verify'],text=True,stderr=subprocess.DEVNULL));check('Fresh process restores exact native and adapter state',fresh['digest']==final)
- for name,module,cmd in [('story.py','rpg_world.story',['run','--count','1','--prefix','old']),('work.py','rpg_world.economy',['run','--count','1','--prefix','old']),('scheduler.py','rpg_world.runtime',['run','--count','1','--prefix','old']),('loop.py','rpg_world.environment',['run','old'])]:
+ for name,module,cmd in [('story.py','rpg_world.story',['advance','1']),('work.py','rpg_world.economy',['advance','1']),('scheduler.py','rpg_world.runtime',['advance','1']),('loop.py','rpg_world.environment',['run','old'])]:
   ret=subprocess.run([sys.executable,'-m',module,'--sources',a.sources,'--db',a.db,*cmd],capture_output=True,text=True)
   with connect(a.db) as c:check('Obsolete '+name+' cannot advance canonical state',ret.returncode==2 and digest(c)==final)
  with tempfile.TemporaryDirectory() as tmp:
@@ -357,7 +358,10 @@ def check_supply(a):
    check('Actual source removed, cargo in transit, reserve intact and no usable new raw grain',eq(physical(c),stock) and eq(coin(c),cash) and s.raw_available(c)==0 and sh['status']=='in_transit' and eq(s.cash(c,s.supply_cfg(c)['receiving']),order['cost']))
   # Restore the actual dispatched cargo in a new process. Native calendar, not a direct delivery call.
   resume=Path(tmp)/'resume.db';backup(db,resume)
-  subprocess.run([*cli,'--sources',a.sources,'--db',str(resume),'run','--count','70','--prefix','resume'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  with connect(resume) as c:
+   tick=s.clock(c);due=val(c,'select due_day from merchant_trade_contracts where id=?',(order['contract'],))
+   ticks=max(due,tick//48+1)*48-tick
+  subprocess.run([*cli,'--sources',a.sources,'--db',str(resume),'advance',str(ticks)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   with connect(resume) as c:check('Cargo resumes in fresh process and becomes raw only after native paid arrival',val(c,'select status from supply_orders where contract=?',(order['contract'],))=='allocated' and val(c,'select amount_paid from merchant_trade_contracts where id=?',(order['contract'],))==order['cost'])
   with connect(db) as c:
    c.execute('begin immediate');s.logistics.cancel_shipment(c,order['shipment'],return_to_source=True);s.collect_supply(c);s.verify_full(c)
@@ -410,7 +414,7 @@ def check_news(a):
   counts=collections.Counter(x['selected'].split(':')[0] for x in actions)
   meals=[x for x in actions if x['selected']=='meal' and x['outcome']['status']=='completed'];paid=[x for x in actions if x['selected'].startswith('work:deliver:') and x['outcome']['status']=='completed']
   check('Existing paid work, physical production, hunger and meals continue',bool(meals and paid) and all(o['origin_tick']>=s.clock(b) for o in origins if o['action'].startswith('diffusion:')))
-  check('Read-only view, current diffusion and old/new idempotent retries',s.step(c,actions[0]['id'])==actions[0] and s.step(c,actions[-1]['id'])==actions[-1] and digest(c)==final)
+  check('Read-only view, current diffusion and old/new idempotent retries',s.action_receipt(c,actions[0]['id'])==actions[0] and s.action_receipt(c,actions[-1]['id'])==actions[-1] and digest(c)==final)
   check('SQLite integrity and foreign keys',val(c,'pragma integrity_check')=='ok' and not c.execute('pragma foreign_key_check').fetchall())
   # Duplicate and access revocation tests run transactionally and never modify the delivered state.
   r=next(x for x in relays if x['hop']>=2);q=row(c,'select * from news_contacts where interaction=?',(r['interaction'],))
@@ -440,7 +444,10 @@ def check_news(a):
    before=digest(c);q=row(c,'select * from news_contacts')
   # Restore while pending in fresh process and resolve normally.
   resumed=Path(tmp)/'resume.db';backup(db,resumed)
-  subprocess.run([*cli,'--sources',a.sources,'--db',str(resumed),'run','--count','26','--prefix','resume'],check=True,stdout=subprocess.DEVNULL)
+  with connect(resumed) as c:
+   tick=s.clock(c);due=val(c,'select response_due_day from interactions where id=?',(q['interaction'],))
+   ticks=max(due,tick//48+1)*48-tick
+  subprocess.run([*cli,'--sources',a.sources,'--db',str(resumed),'advance',str(ticks)],check=True,stdout=subprocess.DEVNULL)
   with connect(resumed) as c:
    check('Fresh process resumes pending conversation and native testimony',row(c,'select 1 from news_contacts where interaction=? and reply_tick is not null',(q['interaction'],)) and row(c,'select 1 from news_access where interaction=?',(q['interaction'],)))
   with connect(db) as c:

@@ -2534,13 +2534,12 @@ def scheduler_cli(argv, factories, *, default_layer):
     p=argparse.ArgumentParser()
     p.add_argument('--sources',required=True);p.add_argument('--db',required=True)
     p.add_argument('--timeline',help='Explicit DoltLite branch for this invocation')
-    p.add_argument('--checkpoint-actions',action='store_true',help='Save each completed action in DoltLite history')
+    p.add_argument('--checkpoint-actions',action='store_true',help='Save instruction and configuration changes in DoltLite history')
     if len(factories)>1:
         p.add_argument('--layer',choices=tuple(factories),default=default_layer,
                        help=f'Canonical scheduler layer (default: {default_layer})')
     s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True);i.add_argument('--work-bindings')
-    r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
@@ -2765,18 +2764,6 @@ def scheduler_cli(argv, factories, *, default_layer):
             state=digest(c);result=w.scene(c,a.actor)
             if digest(c)!=state:raise ValueError('Scene discovery modified world state')
             print(dump(result))
-    else:
-        # Historical sequential verification only; universal worlds reject step.
-        for action in (f'{a.prefix}:{i}' for i in range(a.count)):
-            with contextlib.closing(open_campaign()) as c:
-                if a.checkpoint_actions:
-                    c.execute('SELECT * FROM dolt_log LIMIT 1').fetchone()
-                with c:
-                    c.execute('begin immediate')
-                    result=w.step(c,action)
-                    if a.checkpoint_actions:
-                        result=dict(result,checkpoint=commit_world_tick(c))
-                print(dump(result),flush=layer!='scheduler')
 
 
 def main(argv=None):

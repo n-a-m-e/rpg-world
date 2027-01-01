@@ -609,7 +609,7 @@ class SupplyMigrationTest(unittest.TestCase):
             with sqlite3.connect(path) as c:
                 c.execute('create table news_config(id integer)')
                 before = digest(c)
-            for command in (['run', '--prefix', 'probe'], ['advance', '1'],
+            for command in (['advance', '1'],
                             ['view', '--actor', '1'], ['verify']):
                 with self.subTest(command=command[0]), \
                      patch.object(information, '_SupplyScheduler') as supply:
