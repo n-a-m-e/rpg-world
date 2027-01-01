@@ -1185,8 +1185,10 @@ def store_identified_group_execution(c,cohort,subsets,tick):
     if not c.in_transaction:raise ValueError('Execution membership requires a transaction')
     subsets=merge_identified_execution_subsets(subsets)
     intervals=merge_identity_intervals([interval for members,_ in subsets for interval in members])
-    expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
-        "select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid",(cohort,))])
+    expected=c.execute("""select min(uid),max(uid) from
+        (select uid,uid-row_number() over(order by uid) as island from sched_group_identities
+         where cohort=? and retired=0 and actor is null)
+        group by island order by min(uid)""",(cohort,)).fetchall()
     if intervals!=expected:raise ValueError('Execution membership differs from permanent identity census')
     c.execute('savepoint identified_execution')
     try:
@@ -1206,8 +1208,10 @@ def load_identified_group_execution(c,cohort):
     if len(ticks)>1:raise ValueError('Execution membership has inconsistent frontiers')
     subsets=merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows])
     actual=merge_identity_intervals([interval for members,_ in subsets for interval in members])
-    expected=merge_identity_intervals([(uid,uid) for uid, in c.execute(
-        "select uid from sched_group_identities where cohort=? and retired=0 and actor is null order by uid",(cohort,))])
+    expected=c.execute("""select min(uid),max(uid) from
+        (select uid,uid-row_number() over(order by uid) as island from sched_group_identities
+         where cohort=? and retired=0 and actor is null)
+        group by island order by min(uid)""",(cohort,)).fetchall()
     if actual!=expected:raise ValueError('Execution membership differs from permanent identity census')
     return subsets,next(iter(ticks),None)
 

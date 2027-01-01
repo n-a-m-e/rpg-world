@@ -117,7 +117,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | G10 | Lossless dematerialisation | pending | — |
 | G11 | Atomic execution ownership transfer | pending | — |
 | G12 | Shared state compression | pending | — |
-| G13 | Identity interval management | pending | — |
+| G13 | Identity interval management | in progress | Existing compressed membership read/write validation retrieves contiguous permanent UID ranges directly from the census rather than enumerating singleton intervals in Python; database still scans census rows. Qualification deferred. |
 | G14 | Selective participant expansion | pending | — |
 | G15 | Representation-independent outcomes | pending | — |
 
