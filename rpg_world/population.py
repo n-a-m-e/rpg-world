@@ -103,14 +103,18 @@ def reconcile_native_identities(c):
     """Register native actors at the transaction frontier, preserving origin links."""
     if not schema_installed(c,'sched_native_identities'):return
     background=schema_installed(c,'background_population_identity_links')
-    for actor, in c.execute("""select id from actors where actor_type='character'
-        and not exists(select 1 from sched_native_identities i where i.actor=actors.id)
-        order by id""").fetchall():
-        links=c.execute('select partition_id,local_uid from background_population_identity_links where actor_id=? order by partition_id,local_uid',(actor,)).fetchall() if background else []
-        group=c.execute('select cohort,uid from sched_group_identities where actor=?',(actor,)).fetchall()
-        if len(links)+len(group)>1:raise ValueError('Actor has multiple permanent origins')
-        origin,partition,uid=('background',*links[0]) if links else (('cohort',*group[0]) if group else ('native',0,actor))
-        if not links and not group:
+    background_join='left join background_population_identity_links b on b.actor_id=a.id' if background else ''
+    background_fields='b.partition_id,b.local_uid' if background else 'null,null'
+    seen=set()
+    for actor,partition,uid,cohort,member in c.execute(f"""select a.id,{background_fields},g.cohort,g.uid
+        from actors a {background_join} left join sched_group_identities g on g.actor=a.id
+        where a.actor_type='character'
+        and not exists(select 1 from sched_native_identities i where i.actor=a.id)
+        order by a.id""").fetchall():
+        if actor in seen or (partition is not None and cohort is not None):raise ValueError('Actor has multiple permanent origins')
+        seen.add(actor)
+        origin,partition,uid=('background',partition,uid) if partition is not None else (('cohort',cohort,member) if cohort is not None else ('native',0,actor))
+        if origin=='native':
             latent=native_singleton_latent_origin(c,actor)
             if latent is not None:origin,partition,uid='latent',0,latent
         c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))

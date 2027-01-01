@@ -110,7 +110,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | G03 | Human population participation | pending | — |
 | G04 | Animal population participation | pending | — |
 | G05 | Monster population participation | pending | — |
-| G06 | Native identity reconciliation | in progress | Direct and batch materialisation now register permanent origins through existing roster refresh rather than duplicate direct reconciliation. Qualification deferred. |
+| G06 | Native identity reconciliation | in progress | Direct and batch materialisation now register permanent origins through existing roster refresh rather than duplicate direct reconciliation. Qualification deferred. Native registration now retrieves cohort and background origins in one ordered projection rather than separate queries per actor; latent origin handling retained. |
 | G07 | Computational splitting | pending | — |
 | G08 | Computational merging | pending | — |
 | G09 | Lossless materialisation | pending | — |
