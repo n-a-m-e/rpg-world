@@ -2030,10 +2030,14 @@ class Scheduler(Loop,InstructionOperations):
         if row(c,"""select 1 from sched_population_groups g join cohorts x on x.id=g.cohort
             where g.cohort<>? and x.location_id=? and x.status='active' limit 1""",(cohort,location)):return None
         if row(c,"""select 1 from sched_instructions where cohort=?
-            and (kind not in ('once','prefer','avoid') or (choice not in ('sleep','idle') and choice not like 'eat:%')) limit 1""",(cohort,)):return None
+            and cancelled_tick is null and interrupted_tick is null
+            and (expires_tick is null or expires_tick>?)
+            and (kind not in ('once','prefer','avoid') or (choice not in ('sleep','idle') and choice not like 'eat:%')) limit 1""",(cohort,tick)):return None
         states,frontier=load_identified_group_execution(c,cohort)
         if not states or frontier!=tick:raise ValueError('Compressed execution requires current identity frontier')
-        requests=c.execute('select id,kind from sched_instructions where cohort=?',(cohort,)).fetchall()
+        requests=c.execute("""select id,kind from sched_instructions where cohort=?
+            and cancelled_tick is null and interrupted_tick is null
+            and (expires_tick is null or expires_tick>?)""",(cohort,tick)).fetchall()
         plan=[]
         for intervals,state in states:
             updated=self.compressed_basic_state(c,cohort,state,tick,model,scale,threshold,requests,running_only=running_only)
