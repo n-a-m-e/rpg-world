@@ -1350,7 +1350,7 @@ def qualify(sources,opening,destination):
         print('PASS time-window instruction activates within the window, earns its receipt only after actual completion')
 
         assert branch_world_tick(c,opening_commit,'specialist_paid_work')==tick
-        from rpg_world.economy import WorkScheduler
+        from rpg_world.economy import WorkScheduler, native_stock_quantity
         work=WorkScheduler(sources)
         c.execute('begin immediate')
         # Configure explicit native facilities and an existing funded employer.
@@ -1394,7 +1394,7 @@ def qualify(sources,opening,destination):
             sites.append([actor,ent,site])
         c.commit()
         work.install_work(c,{'employer':employer,'escrow':escrow,'raw_good':raw,'recipe':recipe,'location':location,
-            'target':int(work.qty(c,employer,2))+8,'sites':sites})
+            'target':int(native_stock_quantity(c,employer,2))+8,'sites':sites})
         for actor in actors:work.instruct(c,f'work-stay:{actor}',actor,ticks=336,kind='stay',location=location)
         c.commit()
         for offset in range(336):

@@ -213,8 +213,6 @@ class WorkScheduler(Scheduler):
         self.Contract=Contract;self.Kind=ContractKind;self.Status=Status
         self.Evidence=Evidence;self.Provenance=Provenance;self.check_board=check_board;self.ESCROW=ESCROW
     def cfg(self,c):return dict(row(c,'select * from work_config'))
-    def cash(self,c,e):return native_cash(c,e)
-    def qty(self,c,e,g):return native_stock_quantity(c,e,g)
     def stock(self,c,e,g,n,*,target=None):
         loc=val(c,'select location_id from civilian_enterprises where id=?',(e,));day=self.sim.current_day(c)
         result=self.agriculture._stock_upsert(c,e,loc,g,n,day)
@@ -241,7 +239,7 @@ class WorkScheduler(Scheduler):
         for ent in (employer,escrow):
             if not row(c,"select 1 from civilian_enterprises where id=? and location_id=? and status in ('active','strained')",(ent,loc)):
                 raise ValueError('Work counterparties must be valid local native enterprises')
-        if self.cash(c,escrow)!=0 or self.qty(c,escrow,2)!=0:
+        if native_cash(c,escrow)!=0 or native_stock_quantity(c,escrow,2)!=0:
             raise ValueError('Initial escrow must be empty')
         if not row(c,"select 1 from craft_recipes where id=? and active=1 and output_good_id=2 and output_quantity=2",(recipe,)):
             raise ValueError('This procurement provider requires a native two-unit food recipe')
@@ -261,7 +259,7 @@ class WorkScheduler(Scheduler):
                 raise ValueError('Native worksite is not configured for this worker and recipe')
             c.execute('insert into work_sites values(?,?,?)',(actor,ent,site))
             wake_subday_reviews(c,(actor,))
-        c.execute('insert into work_config values(1,?,?,?,?,?,?,?,?)',(parent,employer,escrow,raw,recipe,loc,target,self.qty(c,employer,raw)))
+        c.execute('insert into work_config values(1,?,?,?,?,?,?,?,?)',(parent,employer,escrow,raw,recipe,loc,target,native_stock_quantity(c,employer,raw)))
         self.event(c,'installation',None,{'parent':parent,'native_bindings':bindings,'coin_created':0})
         self.check(c);c.commit()
     def market_filter(self):
@@ -287,7 +285,7 @@ class WorkScheduler(Scheduler):
         accounts=self.accounts(c)
         for actor,site in c.execute('select actor,enterprise from work_sites order by actor'):
             mapping[str(actor)]=(accounts[actor]['enterprise'],site)
-        for k,(coin,food) in mapping.items():L.open_account(k,{A.COIN:math.floor(self.cash(c,coin)),A.FOOD:math.floor(self.qty(c,food,2))})
+        for k,(coin,food) in mapping.items():L.open_account(k,{A.COIN:math.floor(native_cash(c,coin)),A.FOOD:math.floor(native_stock_quantity(c,food,2))})
         L.seal()
         # Native contract-history analytics require daily Questless market histories: not synthesized.
         # Only lifecycle functions that need no independent world simulation are used here.
@@ -306,12 +304,12 @@ class WorkScheduler(Scheduler):
             else:raise AssertionError(j.asset)
             entries.append(asdict(j))
         for k,(coin,food) in mapping.items():
-            assert math.floor(self.cash(c,coin))==L.balance(k,A.COIN)
-            assert math.floor(self.qty(c,food,2))==L.balance(k,A.FOOD)
+            assert math.floor(native_cash(c,coin))==L.balance(k,A.COIN)
+            assert math.floor(native_stock_quantity(c,food,2))==L.balance(k,A.FOOD)
         self.event(c,kind,cid,{'ledger':entries,'balances':L.snapshot()})
     def raw_available(self,c):
         cfg=self.cfg(c)
-        return self.qty(c,cfg['employer'],cfg['raw_good'])
+        return native_stock_quantity(c,cfg['employer'],cfg['raw_good'])
     def raw_budget(self,c):return self.cfg(c)['initial_raw']
     def eligible(self,c,a):
         cfg=self.cfg(c);me=self.accounts(c).get(a)
@@ -326,20 +324,20 @@ class WorkScheduler(Scheduler):
         key=(benef,str(self.Kind.PROCUREMENT),str(self.Asset.FOOD))
         # Standing procurement policy: at most two units per job, paid solely from actual funds.
         # This is not upstream scarcity-based ContractBoard.generate.
-        if board.live() or board.cooldowns.get(key,-1)>day or self.cash(c,em)<4 or self.raw_available(c)<2 or self.qty(c,em,2)>=cfg['target']:return
+        if board.live() or board.cooldowns.get(key,-1)>day or native_cash(c,em)<4 or self.raw_available(c)<2 or native_stock_quantity(c,em,2)>=cfg['target']:return
         if not any(self.eligible(c,a) for a in self.accounts(c)):return
         w,m=self.projection(c);cid=f'C-{board.next_id:04d}'
         w.ledger.transfer(benef,self.ESCROW,self.Asset.COIN,4,tick=day,reason=f'processing contract {cid}')
-        evidence=(self.Evidence(day,'stock_target',benef,'finished_grain',self.qty(c,em,2),cfg['target']),
+        evidence=(self.Evidence(day,'stock_target',benef,'finished_grain',native_stock_quantity(c,em,2),cfg['target']),
                   self.Evidence(day,'available_input',benef,'unsorted_grain',self.raw_available(c),2),
-                  self.Evidence(day,'funding_decision',benef,'escrowed_coin',4,baseline=self.cash(c,em),caused_by=(0,1)))
+                  self.Evidence(day,'funding_decision',benef,'escrowed_coin',4,baseline=native_cash(c,em),caused_by=(0,1)))
         contract=self.Contract(id=cid,kind=self.Kind.PROCUREMENT,requester=benef,funder=benef,good=self.Asset.FOOD,qty=2,beneficiaries={benef:2},reward=4,rep_reward=0,created_tick=day,deadline_tick=day+5,dedup_key=key,provenance=self.Provenance(evidence,gameplay_digest(c),notes=('Local standing procurement policy; not Questless scarcity generation.',)),reason='Sort and return two portions of employer-provided grain.')
         board.contracts[cid]=contract;self.sync_ledger(c,w,m,cid,'escrow_funded');self.save(c,board)
     def work_plan(self,c,a):
         cfg=self.cfg(c);me=self.accounts(c)[a]
         person=self.planning_person(c,a)
         t=self.clock(c)
-        vals={'cash':me['cash'],'food':me['food'],'raw':2,'position':'bakery','shop_stock':int(self.qty(c,cfg['employer'],2)),'household_food':0,'worker':True}
+        vals={'cash':me['cash'],'food':me['food'],'raw':2,'position':'bakery','shop_stock':int(native_stock_quantity(c,cfg['employer'],2)),'household_food':0,'worker':True}
         from .runtime import perceived_state
         view=perceived_state(self.View,a,t,person,vals,[self.goal(str(a),'cash','paid shift',me['cash']+4,me['cash']+4,priority=10)],
             source='observed local escrow-funded job; input allocated on acceptance',budget=3,recipes=['shift'],commitment={'due':t+100,'fulfilled':False})
@@ -395,7 +393,7 @@ class WorkScheduler(Scheduler):
         super().check(c)
         if not schema_installed(c,'work_config'):return
         cfg=self.cfg(c);board=self.board(c);world,mapping=self.projection(c);self.check_board(world,board)
-        assert self.cash(c,cfg['escrow'])==sum(v.reward for v in board.live())
+        assert native_cash(c,cfg['escrow'])==sum(v.reward for v in board.live())
         for j in c.execute('select * from work_jobs'):
             contract=board.contracts[j['contract']]
             order=row(c,'select status,production_site_id from craft_production_orders where id=?',(j['order_id'],))
@@ -411,12 +409,12 @@ class WorkScheduler(Scheduler):
         assert self.raw_available(c)>=0
         assert abs(self.raw_available(c)+2*val(c,'select count(*) from work_jobs')-self.raw_budget(c))<1e-8
         for actor,ent in c.execute('select actor,enterprise from work_sites'):
-            assert self.qty(c,ent,cfg['raw_good'])==0 and self.cash(c,ent)==0
+            assert native_stock_quantity(c,ent,cfg['raw_good'])==0 and native_cash(c,ent)==0
             reserved=val(c,"select count(*) from work_jobs j join craft_production_orders o on o.id=j.order_id where j.actor=? and j.status in ('processing','expired_pending') and o.status='completed'",(actor,))
-            assert self.qty(c,ent,2)==2*reserved
+            assert native_stock_quantity(c,ent,2)==2*reserved
         assert all(v.deadline_tick>self.sim.current_day(c) for v in board.live())
     def summary(self,c):
-        return {'digest':digest(c),'tick':self.clock(c),'day':self.sim.current_day(c),'accounts':self.accounts(c),'parent':self.cfg(c)['parent'],'raw_remaining':self.raw_available(c),'escrow':self.cash(c,self.cfg(c)['escrow']),'contracts':[asdict(x) for x in self.board(c).contracts.values()],'jobs':[dict(j) for j in c.execute('select * from work_jobs')]}
+        return {'digest':digest(c),'tick':self.clock(c),'day':self.sim.current_day(c),'accounts':self.accounts(c),'parent':self.cfg(c)['parent'],'raw_remaining':self.raw_available(c),'escrow':native_cash(c,self.cfg(c)['escrow']),'contracts':[asdict(x) for x in self.board(c).contracts.values()],'jobs':[dict(j) for j in c.execute('select * from work_jobs')]}
 
 
 def main(argv=None):
@@ -652,7 +650,7 @@ def reconcile_work_lifecycle(runtime,c,board,day,em):
     for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending' order by j.contract").fetchall():
         if j['order_status']=='completed':
             ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
-            assert runtime.qty(c,ent,2)>=2
+            assert native_stock_quantity(c,ent,2)>=2
             runtime.stock(c,ent,2,-2,target=em)
             c.execute("update work_jobs set status='reclaimed' where contract=?",(j['contract'],));runtime.event(c,'expired_output_reclaimed',j['contract'],{'quantity':2,'order':j['order_id']})
     return board
@@ -663,12 +661,12 @@ def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day,*,advance_c
     j=row(c,'select * from work_jobs where contract=?',(cid,));assert j['actor']==a and j['status']=='processing'
     order=j['order_id'];progress=metallurgy_progress(c,order)
     assert progress['status']=='completed' and progress['produced']==contract.qty
-    assert runtime.qty(c,ent,2)==contract.qty
-    w,m=runtime.projection(c);before=runtime.accounts(c)[a];stock_before=runtime.qty(c,em,2);board.fulfil(w,cid,str(a))
+    assert native_stock_quantity(c,ent,2)==contract.qty
+    w,m=runtime.projection(c);before=runtime.accounts(c)[a];stock_before=native_stock_quantity(c,em,2);board.fulfil(w,cid,str(a))
     # No fabricated market time series: retain upstream delivery quantity plus real native before/after observation.
     contract.outcome={'hauled':contract.outcome['hauled'],'native_stock_before':stock_before,'native_stock_after':stock_before+contract.qty,'native_day':day,'analytics':'native stock observation; Questless seven-day analytics not connected'}
     runtime.sync_ledger(c,w,m,cid,'delivery_and_wage');runtime.save(c,board)
-    assert runtime.accounts(c)[a]['cash']==before['cash']+contract.reward and runtime.qty(c,ent,2)==0
+    assert runtime.accounts(c)[a]['cash']==before['cash']+contract.reward and native_stock_quantity(c,ent,2)==0
     c.execute("update work_jobs set status='fulfilled' where contract=?",(cid,))
     if advance_clock:runtime.advance(c,1)
     pred=runtime.learn(c,action,a,'work:paid_shift')
@@ -679,12 +677,12 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day,*
     """Accept a funded contract and initiate native production using actual inputs."""
     assert runtime.eligible(c,a) and {k:v for k,v in d['work'].items() if k!='learned_work_preference'}==runtime.work_plan(c,a)
     w,m=runtime.projection(c);board.accept(w,cid,str(a));runtime.save(c,board)
-    before=runtime.qty(c,em,raw);runtime.stock(c,em,raw,-2,target=ent)
+    before=native_stock_quantity(c,em,raw);runtime.stock(c,em,raw,-2,target=ent)
     order=runtime.craft.create_production_order(c,site,2,due_day=contract.deadline_tick,metadata={'questless_contract':cid,'actor':a,'action':action})
     runtime.craft.process_order(c,order,day)
     progress=metallurgy_progress(c,order)
     assert progress['status']=='in_progress' and progress['consumed']==2
-    assert runtime.qty(c,ent,raw)==0 and runtime.qty(c,em,raw)==before-2
+    assert native_stock_quantity(c,ent,raw)==0 and native_stock_quantity(c,em,raw)==before-2
     c.execute("insert into work_jobs values(?,?,?,?,'processing')",(cid,a,order,action))
     runtime.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
     if advance_clock:runtime.advance(c,1)

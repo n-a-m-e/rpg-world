@@ -7,7 +7,7 @@ from __future__ import annotations
 import collections,json,math
 from dataclasses import asdict
 from types import SimpleNamespace as N
-from .economy import (transfer_cash,create_dispatch_trade,offer_and_dispatch_trade,write_action_economy_journal,
+from .economy import (native_cash,native_stock_quantity,transfer_cash,create_dispatch_trade,offer_and_dispatch_trade,write_action_economy_journal,
                       local_actor_sellers,local_market_lot,project_ledger_purchase)
 from .environment import RegionalNavigation
 from .state import data,dump,row,val, actor_location, actor_mind, schema_installed, begin_layer_install
@@ -79,7 +79,7 @@ class RegionalSupplyOperations:
 
     def procure(self,c):
         cfg=self.cfg(c);sc=self.supply_cfg(c);day=self.sim.current_day(c);em=cfg['employer'];recv=sc['receiving'];q=sc['quantity']
-        if self.raw_available(c)>=2 or self.qty(c,em,2)>=cfg['target'] or self.cash(c,em)<4 or row(c,"select 1 from supply_orders where status in ('in_transit','quarantined')"):return
+        if self.raw_available(c)>=2 or native_stock_quantity(c,em,2)>=cfg['target'] or native_cash(c,em)<4 or row(c,"select 1 from supply_orders where status in ('in_transit','quarantined')"):return
         needs=self.demand(c)
         if not needs:return
         self.subscribe(c)
@@ -88,13 +88,13 @@ class RegionalSupplyOperations:
             where s.arrival_day<=? and o.status='open' and o.quantity_available>=?
             and (o.expires_day is null or o.expires_day>=?) order by o.id""",(day,q,day)):
             path=self.route(c,o['location_id'],cfg['location'],day);cost=q*o['unit_price']
-            if not path or self.cash(c,em)+1e-8<cost+4:continue
+            if not path or native_cash(c,em)+1e-8<cost+4:continue
             candidates.append((path['days'],cost,o['id'],dict(o),path))
         for _,cost,_,o,path in sorted(candidates):
             # Source validation at execution boundary, not an omniscient planning observation.
             stock=row(c,'select quantity from commercial_stock where id=? and enterprise_id=?',(o['stock_id'],o['seller_enterprise_id']))
             if stock is None or stock[0]+1e-8<q:continue
-            assert abs(self.cash(c,recv))<1e-8 and abs(self.qty(c,recv,2))<1e-8
+            assert abs(native_cash(c,recv))<1e-8 and abs(native_stock_quantity(c,recv,2))<1e-8
             c.execute('savepoint regional_dispatch')
             try:
                 self.move_money(c,em,recv,cost,'supply_reserved')
@@ -133,24 +133,24 @@ class RegionalSupplyOperations:
             contract_metadata={'integration_action':action,'purpose':'stationary local delivery'},observer=a,require_local=True)
         settled=self.accounts(c)[a]
         assert settled['food']==L.balance(target,A.FOOD)==2 and settled['cash']==L.balance(target,A.COIN)
-        assert math.floor(self.qty(c,e,2))==L.balance(source,A.FOOD) and math.floor(self.cash(c,e))==L.balance(source,A.COIN)
+        assert math.floor(native_stock_quantity(c,e,2))==L.balance(source,A.FOOD) and math.floor(native_cash(c,e))==L.balance(source,A.COIN)
         write_action_economy_journal(c,action,L)
         self.supply_event(c,'local_paid_delivery',None,{'action':action,'actor':a,'trade_contract':ci,'quantity':2,'paid':4,'seller':e,'meal_eaten':False})
         if advance_clock:self.advance(c,1)
         return {'status':'completed','native_contract':ci,'seller':e,'quantity':2,'paid':4,'duration':1,'before':me,'after':self.accounts(c)[a],'meal_eaten':False}
     def aid_offer(self,c,a):
         v=self.market_signal(c,a);cfg=self.cfg(c);day=self.sim.current_day(c)
-        if v['hunger']<100 or not v['need'] or not v['unaffordable'] or not self.eligible(c,a) or self.qty(c,cfg['employer'],2)<1:return None
+        if v['hunger']<100 or not v['need'] or not v['unaffordable'] or not self.eligible(c,a) or native_stock_quantity(c,cfg['employer'],2)<1:return None
         board=self.board(c)
         job=next((x for x in board.live() if x.status is self.Status.OPEN),None)
         if not job or row(c,'select 1 from supply_aid where actor=? and (day=? or contract=?)',(a,day,job.id)):return None
         return {'contract':job.id,'source':cfg['employer'],'quantity':1,'purpose':'existing emergency work ration at physical floor; no guaranteed acceptance or advance wage'}
     def aid_action(self,c,action,a,d,*,advance_clock=True):
         offer=self.aid_offer(c,a);assert offer and offer==d['aid'];cfg=self.cfg(c);me=self.accounts(c)[a];e=cfg['employer'];day=self.sim.current_day(c);L=self.Ledger();A=self.Asset
-        before=self.qty(c,e,2);source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(before)});L.open_account(target,{A.FOOD:me['food']});L.seal()
+        before=native_stock_quantity(c,e,2);source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(before)});L.open_account(target,{A.FOOD:me['food']});L.seal()
         L.transfer(source,target,A.FOOD,1,tick=self.clock(c),reason='existing emergency work ration');L.check_conservation()
         self.stock(c,e,2,-1,target=me['enterprise'])
-        remaining=self.qty(c,e,2)
+        remaining=native_stock_quantity(c,e,2)
         assert math.floor(remaining)==L.balance(source,A.FOOD) and self.accounts(c)[a]['food']==L.balance(target,A.FOOD)==1
         write_action_economy_journal(c,action,L)
         ev=self.sim.log_event(c,self.sim.SimEvent(day,'work:ration','Existing grain ration received','A local employer released one owned portion to a hungry prospective worker. No work or meal is assumed.',source_actor_id=a,location_id=cfg['location'],visibility='private'))
@@ -237,12 +237,12 @@ class RegionalSupplyOperations:
         for r in c.execute('select x.*,t.status trade_status,t.amount_paid,t.buyer_enterprise_id,t.quantity actual_quantity,s.status ship_status,s.quantity cargo_quantity,s.arrived_day from supply_orders x join merchant_trade_contracts t on t.id=x.contract join commercial_shipments s on s.id=x.shipment'):
             assert r['quantity']==r['actual_quantity']==r['cargo_quantity'] and r['buyer_enterprise_id']==recv
             if r['status']=='allocated':assert r['trade_status']=='fulfilled' and r['ship_status']=='delivered' and r['allocated_tick']//48>=r['arrived_day'] and abs(r['amount_paid']-r['cost'])<1e-8
-            elif r['status']=='in_transit':assert r['ship_status'] in ('in_transit','stalled') and r['trade_status']=='in_transit' and abs(self.cash(c,recv)-r['cost'])<1e-8 and abs(self.qty(c,recv,2))<1e-8
-        if not pending:assert abs(self.cash(c,recv))<1e-8 and abs(self.qty(c,recv,2))<1e-8
+            elif r['status']=='in_transit':assert r['ship_status'] in ('in_transit','stalled') and r['trade_status']=='in_transit' and abs(native_cash(c,recv)-r['cost'])<1e-8 and abs(native_stock_quantity(c,recv,2))<1e-8
+        if not pending:assert abs(native_cash(c,recv))<1e-8 and abs(native_stock_quantity(c,recv,2))<1e-8
         assert not c.execute('select 1 from supply_listings s join merchant_offer_awareness a on a.offer_id=s.offer and a.enterprise_id=? where a.received_day!=s.arrival_day',(recv,)).fetchall()
     def summary_supply(self,c):
         out=self.summary_story(c);sc=self.supply_cfg(c);cfg=self.cfg(c)
-        out.update(supply_parent=sc['parent'],receiving=sc['receiving'],employer_cash=self.cash(c,cfg['employer']),employer_food=self.qty(c,cfg['employer'],2),raw_budget=self.raw_budget(c),listings=val(c,'select count(*) from supply_listings'),supplies=[dict(r) for r in c.execute('select x.*,s.status ship_status,s.started_day,s.arrived_day,t.status trade_status,t.amount_paid from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract order by x.contract')],need_days=[dict(r) for r in c.execute('select * from supply_need_days order by day')],aid=[dict(r) for r in c.execute('select * from supply_aid order by day,actor')]);return out
+        out.update(supply_parent=sc['parent'],receiving=sc['receiving'],employer_cash=native_cash(c,cfg['employer']),employer_food=native_stock_quantity(c,cfg['employer'],2),raw_budget=self.raw_budget(c),listings=val(c,'select count(*) from supply_listings'),supplies=[dict(r) for r in c.execute('select x.*,s.status ship_status,s.started_day,s.arrived_day,t.status trade_status,t.amount_paid from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract order by x.contract')],need_days=[dict(r) for r in c.execute('select * from supply_need_days order by day')],aid=[dict(r) for r in c.execute('select * from supply_aid order by day,actor')]);return out
 
 
 def reconcile_supply_shipments(runtime,c):
@@ -252,16 +252,16 @@ def reconcile_supply_shipments(runtime,c):
       from supply_orders x join commercial_shipments s on s.id=x.shipment join merchant_trade_contracts t on t.id=x.contract
       where x.status='in_transit' order by x.contract""").fetchall():
         if r['ship_status']=='delivered' and r['trade_status']=='fulfilled':
-            assert r['arrived_day']<=day and abs(r['amount_paid']-r['cost'])<1e-8 and abs(runtime.cash(c,recv))<1e-8
-            assert abs(runtime.qty(c,recv,2)-r['quantity'])<1e-8
+            assert r['arrived_day']<=day and abs(r['amount_paid']-r['cost'])<1e-8 and abs(native_cash(c,recv))<1e-8
+            assert abs(native_stock_quantity(c,recv,2)-r['quantity'])<1e-8
             # Exactly the paid, physically delivered ordinary grain is reclassified as unsorted.
             before=runtime.raw_available(c);runtime.stock(c,recv,2,-r['quantity']);runtime.stock(c,em,cfg['raw_good'],r['quantity'])
             c.execute("update supply_orders set status='allocated',allocated_tick=? where contract=?",(runtime.clock(c),r['contract']))
             runtime.supply_event(c,'allocated',r['contract'],{'quantity':r['quantity'],'native_arrived_day':r['arrived_day'],'native_paid':r['amount_paid'],'raw_before':before,'raw_after':runtime.raw_available(c),'conserved':True})
         elif r['ship_status'] in ('cancelled','lost'):
             # Native cancellation/loss must not become food. Refund any untouched reserve.
-            assert abs(runtime.qty(c,recv,2))<1e-8
-            if runtime.cash(c,recv)>0:runtime.move_money(c,recv,em,runtime.cash(c,recv),'supply_reserve_return',r['contract'])
+            assert abs(native_stock_quantity(c,recv,2))<1e-8
+            if native_cash(c,recv)>0:runtime.move_money(c,recv,em,native_cash(c,recv),'supply_reserve_return',r['contract'])
             c.execute("update merchant_trade_contracts set status='cancelled' where id=? and status in ('accepted','in_transit')",(r['contract'],))
             c.execute('update supply_orders set status=? where contract=?',(r['ship_status'],r['contract']))
             runtime.supply_event(c,r['ship_status'],r['contract'],{'not_allocated':True,'cargo_status':r['ship_status']})

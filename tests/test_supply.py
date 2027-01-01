@@ -1,4 +1,5 @@
 from rpg_world.supply import reconcile_supply_shipments
+from rpg_world.economy import native_cash, native_stock_quantity
 """Routine supply verification."""
 import dataclasses
 import json
@@ -510,19 +511,12 @@ class SupplyFixture(RegionalSupplyOperations):
     def clock(self, c):
         return 576
 
-    def cash(self, c, enterprise):
-        return val(c, 'select cash from civilian_enterprises where id=?', (enterprise,))
-
-    def qty(self, c, enterprise, good):
-        return val(c, 'select quantity from stock where enterprise=? and good=?',
-                   (enterprise, good))
-
     def stock(self, c, enterprise, good, quantity):
-        c.execute('update stock set quantity=quantity+? where enterprise=? and good=?',
+        c.execute('update commercial_stock set quantity=quantity+? where enterprise_id=? and good_id=?',
                   (quantity, enterprise, good))
 
     def raw_available(self, c):
-        return self.qty(c, 1, 12)
+        return native_stock_quantity(c,1, 12)
 
 
 class SupplyMigrationTest(unittest.TestCase):
@@ -533,8 +527,8 @@ class SupplyMigrationTest(unittest.TestCase):
         c.executescript("""
             create table civilian_enterprises(id integer primary key, cash real, updated_day integer);
             insert into civilian_enterprises values(1,10,10),(2,0,10);
-            create table stock(enterprise integer, good integer, quantity real);
-            insert into stock values(1,12,2),(2,2,0);
+            create table commercial_stock(enterprise_id integer, good_id integer, quantity real);
+            insert into commercial_stock values(1,12,2),(2,2,0);
             create table supply_orders(contract integer, shipment integer, quantity integer,
                                        cost real, status text, allocated_tick integer);
             insert into supply_orders values(3,4,4,8,'in_transit',null);
@@ -548,7 +542,7 @@ class SupplyMigrationTest(unittest.TestCase):
         c.execute('insert into commercial_shipments values (4,?,12)', (ship,))
         c.execute('insert into merchant_trade_contracts values (3,?,?)', (trade, paid))
         c.execute('update civilian_enterprises set cash=? where id=2', (cash,))
-        c.execute('update stock set quantity=? where enterprise=2', (stock,))
+        c.execute('update commercial_stock set quantity=? where enterprise_id=2', (stock,))
         c.commit()
         return c
 
@@ -564,13 +558,13 @@ class SupplyMigrationTest(unittest.TestCase):
             with self.subTest(ship=ship, trade=trade):
                 c = self.make_db(ship, trade, paid, cash, food)
                 c.execute('begin immediate')
-                before_cash = s.cash(c, 1) + s.cash(c, 2)
+                before_cash = native_cash(c,1) + native_cash(c,2)
                 reconcile_supply_shipments(s,c)
                 self.assertEqual(val(c, 'select status from supply_orders'), status)
                 self.assertEqual(s.raw_available(c), employer_raw)
-                self.assertEqual(s.cash(c, 2), receiver_cash)
-                self.assertEqual(s.cash(c, 1) + s.cash(c, 2), before_cash)
-                self.assertEqual(s.qty(c, 2, 2), 0 if status == 'allocated' else food)
+                self.assertEqual(native_cash(c,2), receiver_cash)
+                self.assertEqual(native_cash(c,1) + native_cash(c,2), before_cash)
+                self.assertEqual(native_stock_quantity(c,2, 2), 0 if status == 'allocated' else food)
                 if status in ('lost', 'cancelled'):
                     self.assertEqual(val(c, 'select status from merchant_trade_contracts'), 'cancelled')
                     transfer = c.execute('select * from commercial_cash_transfers').fetchone()
