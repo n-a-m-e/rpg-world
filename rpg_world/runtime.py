@@ -10,7 +10,7 @@ from .characters import (CharacterOperations, advance_actor_minds, read_actor_me
                          new_activity_mind,project_need_quantities,
                          read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
-from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
+from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA, note_local_actor
 from .upstream import source
 from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
 from .state import release_native_camera, branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
@@ -2438,11 +2438,11 @@ class Scheduler(Loop,InstructionOperations):
         return self.finish_family(c,action,actor,kin,n)
 
     def finish_family(self,c,action,actor,kin,n):
-        loc=actor_location(c,actor);name=val(c,'select name from locations where id=?',(loc,))
+        loc=actor_location(c,actor);tick=self.clock(c)
         for target in kin:
-            if actor_location(c,target)!=loc:continue
-            mem={};self.note(mem,str(target),val(c,'select name from actors where id=?',(target,)),str(loc),name,'unknown','co-location',self.clock(c)//48,self.clock(c)//48)
-            c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,self.clock(c),dump(mem)))
+            mem={}
+            note_local_actor(c,self.note,mem,actor,target,label=val(c,'select name from actors where id=?',(target,)),attitude='unknown',evidence='co-location',tick=tick//48,day=tick//48)
+            if mem:c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,tick,dump(mem)))
         event=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'family_duty','Family duty completed',dump({'actor':actor,'kin':kin,'duration_ticks':n}),source_actor_id=actor,location_id=loc,visibility='private'))
         return dict(status='completed',kin=kin,event=event,learning=self.learn(c,action,actor,'family:duty'),duration=n)
     def action_exists(self,c,action):

@@ -140,9 +140,9 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 |---|---|---|---|
 | I01 | Individual relationships | in progress | Existing reciprocal native mediation effect operation reused by both mediation paths; specialist learning retained and rivalry choice uses shared deterministic selector. Qualification deferred. |
 | I02 | Collective relationships | pending | — |
-| I03 | Family interactions | pending | — |
-| I04 | Social contact and presence | pending | — |
-| I05 | Social requests and responses | pending | — |
+| I03 | Family interactions | in progress | Family completion reuses existing local perception operation instead of duplicating observation construction. Qualification deferred. |
+| I04 | Social contact and presence | in progress | Family observation uses existing local presence predicate; co-location remains distinct from confirmed physical contact. Qualification deferred. |
+| I05 | Social requests and responses | in progress | Native reply recipient must match recorded invitation target before evidence and learning settlement. Qualification deferred. |
 | I06 | Trust and attitudes | pending | — |
 | I07 | Rivalries and mediation | pending | — |
 | I08 | Cooperation and joint activities | pending | — |

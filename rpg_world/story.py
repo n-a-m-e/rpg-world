@@ -170,7 +170,7 @@ class StoryScheduler(WorkScheduler):
             i,a,b,status=j['interaction'],j['actor'],j['target'],j['status']
             if status=='cancelled':
                 c.execute('update story_contacts set reply_tick=? where interaction=?',(tick,i));continue
-            assert status in ('accepted','rejected') and j['resolved_day']<=day
+            assert status in ('accepted','rejected') and j['resolved_day']<=day and j['recipient_actor_id']==b
             # Native response action is direct evidence of the answer, not of the recipient's private motives.
             proof=row(c,"select id,action_type from interaction_actions where interaction_id=? and actor_id=? and action_type in ('accept','reject') order by id desc limit 1",(i,b))
             assert proof and proof[1]==('accept' if status=='accepted' else 'reject')
