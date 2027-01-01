@@ -1768,17 +1768,13 @@ class Scheduler(Loop,InstructionOperations):
         phase=self.subset_activity_phase(c,cohort,tick,activity)
         if phase=='running':return [(count,state)]
         state.pop('activity')
-        canonical=captured_basic_activity(activity)
-        unavailable='activity no longer feasible' if canonical else 'food is no longer held or edible'
+        unavailable='activity no longer feasible'
         def consume(item):
             food=next((f for f in self.collective_food_candidates(c,cohort) if f['item']==item),None)
-            if canonical:
-                model=val(c,'select model from sched_population_groups where cohort=?',(cohort,))
-                # The shared candidate gate is the native completion-time
-                # revalidation. Scarce portions are not reserved at opening.
-                if (not food or not self.food_activity_candidates(state['needs'],(item,))
-                    or not model_allows_activity(c,model,activity['kind'])):
-                    return {'status':'invalidated','reason':unavailable}
+            model=val(c,'select model from sched_population_groups where cohort=?',(cohort,))
+            if (not food or not self.food_activity_candidates(state['needs'],(item,))
+                or not model_allows_activity(c,model,activity['kind'])):
+                return {'status':'invalidated','reason':unavailable}
             portions=min(count,food['portions']) if food else 0
             return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
         outcome=self.settle_activity_effect(activity['kind'],consume,phase=phase)
@@ -1864,11 +1860,11 @@ class Scheduler(Loop,InstructionOperations):
         else:
             d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
             def consume(item):
-                if d.get('collective_cohort') is not None:
-                    return self.consume_possession(c,action,actor,item,now-start,cohort=d['collective_cohort'])
                 fresh=capability_decision(c,actor,self.decide(c,actor))
                 if kind not in fresh['scores']:
                     return {'status':'invalidated','reason':'activity no longer feasible'}
+                if d.get('collective_cohort') is not None:
+                    return self.consume_possession(c,action,actor,item,now-start,cohort=d['collective_cohort'])
                 if not row(c,'select 1 from possessions where id=? and holder_actor_id=?',(item,actor)):
                     cohort=self.actor_collective_food_grants(c,actor).get(item)
                     if cohort is not None:return self.consume_possession(c,action,actor,item,now-start,cohort=cohort)
