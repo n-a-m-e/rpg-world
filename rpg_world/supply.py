@@ -133,7 +133,8 @@ class RegionalSupplyOperations:
         ci=offer_and_dispatch_trade(c,self.merchant,e,me['enterprise'],offer['stock'],2,2,
             offer_metadata={'integration_action':action,'purpose':'stationary local seller delivery to character at physical floor'},
             contract_metadata={'integration_action':action,'purpose':'stationary local delivery'},observer=a,require_local=True)
-        assert self.accounts(c)[a]['food']==L.balance(target,A.FOOD)==2 and self.accounts(c)[a]['cash']==L.balance(target,A.COIN)
+        settled=self.accounts(c)[a]
+        assert settled['food']==L.balance(target,A.FOOD)==2 and settled['cash']==L.balance(target,A.COIN)
         assert math.floor(self.qty(c,e,2))==L.balance(source,A.FOOD) and math.floor(self.cash(c,e))==L.balance(source,A.COIN)
         write_action_economy_journal(c,action,L)
         self.supply_event(c,'local_paid_delivery',None,{'action':action,'actor':a,'trade_contract':ci,'quantity':2,'paid':4,'seller':e,'meal_eaten':False})
@@ -148,14 +149,15 @@ class RegionalSupplyOperations:
         return {'contract':job.id,'source':cfg['employer'],'quantity':1,'purpose':'existing emergency work ration at physical floor; no guaranteed acceptance or advance wage'}
     def aid_action(self,c,action,a,d,*,advance_clock=True):
         offer=self.aid_offer(c,a);assert offer and offer==d['aid'];cfg=self.cfg(c);me=self.accounts(c)[a];e=cfg['employer'];day=self.sim.current_day(c);L=self.Ledger();A=self.Asset
-        source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(self.qty(c,e,2))});L.open_account(target,{A.FOOD:me['food']});L.seal()
-        before=self.qty(c,e,2);L.transfer(source,target,A.FOOD,1,tick=self.clock(c),reason='existing emergency work ration');L.check_conservation()
+        before=self.qty(c,e,2);source=str(e);target=str(me['enterprise']);L.open_account(source,{A.FOOD:math.floor(before)});L.open_account(target,{A.FOOD:me['food']});L.seal()
+        L.transfer(source,target,A.FOOD,1,tick=self.clock(c),reason='existing emergency work ration');L.check_conservation()
         self.stock(c,e,2,-1,target=me['enterprise'])
-        assert math.floor(self.qty(c,e,2))==L.balance(source,A.FOOD) and self.accounts(c)[a]['food']==L.balance(target,A.FOOD)==1
+        remaining=self.qty(c,e,2)
+        assert math.floor(remaining)==L.balance(source,A.FOOD) and self.accounts(c)[a]['food']==L.balance(target,A.FOOD)==1
         write_action_economy_journal(c,action,L)
         ev=self.sim.log_event(c,self.sim.SimEvent(day,'work:ration','Existing grain ration received','A local employer released one owned portion to a hungry prospective worker. No work or meal is assumed.',source_actor_id=a,location_id=cfg['location'],visibility='private'))
         c.execute('insert into supply_aid values(?,?,?,?,?,?,1,?)',(action,a,offer['contract'],day,e,me['enterprise'],ev))
-        self.supply_event(c,'aid_ration',None,{'action':action,'actor':a,'work_contract':offer['contract'],'quantity':1,'employer_before':before,'employer_after':self.qty(c,e,2),'not_eaten':True})
+        self.supply_event(c,'aid_ration',None,{'action':action,'actor':a,'work_contract':offer['contract'],'quantity':1,'employer_before':before,'employer_after':remaining,'not_eaten':True})
         if advance_clock:self.advance(c,1)
         return {'status':'completed','event':ev,'quantity':1,'work_contract':offer['contract'],'food_received':1,'duration':1,'meal_eaten':False,'wages_paid':0}
     def decide(self,c,a):
