@@ -51,7 +51,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | C08 | Instruction interruption and cancellation | in progress | 52769d5: shared cancellation; interruption migration remains; qualification deferred. |
 | C09 | Instruction progress and deadlines | pending | — |
 | C10 | Delegation to members | pending | — |
-| C11 | Verified instruction completion | pending | — |
+| C11 | Verified instruction completion | in progress | Live and restored counted receipts use existing complete_action and activity_earns_receipt for one-shot instruction consumption; unmaterialised receipt storage remains separate. Qualification deferred. |
 
 ## D. Activity execution
 
@@ -63,11 +63,11 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | D04 | Activity duration | pending | — |
 | D05 | Running activity persistence | pending | — |
 | D06 | Activity interruption | in progress | Existing shared effect dispatcher now produces the same interrupted outcome for native and counted settlement; qualification deferred. |
-| D07 | Completion validation | pending | — |
+| D07 | Completion validation | in progress | Live native settlement and inherited counted history use existing complete_action for final activity status and finish time; historical validation retained. Qualification deferred. |
 | D08 | Native consequence execution | in progress | Merged native held and collective-granted possession consumption into existing consume_possession; counted debit already uses same native transaction; specialist effects remain distinct. |
 | D09 | Personal and collective effect allocation | in progress | Existing native possession debit shared for individual and counted portions; removed separate inherited food settlement function. |
 | D10 | Resource scarcity handling | pending | — |
-| D11 | Activity receipts | pending | — |
+| D11 | Activity receipts | in progress | Removed duplicated native activity receipt persistence from live settlement and counted-history restoration; existing complete_action owns final persistence. Qualification deferred. |
 | D12 | Outcome feedback and learning | in progress | Native held and granted food share reward and learning execution; counted food now uses existing learn method with its existing snapshot storage. Qualification deferred. |
 | D13 | Next-decision scheduling | pending | — |
 

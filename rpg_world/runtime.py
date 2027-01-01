@@ -1397,7 +1397,6 @@ class Scheduler(Loop,InstructionOperations):
             if status=='completed' and not activity_earns_receipt(outcome['status']):
                 raise ValueError('Unknown historical activity outcome')
             action=self.persist_subset_activity(c,cohort,actor,activity)
-            c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,finished,action))
             # Restore verified history, not present-day story projections or effects.
             self.complete_action(c,action,dict(id=action,actor=actor,selected=activity['kind'],
                 tick_before=start,tick_after=finished,native_day=finished//48,outcome=outcome,needs=receipt['needs']))
@@ -1888,9 +1887,7 @@ class Scheduler(Loop,InstructionOperations):
             outcome=self.settle_activity_effect(kind,consume,specialist)
             if self.clock(c)!=now:
                 raise ValueError('Activity settlement must not advance the shared world clock')
-        status=activity_receipt_status(outcome)
         outcome['duration']=now-start
-        c.execute('update sched_activities set status=?,finished_tick=? where action=?',(status,now,action))
         self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,
             tick_after=now,native_day=self.sim.current_day(c),outcome=outcome,needs=actor_mind(c,actor)['needs']))
         # Idle polling is not a meaningful event. Other settled activities wake
@@ -2492,6 +2489,9 @@ class Scheduler(Loop,InstructionOperations):
         return actor,d,tick,selected
 
     def complete_action(self,c,action,result):
+        if row(c,'select 1 from sched_activities where action=?',(action,)):
+            c.execute('update sched_activities set status=?,finished_tick=? where action=?',
+                (activity_receipt_status(result['outcome']),result['tick_after'],action))
         c.execute('update sched_actions set result=? where id=?',(dump(result),action))
         if activity_earns_receipt(result.get('outcome',{}).get('status')):
             c.execute("""update sched_instructions set consumed_action=? where kind='once'
