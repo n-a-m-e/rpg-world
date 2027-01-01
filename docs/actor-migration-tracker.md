@@ -55,6 +55,241 @@ Compare complete canonical logical state, not necessarily raw storage bytes: ide
 
 Final acceptance campaign: control a farmer travelling to town, a trading caravan, a hunting wolf, an army defending territory and a settlement managing supplies in the same world. Advance one month while everyone remains autonomous. Observe a soldier's actual injuries, memories, skills and relationships; return to army control without state loss. Roll back before battle, replay identical instructions and verify identical outcomes, then branch with a changed instruction.
 
+## Individual goal checklist
+
+Generated from the existing task inventory; the detailed status/evidence tables below remain authoritative. Check a goal only when its task is verified. Update this checklist and the corresponding task status in the same commit. Pending means unassessed for migration, not absent native functionality. All applicable goals require individual/group access, autonomous/instructed invocation and deterministic consequences; compressed execution requires demonstrated equivalence.
+
+### 1. Identity and ownership
+
+- [ ] A02 — Universal actor identity (pending)
+- [ ] A03 — Permanent character identities (in progress)
+- [ ] A08 — Separate social identity from computational membership (pending)
+- [ ] A09 — Exclusive biological execution ownership (in progress)
+- [ ] A10 — Personal, per-member and collective state scopes (pending)
+- [ ] G01 — Permanent identity allocation and reservation (in progress)
+- [ ] G02 — Complete background identity coverage (in progress)
+- [ ] G06 — Native identity reconciliation (in progress)
+- [ ] G11 — Atomic execution ownership transfer (pending)
+- [ ] H01 — Native birth processing (pending)
+- [ ] H04 — Identity retirement (in progress)
+- [ ] H05 — Population census reconciliation (in progress)
+- [ ] P13 — Remove redundant population authority (pending)
+
+### 2. Universal capabilities and targeting
+
+- [ ] A04 — Population-capable actors (pending)
+- [ ] A05 — Nested actor membership (pending)
+- [ ] A06 — Overlapping social membership (pending)
+- [ ] A07 — Universal actor capabilities (pending)
+- [ ] B05 — Capability-based action eligibility (in progress)
+- [ ] C02 — Individual instruction targeting (pending)
+- [ ] C03 — Population instruction targeting (pending)
+- [ ] C05 — Instruction authority and priorities (pending)
+- [ ] G03 — Human population participation (pending)
+- [ ] G04 — Animal population participation (pending)
+- [ ] G05 — Monster population participation (pending)
+- [ ] G14 — Selective participant expansion (in progress)
+
+### 3. Player independence
+
+- [ ] A01 — Remove designated player dependency (in progress)
+- [ ] O02 — Select any actor or group as instruction recipient (pending)
+- [ ] O03 — Actor-specific observation requests (pending)
+- [ ] O04 — Subjective perspective without player designation (pending)
+- [ ] P14 — Remove obsolete player-specific integration (pending)
+
+### 4. Decisions and instructions
+
+- [ ] B01 — Native actor context construction (in progress)
+- [ ] B02 — Shared candidate generation (in progress)
+- [ ] B03 — Deterministic highest-utility selection (in progress)
+- [ ] B04 — Stable decision tie-breaking (in progress)
+- [ ] B06 — Physiological decision priorities (in progress)
+- [ ] B07 — Personality and preference scoring (in progress)
+- [ ] B08 — Health-adjusted decisions (pending)
+- [ ] B09 — Learned preferences (in progress)
+- [ ] B10 — Subjective knowledge constraints (in progress)
+- [ ] B11 — Remove resolution-dependent behaviour (in progress)
+- [ ] C01 — Common instruction admission (in progress)
+- [ ] C06 — Persistent goals and constraints (in progress)
+- [ ] C07 — Long-duration instructions (pending)
+- [ ] C08 — Instruction interruption and cancellation (in progress)
+- [ ] C09 — Instruction progress and deadlines (pending)
+- [ ] C11 — Verified instruction completion (in progress)
+- [ ] P10 — Remove redundant decision paths (in progress)
+
+### 5. Physiology and execution
+
+- [ ] D01 — Universal activity selection (in progress)
+- [ ] D02 — Activity participation (pending)
+- [ ] D03 — Activity start and opening context (pending)
+- [ ] D04 — Activity duration (in progress)
+- [ ] D05 — Running activity persistence (pending)
+- [ ] D06 — Activity interruption (in progress)
+- [ ] D07 — Completion validation (in progress)
+- [ ] D08 — Native consequence execution (in progress)
+- [ ] D09 — Personal and collective effect allocation (in progress)
+- [ ] D10 — Resource scarcity handling (pending)
+- [ ] D11 — Activity receipts (in progress)
+- [ ] D12 — Outcome feedback and learning (in progress)
+- [ ] D13 — Next-decision scheduling (in progress)
+- [ ] F01 — Hunger and nutrition (pending)
+- [ ] F02 — Eating and food access (pending)
+- [ ] F03 — Fatigue and sleeping (in progress)
+- [ ] F04 — Idle and recovery activities (pending)
+- [ ] F05 — Physiological state advancement (in progress)
+- [ ] F09 — Need thresholds and urgent interruptions (in progress)
+- [ ] P11 — Remove redundant activity paths (in progress)
+
+### 6. Scheduling and randomness
+
+- [ ] E01 — One authoritative simulation clock (pending)
+- [ ] E02 — Subday activity timing (in progress)
+- [ ] E03 — Native world process integration (pending)
+- [ ] E04 — Event-driven actor reviews (in progress)
+- [ ] E05 — Physiological wake events (in progress)
+- [ ] E06 — Resource availability wake events (pending)
+- [ ] E07 — Instruction deadline events (in progress)
+- [ ] E08 — Activity completion events (in progress)
+- [ ] E09 — Stable execution ordering (pending)
+- [ ] E10 — Resolution-independent deadlines (pending)
+- [ ] N01 — Permanent identity-based execution ordering (pending)
+- [ ] N02 — Deterministic activity outcome randomness (pending)
+- [ ] N03 — Authoritative transactions (pending)
+- [ ] P12 — Remove redundant schedulers (pending)
+
+### 7. Movement and exploration
+
+- [ ] K01 — Actor location and physical presence (pending)
+- [ ] K02 — Individual and collective movement (pending)
+- [ ] K03 — Travel plans (pending)
+- [ ] K04 — Navigation and path validation (pending)
+- [ ] K05 — Interior and room navigation (pending)
+- [ ] K06 — Expeditions (pending)
+- [ ] K07 — Environmental conditions (pending)
+- [ ] K08 — Property access (pending)
+- [ ] K09 — Exploration and discoveries (pending)
+- [ ] K10 — Environmental effects on actors (pending)
+
+### 8. Combat and hunting
+
+- [ ] Q01 — Native combat eligibility and engagement creation (pending)
+- [ ] Q02 — Individual and group combat targeting and instructions (pending)
+- [ ] Q03 — Tactical selection, movement and coordinated battle (pending)
+- [ ] Q04 — Equipment, skills, fatigue and morale (pending)
+- [ ] Q05 — Injury, treatment, retreat and surrender (pending)
+- [ ] Q06 — Hunting and predator/prey participation (pending)
+- [ ] Q07 — Casualty identity, mortality and experience reconciliation (pending)
+- [ ] Q08 — Combat representation equivalence and replay (pending)
+- [ ] F06 — Health and injury (pending)
+- [ ] F07 — Health-adjusted capacity (pending)
+- [ ] F08 — Care and treatment (pending)
+- [ ] H03 — Native mortality processing (in progress)
+- [ ] M07 — Collective conflict and warfare (pending)
+
+### 9. Economy and work
+
+- [ ] J01 — Personal possessions (pending)
+- [ ] J02 — Communal possessions (in progress)
+- [ ] J03 — Legal ownership and physical holding (pending)
+- [ ] J04 — Personal and collective accounts (pending)
+- [ ] J05 — Resource transfers (in progress)
+- [ ] J06 — Trading and purchases (pending)
+- [ ] J07 — Procurement contracts (in progress)
+- [ ] J08 — Resource reservations (pending)
+- [ ] J09 — Work and employment (in progress)
+- [ ] J10 — Crafting and production (in progress)
+- [ ] J11 — Material ageing and quality (pending)
+- [ ] J12 — Regional supply and caravans (pending)
+- [ ] J13 — Economic consequence receipts (pending)
+
+### 10. Social and family
+
+- [ ] I01 — Individual relationships (in progress)
+- [ ] I02 — Collective relationships (pending)
+- [ ] I03 — Family interactions (in progress)
+- [ ] I04 — Social contact and presence (in progress)
+- [ ] I05 — Social requests and responses (in progress)
+- [ ] I06 — Trust and attitudes (pending)
+- [ ] I07 — Rivalries and mediation (pending)
+- [ ] I08 — Cooperation and joint activities (pending)
+- [ ] I09 — Reputation (pending)
+- [ ] I10 — Social outcome learning (pending)
+- [ ] H02 — Ageing and development (pending)
+- [ ] H06 — Household membership continuity (pending)
+- [ ] H07 — Family formation and kinship (pending)
+- [ ] H08 — Death-related ownership and relationship consequences (pending)
+
+### 11. Knowledge and memory
+
+- [ ] L01 — Personal and collective knowledge (pending)
+- [ ] L02 — Actor-specific memory (pending)
+- [ ] L03 — Observation and evidence (in progress)
+- [ ] L04 — Testimony and rumours (pending)
+- [ ] L05 — Information transmission (pending)
+- [ ] L06 — Beliefs and uncertainty (pending)
+- [ ] L07 — Identity recognition and reliability (pending)
+- [ ] L08 — Investigation and verification (pending)
+- [ ] L09 — Map knowledge and reports (pending)
+- [ ] L10 — Espionage and corrections (pending)
+- [ ] L11 — Memory persistence and learning (pending)
+
+### 12. Progression
+
+- [ ] R01 — Native skill and role experience (pending)
+- [ ] R02 — Career progression and specialisation (pending)
+- [ ] R03 — Cultivation and applicable special abilities (pending)
+- [ ] R04 — Teaching and collective training (pending)
+- [ ] R05 — Progression continuity and representation equivalence (pending)
+
+### 13. Organisations
+
+- [ ] C04 — Organisation instruction targeting (blocked)
+- [ ] C10 — Delegation to members (blocked)
+- [ ] M01 — Collective goals and agency (pending)
+- [ ] M02 — Organisational governance (in progress)
+- [ ] M03 — Membership and delegation (in progress)
+- [ ] M04 — Organisational formation and dissolution (in progress)
+- [ ] M05 — Social mergers and splits (in progress)
+- [ ] M06 — Political decisions and voting (pending)
+- [ ] M08 — Rituals and obligations (pending)
+- [ ] M09 — World-system feedback loops (pending)
+
+### 14. Adaptive resolution
+
+- [ ] G07 — Computational splitting (pending)
+- [ ] G08 — Computational merging (pending)
+- [ ] G09 — Lossless materialisation (in progress)
+- [ ] G10 — Lossless dematerialisation (in progress)
+- [ ] G12 — Shared state compression (in progress)
+- [ ] G13 — Identity interval management (in progress)
+- [ ] G15 — Representation-independent outcomes (pending)
+- [ ] F10 — Biological state continuity across representation changes (pending)
+- [ ] P02 — Singleton-versus-population equivalence tests (pending)
+- [ ] P03 — Mixed representation tests (pending)
+- [ ] P04 — Split-and-merge continuity tests (pending)
+
+### 15. Replay and interface
+
+- [ ] N04 — World-state checkpoints (pending)
+- [ ] N05 — Exact rollback (pending)
+- [ ] N06 — Alternative timeline branching (pending)
+- [ ] N07 — Identity allocator restoration (pending)
+- [ ] N08 — Canonical state digests (pending)
+- [ ] N09 — Database integrity (pending)
+- [ ] N10 — Deterministic replay (pending)
+- [ ] O01 — Actor-independent instruction submission (in progress)
+- [ ] O05 — Verified action outcomes (pending)
+- [ ] O06 — Time advancement requests (in progress)
+- [ ] O07 — Narration grounded in simulation results (pending)
+- [ ] P01 — Native-versus-extended regression tests (pending)
+- [ ] P05 — Instruction equivalence tests (pending)
+- [ ] P06 — Resource scarcity equivalence tests (pending)
+- [ ] P07 — Lifecycle equivalence tests (pending)
+- [ ] P08 — Replay and rollback tests (pending)
+- [ ] P09 — Population scale qualification (pending)
+- [ ] P15 — Audit deferred upstream patches (pending)
+
 ## A. Actor foundation
 
 | ID | Functionality | Status | Evidence / blocker |
