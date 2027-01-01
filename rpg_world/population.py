@@ -175,6 +175,11 @@ def reconcile_native_life_receipts(c):
 
 def _consume_native_life_receipts(c,after,high):
     sources,parents=_source_geography(c) if schema_installed(c,'background_population_sources') else ({},{})
+    if row(c,"""select e.id from life_events e join actors a on a.id=e.actor_id
+        left join sched_native_identities i on i.actor=a.id
+        where e.id>? and e.id<=? and e.event_kind in ('birth','death')
+        and a.actor_type='character' and i.actor is null limit 1""",(after,high)):
+        raise ValueError('Native life event missing permanent identity')
     for event,day,kind,actor,location,origin,partition,birth,status,life_status in c.execute("""select e.id,e.day,e.event_kind,e.actor_id,e.location_id,
         i.origin,i.partition_id,l.birth_day,a.status,l.life_status
         from life_events e join sched_native_identities i on i.actor=e.actor_id
