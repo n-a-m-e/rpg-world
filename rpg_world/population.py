@@ -982,10 +982,11 @@ def verify_group_actor_reservations(c):
         raise ValueError('Reserved population actor ID already allocated')
 
 
-def reconcile_group_identities(c,cohort,births,deaths):
+def reconcile_group_identities(c,cohort,births,deaths,*,victims=None):
     """Retire counted identities; linked native actors receive normal death consequences."""
-    victims=c.execute("""select uid,actor from sched_group_identities
-        where cohort=? and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
+    if victims is None:
+        victims=c.execute("""select uid,actor from sched_group_identities
+            where cohort=? and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
     if len(victims)!=deaths:raise ValueError('Insufficient living population identities')
     for uid,actor in victims:
         if actor is not None:
@@ -1051,28 +1052,27 @@ def advance_groups(c,tick):
     for g in c.execute("""select g.* from sched_population_groups g join cohorts c on c.id=g.cohort
             where c.status='active' and g.next_tick<=? order by g.next_tick,g.cohort""",(tick,)).fetchall():
         if g['next_tick']!=tick:raise ValueError('Overdue ecological population event')
-        cohort=g['cohort'];view=group_view(c,cohort);n=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
+        cohort=g['cohort'];view=group_view(c,cohort);n=view['resolved']+view['anonymous']
         births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
         deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
         if deaths>n:raise ValueError('Population mortality exceeds living identities')
+        victims=c.execute("select uid,actor from sched_group_identities where cohort=? and retired=0 order by uid limit ?",(cohort,deaths)).fetchall()
         subsets=None
         if schema_installed(c,'sched_group_execution_membership'):
-            states,frontier=load_execution_subsets(c,cohort)
-            if states and frontier!=tick:raise ValueError('Demographic subset frontier mismatch')
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
             identified,identity_tick=load_identified_group_execution(c,cohort)
             if identified and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
-            victims={uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and retired=0 order by uid limit ?",(cohort,deaths))}
             subsets=[]
             for intervals,state in identified:
-                for uid in sorted(victims):
+                for uid,actor in victims:
+                    if actor is not None:continue
                     if any(a<=uid<=b for a,b in intervals):
                         intervals=extract_identity_interval_member(intervals,uid)
                 if intervals:subsets.append((intervals,state))
             if births:
                 first=1+val(c,'select coalesce(max(uid),0) from sched_group_identities where cohort=?',(cohort,))
                 subsets.append(([(first,first+births-1)],{'needs':newborn}))
-        reconcile_group_identities(c,cohort,births,deaths)
+        reconcile_group_identities(c,cohort,births,deaths,victims=victims)
         after=view['population_estimate']+births-deaths
         if n+births-deaths==0:bc=dc=0
         c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
@@ -1081,7 +1081,6 @@ def advance_groups(c,tick):
         c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
         if subsets is not None:
             store_identified_group_execution(c,cohort,subsets,tick)
-            store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in subsets],tick)
         verify_group_identities(c,cohort)
 
 

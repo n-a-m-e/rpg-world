@@ -127,7 +127,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 |---|---|---|---|
 | H01 | Native birth processing | pending | — |
 | H02 | Ageing and development | pending | — |
-| H03 | Native mortality processing | pending | — |
+| H03 | Native mortality processing | in progress | Demographic review selects permanent mortality victims once for both compressed membership removal and native death settlement; redundant derived census reads removed. Native death handler retained; qualification deferred. |
 | H04 | Identity retirement | pending | — |
 | H05 | Population census reconciliation | pending | — |
 | H06 | Household membership continuity | pending | — |
