@@ -1004,8 +1004,7 @@ def reconcile_group_identities(c,cohort,births,deaths,*,victims=None):
 
 def verify_group_identities(c,cohort):
     view=group_view(c,cohort)
-    living=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
-    if living!=view['population_estimate'] or view['resolved']+view['anonymous']!=living:
+    if view['resolved']+view['anonymous']!=view['population_estimate']:
         raise ValueError('Permanent identity census mismatch')
 
 
@@ -1060,7 +1059,8 @@ def advance_groups(c,tick):
     for g in c.execute("""select g.* from sched_population_groups g join cohorts c on c.id=g.cohort
             where c.status='active' and g.next_tick<=? order by g.next_tick,g.cohort""",(tick,)).fetchall():
         if g['next_tick']!=tick:raise ValueError('Overdue ecological population event')
-        cohort=g['cohort'];view=group_view(c,cohort);n=view['resolved']+view['anonymous']
+        cohort=g['cohort'];n=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
+        if n!=val(c,'select population_estimate from cohorts where id=?',(cohort,)):raise ValueError('Permanent identity census mismatch')
         births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
         deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
         if deaths>n:raise ValueError('Population mortality exceeds living identities')
@@ -1080,8 +1080,8 @@ def advance_groups(c,tick):
         if subsets is not None and newborn_members:
             newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
             subsets.append((newborn_members,{'needs':newborn}))
-        after=view['population_estimate']+births-deaths
-        if n+births-deaths==0:bc=dc=0
+        after=n+births-deaths
+        if after==0:bc=dc=0
         c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
         c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
             (tick+g['cadence_ticks'],bc,dc,cohort))
