@@ -1319,6 +1319,7 @@ class Scheduler(Loop,InstructionOperations):
         return self._instruct_resolved(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),id,choice,ticks,terms)
 
     def set_group_detail(self,c,cohort,ordinal,policy):
+        if policy=='aggregate':return self.dematerialise_group_member(c,cohort,ordinal)
         return self._set_resolved_detail(c,lambda:self.resolve_instruction_member(c,cohort,ordinal),policy)
 
     def materialise_group_member(self,c,cohort,ordinal):
