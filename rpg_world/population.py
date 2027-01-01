@@ -1168,12 +1168,12 @@ class ExecutionParticipant:
     handle: int | None
 
 
-def universal_execution_participants(c):
+def universal_execution_participants(c,*,owners=None):
     """Inventory existing owners without creating actors or executing decisions."""
     participants=[
         ExecutionParticipant(origin,partition,intervals,
                              'actor' if actor is not None else 'counted',actor)
-        for origin,partition,intervals,actor in execution_participants(c)]
+        for origin,partition,intervals,actor in (execution_participants(c) if owners is None else owners)]
     participants.extend(
         ExecutionParticipant(origin,partition,intervals,'background',None)
         for origin,partition,intervals,_ in unresolved_background_participants(c))
@@ -1231,11 +1231,11 @@ def verify_living_actor_coverage(c,participants):
 def verify_universal_execution_participants(c,participants=None):
     """Validate a participant snapshot against current authoritative owners.
 
-    This checks the existing providers, not independent population completeness.
+    Checks existing providers and complete living native actor coverage.
     Return the validated snapshot for callers that need to inspect it.
     """
-    participants=list(universal_execution_participants(c) if participants is None else participants)
     owners=execution_participants(c)
+    participants=list(universal_execution_participants(c,owners=owners) if participants is None else participants)
     verify_execution_handles(c,participants,owners=owners)
     verify_compressed_execution_membership(c,participants,owners=owners)
     verify_living_actor_coverage(c,participants)
