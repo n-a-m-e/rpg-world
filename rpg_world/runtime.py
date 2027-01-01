@@ -220,7 +220,7 @@ def activity_earns_receipt(status):
 
 def frontier_completion_status(kind,start,due,now,*,alive=True,location_unchanged=True,travel=False):
     """Shared temporal completion gate, before resource settlement."""
-    if not alive or not location_unchanged or (kind!='travel:cancel' and travel):
+    if not location_unchanged or activity_interruption(kind,alive=alive,travel=travel):
         return 'interrupted'
     if now<due:return 'running'
     if kind in ('sleep','idle'):return 'completed'
@@ -1938,7 +1938,6 @@ class Scheduler(Loop,InstructionOperations):
         reason=activity_interruption(kind,alive=bool(alive),cancelled=bool(cancelled),travel=bool(travel),hunger=hunger,
             food_feasible=lambda:actor in urgent_food and urgent_choice(capability_decision(c,actor,self.decide(c,actor))))
         if reason:
-            c.execute("update sched_activities set status='interrupted',finished_tick=? where action=?",(tick,action))
             self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=kind,tick_before=start,tick_after=tick,
                 native_day=self.sim.current_day(c),outcome={'status':'interrupted','reason':reason,'duration':tick-start},
                 needs=actor_mind(c,actor)['needs']))
