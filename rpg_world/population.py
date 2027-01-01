@@ -993,10 +993,6 @@ def reconcile_group_identities(c,cohort,births,deaths,*,victims=None):
         victims=c.execute("""select uid,actor from sched_group_identities
             where cohort=? and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
     if len(victims)!=deaths:raise ValueError('Insufficient living population identities')
-    for uid,actor in victims:
-        if actor is not None:
-            from engine.household_life import mark_actor_deceased
-            mark_actor_deceased(c,actor,reason='ecological population mortality')
     reconcile_group_deaths(c,val(c,'select current_day from world_state where id=1'),
         victims=[(cohort,uid,actor) for uid,actor in victims],adjust_census=False)
     return allocate_group_identities(c,cohort,births)
@@ -1036,6 +1032,9 @@ def reconcile_group_deaths(c,day,*,victims=None,adjust_census=True):
     for cohort,uid,actor in dead:
         if not c.execute('update sched_group_identities set retired=1 where cohort=? and uid=? and retired=0',(cohort,uid)).rowcount:continue
         if actor is not None:
+            if victims is not None:
+                from engine.household_life import mark_actor_deceased
+                mark_actor_deceased(c,actor,reason='ecological population mortality')
             from engine.continuity import add_cohort_member
             member=row(c,"select role,joined_day,significance,notes from cohort_memberships where cohort_id=? and actor_id=? and membership_status='member'",(cohort,actor))
             if member is not None:
