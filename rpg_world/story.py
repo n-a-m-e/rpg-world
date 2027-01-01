@@ -145,7 +145,7 @@ class StoryScheduler(WorkScheduler):
                 d['social_context']['candidates'][name]=v
             d['selected']=best_scored_action(d['scores'])
         return d
-    def social_action(self,c,action,a,d,*,advance_clock=True):
+    def social_action(self,c,action,a,d):
         target=int(d['selected'].split(':')[-1]);v=self.candidates(c,a).get(target)
         assert v==d['social_context']['candidates'][d['selected']]
         tick=self.clock(c);day=tick//48
@@ -154,7 +154,6 @@ class StoryScheduler(WorkScheduler):
         i=self.interactions.create_interaction(c,a,target,'conversation',day,urgency=2,stakes=1,terms={'purpose':'a voluntary social check-in','story_local_invitation':True},rationale='Own favorable familiar relationship plus current social motivation',response_due_day=day+1)
         assert val(c,'select status from interactions where id=?',(i,))=='pending'
         c.execute('insert into story_contacts(interaction,action,actor,target,invitation_tick) values(?,?,?,?,?)',(i,action,a,target,tick))
-        if advance_clock:self.advance(c,1)
         return {'status':'invited','interaction':i,'target':target,'due_day':day+1,'duration':1,'physical_meeting':False}
     def advance(self,c,n,*,settle_actors=False):
         if self.story_installed(c):

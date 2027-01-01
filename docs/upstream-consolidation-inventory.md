@@ -125,10 +125,10 @@ Tests: `tests/test_runtime.py` plus relevant scenario drivers and `tests/qualify
 - **EXTEND, L1246–1403**: `simulate_tick`, `settle_frontier_actor`, `settle_activity_frontier`, `interrupt_frontier_actor`, `schedule_frontier_actor`, `schedule_activity_frontier`, `_simulate_tick`, `advance`.
   - Upstream: Caerness simulation.advance_connection_registry; Ethosutra v3.lazy / engine.World scheduling.
   - Preserve/verify: One subday frontier, native day boundary, deterministic settlement ordering. Current specialist advance chain must forward settlement; no second clock or event executor.
-- **COMPOSE, L1404–1624**: `accounts`, `meal_view`, `market_filter`, `decide`, `collective_food_grants`, `collective_food_candidates`, `authorize_collective_food`, `revoke_collective_food`, `debit_food_possession`, `settle_food_possession`, `consume_inherited_food`, `consume_possession`, `consume_owned_stock`, `meal`, `family`, `finish_family`.
+- **COMPOSE, L1404–1624**: `accounts`, `meal_view`, `market_filter`, `decide`, `collective_food_grants`, `collective_food_candidates`, `authorize_collective_food`, `revoke_collective_food`, `debit_food_possession`, `settle_food_possession`, `consume_inherited_food`, `consume_possession`, `consume_owned_stock`, `meal`, `finish_family`.
   - Upstream: Caerness merchant/craft/competence possessions, household_life; Aevum; PopSim; Questless.
   - Preserve/verify: Keep physical stock/food authorization and native effects; avoid separate family/economic policy paths and count-specific selection.
-- **ADAPT, L1625–1731**: `action_receipt`, `register_action`, `complete_action`, `step`.
+- **ADAPT, L1625–1731**: `action_receipt`, `register_action`, `complete_action`. Synchronous admission and round-robin selection retired.
   - Upstream: Caerness decisions/apply_decision; Aevum; native activity effects.
   - Preserve/verify: External command receipts/idempotency must reflect actual effects; eliminate direct-action bypass of frontier where possible.
 - **ADAPT, L1732–2071**: `_later_layer_command`, `scheduler_summary`, `scheduler_cli`, `open_campaign`, `summary`, `main`, `selected_plan_step`, `perceived_state`, `selected_recipe_names`.

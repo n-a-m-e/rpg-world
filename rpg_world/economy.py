@@ -372,13 +372,13 @@ class WorkScheduler(Scheduler):
                     d['scores'][name]=self.score_action(ch,{'day':t//48,'hour':t%48//2},{'name':name,'action_type':'work','satisfies':{'hunger':23}})
                     d['selected']=best_scored_action(d['scores']);d['work']=plan
         return d
-    def job_action(self,c,action,a,d,*,advance_clock=True):
+    def job_action(self,c,action,a,d):
         _,verb,cid=d['selected'].split(':');board=self.board(c);contract=board.contracts[cid];cfg=self.cfg(c);em=cfg['employer'];raw=cfg['raw_good']
         ent,site=tuple(row(c,'select enterprise,site from work_sites where actor=?',(a,)));day=self.sim.current_day(c)
         assert d['location']==cfg['location']==actor_location(c,a)
         if verb=='start':
-            return start_work_job(self,c,action,a,d,board,contract,cid,em,ent,site,raw,day,advance_clock=advance_clock)
-        return fulfil_work_job(self,c,action,a,board,contract,cid,em,ent,day,advance_clock=advance_clock)
+            return start_work_job(self,c,action,a,d,board,contract,cid,em,ent,site,raw,day)
+        return fulfil_work_job(self,c,action,a,board,contract,cid,em,ent,day)
     def prepare_frontier(self,c):
         super().prepare_frontier(c);self.refresh(c)
     def advance(self,c,n,*,settle_actors=False):
@@ -653,7 +653,7 @@ def reconcile_work_lifecycle(runtime,c,board,day,em):
     return board
 
 
-def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day,*,advance_clock=True):
+def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day):
     """Native delivery, conserved wage settlement and persistent learning."""
     j=row(c,'select * from work_jobs where contract=?',(cid,));assert j['actor']==a and j['status']=='processing'
     order=j['order_id'];progress=metallurgy_progress(c,order)
@@ -665,12 +665,11 @@ def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day,*,advance_c
     runtime.sync_ledger(c,w,m,cid,'delivery_and_wage');runtime.save(c,board)
     assert runtime.accounts(c)[a]['cash']==before['cash']+contract.reward and native_stock_quantity(c,ent,2)==0
     c.execute("update work_jobs set status='fulfilled' where contract=?",(cid,))
-    if advance_clock:runtime.advance(c,1)
     pred=runtime.learn(c,action,a,'work:paid_shift')
     return {'status':'completed','contract':cid,'order':order,'wages_paid':contract.reward,'delivered':contract.qty,'before':before,'after':runtime.accounts(c)[a],'learning':pred}
 
 
-def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day,*,advance_clock=True):
+def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day):
     """Accept a funded contract and initiate native production using actual inputs."""
     assert runtime.eligible(c,a) and {k:v for k,v in d['work'].items() if k!='learned_work_preference'}==runtime.work_plan(c,a)
     w,m=runtime.projection(c);board.accept(w,cid,str(a));runtime.save(c,board)
@@ -682,7 +681,6 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day,*
     assert native_stock_quantity(c,ent,raw)==0 and native_stock_quantity(c,em,raw)==before-2
     c.execute("insert into work_jobs values(?,?,?,?,'processing')",(cid,a,order,action))
     runtime.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
-    if advance_clock:runtime.advance(c,1)
     return {'status':'in_progress','order':order,'contract':cid,'wages_paid':0}
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import collections
+from contextlib import nullcontext
 import json
 import subprocess
 import sys
@@ -97,18 +98,29 @@ def check_work(a):
         db=Path(tmp)/'trial.db';backup(a.base,db)
         with connect(db) as c:
             s.install_work(c);h=digest(c)
-            # Fail after real funding, acceptance and raw transfer but before craft start commits.
-            c.execute('begin immediate')
-            try:
-                with patch.object(s.craft,'process_order',side_effect=RuntimeError('injected native craft failure')):s.step(c,'work:0')
-                raise AssertionError('failure not reached')
-            except RuntimeError as e:assert str(e)=='injected native craft failure'
-            finally:c.rollback()
-            check('Failure rolls back funding, acceptance, input, order, action and time together',digest(c)==h)
-            c.execute('begin immediate');out=s.step(c,'work:0');trial=gameplay_digest(c);c.rollback()
-            check('Start including escrow rollback is exact',digest(c)==h)
-            c.execute('begin immediate');out2=s.step(c,'work:0');c.commit()
-            check('Start replay produces same receipt and gameplay state',out==out2 and gameplay_digest(c)==trial)
+            # Use the historical input, not the obsolete serial receipt identity.
+            start_actor=all_results[0]['actor'];start_choice=all_results[0]['selected']
+            assert start_choice=='work:start:C-0001' and start_actor==645
+            for phase in ('failure','rollback','commit'):
+                c.execute('begin immediate')
+                s.instruct(c,'fixture:start',start_actor,start_choice)
+                for other, in c.execute('select actor from sched_roster where actor!=? order by actor',(start_actor,)).fetchall():
+                    s.instruct(c,f'fixture:wait:{other}',other,'idle',1)
+                fault=patch.object(s.craft,'process_order',side_effect=RuntimeError('injected native craft failure')) if phase=='failure' else nullcontext()
+                try:
+                    with fault:s.simulate_tick(c)
+                    assert phase!='failure','failure not reached'
+                    receipt=s.action_receipt(c,val(c,"select consumed_action from sched_instructions where id='fixture:start'"))
+                    assert receipt and receipt['selected']==start_choice and receipt['outcome']['status']=='in_progress'
+                    if phase=='rollback':out=receipt;trial=gameplay_digest(c)
+                    else:
+                        check('Start replay produces same receipt and gameplay state',receipt==out and gameplay_digest(c)==trial)
+                        c.commit()
+                except RuntimeError as e:
+                    assert phase=='failure' and str(e)=='injected native craft failure'
+                finally:
+                    if c.in_transaction:c.rollback()
+                    if phase!='commit':check('Failure rolls back funding, acceptance, input, order, action and time together' if phase=='failure' else 'Start including escrow rollback is exact',digest(c)==h)
             check('No premature wages or output before native completion',s.accounts(c)[645]['cash']==0 and val(c,'select status from craft_production_orders where id=?',(out['outcome']['order'],))=='in_progress' and s.summary(c)['escrow']==4)
             b=s.board(c);w,m=s.projection(c)
             try:b.fulfil(w,'C-0001','142')
@@ -120,38 +132,71 @@ def check_work(a):
             pending=digest(c)
         check('Unfinished order and escrow survive restart',json.loads(subprocess.check_output([*cli,'--sources',a.sources,'--db',str(db),'verify'],text=True))['digest']==pending)
         with connect(db) as c:
-            c.execute('begin immediate');s.step(c,'work:1');c.commit()
-            # At day 3 output exists; inject failure after both delivery and wage native changes.
+            # Reach native craft review through ordinary world ticks, not a serial actor turn.
+            order=out['outcome']['order']
+            due=val(c,'select next_review_day from craft_production_orders where id=?',(order,))
+            c.execute('begin immediate')
+            while s.clock(c)<due*48:s.simulate_tick(c)
+            assert val(c,'select status from craft_production_orders where id=?',(order,))=='completed'
+            c.commit()
             h=digest(c);orig=s.sync_ledger
             def crash_after(*args,**kw):
-                orig(*args,**kw);raise RuntimeError('injected delivery failure')
-            c.execute('begin immediate')
-            try:
-                with patch.object(s,'sync_ledger',side_effect=crash_after):s.step(c,'work:2')
-                raise AssertionError('failure not reached')
-            except RuntimeError as e:assert str(e)=='injected delivery failure'
-            finally:c.rollback()
-            check('Output delivery and wage payment roll back together',digest(c)==h)
-            c.execute('begin immediate');result=s.step(c,'work:2');trial=gameplay_digest(c);c.rollback()
-            c.execute('begin immediate');out=s.step(c,'work:2');c.commit()
-            check('Fulfillment deterministic replay across midnight',result==out and trial==gameplay_digest(c))
-            check('First delivery agrees with canonical actual action',out==all_results[2])
+                orig(*args,**kw)
+                if args[3:5]==('C-0001','delivery_and_wage'):raise RuntimeError('injected delivery failure')
+            for phase in ('failure','rollback','commit'):
+                c.execute('begin immediate')
+                s.instruct(c,'fixture:deliver',start_actor,'work:deliver:C-0001',48)
+                fault=patch.object(s,'sync_ledger',side_effect=crash_after) if phase=='failure' else nullcontext()
+                try:
+                    with fault:
+                        for _ in range(48):
+                            s.simulate_tick(c)
+                            action=val(c,"select consumed_action from sched_instructions where id='fixture:deliver'")
+                            if action is not None:break
+                    assert phase!='failure','failure not reached'
+                    receipt=s.action_receipt(c,action)
+                    assert receipt and receipt['outcome']['status']=='completed'
+                    if phase=='rollback':result=receipt;trial=gameplay_digest(c)
+                    else:
+                        check('Fulfillment deterministic replay across native review',receipt==result and trial==gameplay_digest(c))
+                        c.commit()
+                except RuntimeError as e:
+                    assert phase=='failure' and str(e)=='injected delivery failure'
+                finally:
+                    if c.in_transaction:c.rollback()
+                    if phase!='commit':check('Output delivery and wage payment roll back together',digest(c)==h)
+            historical=all_results[2]
+            check('First delivery agrees with canonical actual contract and consequences',
+                  receipt['actor']==historical['actor'] and receipt['selected']==historical['selected'] and
+                  all(receipt['outcome'][k]==historical['outcome'][k] for k in ('status','contract','wages_paid','delivered')))
         # Accepted contract expires while worker is not scheduled: native craft finishes; reward refunds, output reclaimed.
         exp=Path(tmp)/'expire.db';backup(a.base,exp)
         with connect(exp) as c:
-            s.install_work(c);c.execute('begin immediate');s.step(c,'expiry-start');c.commit()
-            c.execute('begin immediate');s.advance(c,5*48);s.check(c);c.commit()
+            s.install_work(c);c.execute('begin immediate')
+            s.instruct(c,'fixture:start',start_actor,start_choice)
+            for other, in c.execute('select actor from sched_roster where actor!=? order by actor',(start_actor,)).fetchall():
+                s.instruct(c,f'fixture:wait:{other}',other,'idle',1)
+            s.simulate_tick(c);c.commit()
+            c.execute('begin immediate');s.instruct(c,'fixture:expiry',start_actor,'work:deliver:C-0001',kind='avoid')
+            deadline=s.board(c).contracts['C-0001'].deadline_tick*48
+            while s.clock(c)<deadline:s.simulate_tick(c)
+            s.check(c);c.commit()
             check('Accepted expired contract refunds reward and reclaims actual completed goods',s.summary(c)['escrow']==0 and val(c,"select status from work_jobs where contract='C-0001'")=='reclaimed' and s.accounts(c)[645]['cash']==0 and s.board(c).contracts['C-0001'].status==s.Status.EXPIRED)
         unaccepted=Path(tmp)/'open.db';backup(a.base,unaccepted)
         with connect(unaccepted) as c:
             s.install_work(c);c.execute('begin immediate');s.refresh(c);c.commit()
-            h=s.raw_available(c);c.execute('begin immediate');s.advance(c,5*48);s.check(c);c.commit()
+            h=s.raw_available(c);c.execute('begin immediate')
+            for actor, in c.execute('select actor from sched_roster order by actor').fetchall():
+                s.instruct(c,f'fixture:expiry:{actor}',actor,'work:start:C-0001',kind='avoid')
+            deadline=s.board(c).contracts['C-0001'].deadline_tick*48
+            while s.clock(c)<deadline:s.simulate_tick(c)
+            s.check(c);c.commit()
             check('Untaken expired contract refunds escrow without using inputs',s.summary(c)['escrow']==0 and s.raw_available(c)==h and val(c,'select count(*) from work_jobs')==0 and s.board(c).contracts['C-0001'].status==s.Status.EXPIRED)
         # Abrupt process termination with uncommitted start.
         crash=Path(tmp)/'crash.db';backup(a.base,crash)
         with connect(crash) as c:s.install_work(c);h=digest(c)
-        code="import os,sys;from rpg_world.economy import WorkScheduler;from rpg_world.state import connect;s=WorkScheduler(sys.argv[1]);c=connect(sys.argv[2]);c.execute('begin immediate');s.step(c,'crash');os._exit(77)"
-        proc=subprocess.run([sys.executable,'-c',code,a.sources,str(crash)])
+        code="import os,sys;from rpg_world.economy import WorkScheduler;from rpg_world.state import connect;s=WorkScheduler(sys.argv[1]);c=connect(sys.argv[2]);c.execute('begin immediate');s.instruct(c,'fixture:crash',int(sys.argv[3]),sys.argv[4]);[s.instruct(c,f'fixture:wait:{a}',a,'idle',1) for a, in c.execute('select actor from sched_roster where actor!=? order by actor',(int(sys.argv[3]),)).fetchall()];s.simulate_tick(c);assert c.execute(\"select 1 from work_jobs where status='processing' and actor=?\",(int(sys.argv[3]),)).fetchone();os._exit(77)"
+        proc=subprocess.run([sys.executable,'-c',code,a.sources,str(crash),str(start_actor),start_choice])
         with connect(crash) as c:check('Actual interrupted process recovers exact pre-transaction state',proc.returncode==77 and digest(c)==h);s.check(c)
     counts=collections.Counter(r['selected'].split(':')[0] for r in all_results)
     return {'parent_digest':parent,'final_digest':final,'tests':tests,'summary':summary,'counts':counts,'meals':len(meals),'wages':sum(r['outcome']['wages_paid'] for r in deliveries),'purchase_chains':sum(any(z['recipe']=='purchase' for z in m['outcome']['chain']) for m in meals),'seconds':round(time.perf_counter()-start,2),'results':all_results}
@@ -212,19 +257,32 @@ def check_story(a):
   with connect(db) as c:
    s.install_story(c);h=digest(c)
    check('Recognized hidden pattern alone produces no visible cue',not s.visible_cues(c,142))
-   c.execute('begin immediate')
-   try:
-    with patch.object(s,'packet',side_effect=RuntimeError('injected after native invitation')):s.step(c,'story:0')
-    raise AssertionError('Did not inject failure')
-   except RuntimeError as e:assert str(e)=='injected after native invitation'
-   finally:c.rollback()
-   check('Invitation, action, clock and derived index rollback together',digest(c)==h)
-   c.execute('begin immediate');r=s.step(c,'story:0');game=gameplay_digest(c);c.rollback()
-   check('Explicit rollback of actual invitation is exact',digest(c)==h and r['outcome']['status']=='invited')
-   c.execute('begin immediate');r2=s.step(c,'story:0');c.commit()
-   check('Actual invitation replay preserves receipt and gameplay state',r==r2 and gameplay_digest(c)==game)
+   actor=actions[0]['actor'];choice=actions[0]['selected'];assert choice.startswith('social:invite:')
+   original=s.packet
+   def fail_packet(db,action,owner,receipt):
+    if owner==actor and receipt['selected']==choice and receipt['outcome']['status']=='invited':
+     raise RuntimeError('injected after native invitation')
+    return original(db,action,owner,receipt)
+   for phase in ('failure','rollback','commit'):
+    c.execute('begin immediate');s.instruct(c,'fixture:invite',actor,choice)
+    for other, in c.execute('select actor from sched_roster where actor!=? order by actor',(actor,)).fetchall():
+     s.instruct(c,f'fixture:wait:{other}',other,'idle',1)
+    fault=patch.object(s,'packet',side_effect=fail_packet) if phase=='failure' else nullcontext()
+    try:
+     with fault:s.simulate_tick(c)
+     assert phase!='failure','Did not inject failure'
+     receipt=s.action_receipt(c,val(c,"select consumed_action from sched_instructions where id='fixture:invite'"))
+     assert receipt and receipt['outcome']['status']=='invited'
+     if phase=='rollback':r=receipt;game=gameplay_digest(c)
+     else:
+      check('Actual invitation replay preserves receipt and gameplay state',r==receipt and gameplay_digest(c)==game)
+      c.commit()
+    except RuntimeError as e:assert phase=='failure' and str(e)=='injected after native invitation'
+    finally:
+     if c.in_transaction:c.rollback()
+     if phase!='commit':check('Invitation, action, clock and derived index rollback together' if phase=='failure' else 'Explicit rollback of actual invitation is exact',digest(c)==h)
    first=digest(c)
-  crashcode='''import os,sys;from rpg_world.state import connect;from rpg_world.story import StoryScheduler;s=StoryScheduler(sys.argv[1]);c=connect(sys.argv[2]);c.execute("begin immediate");s.step(c,"crash");os._exit(77)'''
+  crashcode='''import os,sys;from rpg_world.state import connect;from rpg_world.story import StoryScheduler;s=StoryScheduler(sys.argv[1]);c=connect(sys.argv[2]);c.execute("begin immediate");s.simulate_tick(c);os._exit(77)'''
   run=subprocess.run([sys.executable,'-c',crashcode,a.sources,str(db)])
   with connect(db) as c:check('Process crash before commit recovers exact pending invitation and time',run.returncode==77 and digest(c)==first)
   # Isolated branch alters native relationship only for testing recognition lifecycle.
@@ -270,8 +328,9 @@ def check_story(a):
   cancel=Path(tmp)/'cancel.db';backup(a.db,cancel)
   with connect(cancel) as c:
    c.execute('begin immediate');other=val(c,'select id from locations where id!=(select current_location_id from actors where id=?) order by id limit 1',(item['target'],));c.execute('update actors set current_location_id=? where id=?',(other,item['target']));c.commit()
-   for k in range(40):
-    c.execute('begin immediate');s.step(c,f'cancel:{k}');c.commit()
+   due=max(item['response_due_day'],s.clock(c)//48+1)*48
+   while s.clock(c)<due:
+    c.execute('begin immediate');s.simulate_tick(c);c.commit()
     if val(c,'select status from interactions where id=?',(item['interaction'],))!='pending':break
    s.verify_full(c)
    check('Undeliverable local invitation cancels without fake refusal, belief or learning',val(c,'select status from interactions where id=?',(item['interaction'],))=='cancelled' and val(c,'select claim from story_contacts where interaction=?',(item['interaction'],)) is None and not row(c,'select 1 from story_appraisals where interaction=?',(item['interaction'],)))
@@ -338,22 +397,26 @@ def check_supply(a):
  with tempfile.TemporaryDirectory() as tmp:
   db=Path(tmp)/'branch.db';backup(a.base,db)
   with connect(db) as c:
-   s.install_supply(c);h=digest(c);c.execute('begin immediate');s.step(c,'renewal:0');c.commit()
+   s.install_supply(c);c.execute('begin immediate');s.simulate_tick(c);c.commit()
    check('New listing subscriptions have actual native future awareness and no premature cargo',val(c,'select count(*) from supply_listings')>=2 and not row(c,'select 1 from supply_orders') and all(r[0]>s.sim.current_day(c) for r in c.execute('select arrival_day from supply_listings')))
-   for k in range(1,100):
-    if s.sim.current_day(c)>=12:break
-    c.execute('begin immediate');s.step(c,f'renewal:{k}');c.commit()
+   while s.clock(c)<12*48:
+    c.execute('begin immediate');s.simulate_tick(c);c.commit()
    check('No order dispatched until awareness is received',s.sim.current_day(c)==12 and not row(c,'select 1 from supply_orders'))
    before=digest(c);stock=physical(c);cash=coin(c);c.execute('begin immediate');dispatch=s.merchant.dispatch_trade_contract
    def fail(*args,**kw):dispatch(*args,**kw);raise RuntimeError('injected after native dispatch')
    try:
-    with patch.object(s.merchant,'dispatch_trade_contract',fail):s.step(c,'dispatch-test')
+    with patch.object(s.merchant,'dispatch_trade_contract',fail):s.simulate_tick(c)
     raise AssertionError('fault did not run')
    except RuntimeError as e:assert str(e)=='injected after native dispatch'
    finally:c.rollback()
    check('Failed dispatch rolls back reserve, native order, source inventory, shipment and clock exactly',digest(c)==before)
-   c.execute('begin immediate');r=s.step(c,'dispatch-test');semantic=gameplay_digest(c);c.rollback();check('Explicit rollback restores exact pre-dispatch state',digest(c)==before)
-   c.execute('begin immediate');r2=s.step(c,'dispatch-test');c.commit();check('Dispatch replay restores same gameplay state and receipt',r==r2 and gameplay_digest(c)==semantic)
+   tick=s.clock(c)
+   c.execute('begin immediate');s.simulate_tick(c)
+   r=[v for v, in c.execute('select result from sched_actions where tick_before=? order by id',(tick,))]
+   semantic=gameplay_digest(c);c.rollback();check('Explicit rollback restores exact pre-dispatch state',digest(c)==before)
+   c.execute('begin immediate');s.simulate_tick(c)
+   r2=[v for v, in c.execute('select result from sched_actions where tick_before=? order by id',(tick,))]
+   c.commit();check('Dispatch replay restores same gameplay state and receipts',r==r2 and gameplay_digest(c)==semantic)
    order=row(c,'select * from supply_orders');sh=row(c,'select * from commercial_shipments where id=?',(order['shipment'],));pending=digest(c)
    check('Actual source removed, cargo in transit, reserve intact and no usable new raw grain',eq(physical(c),stock) and eq(coin(c),cash) and s.raw_available(c)==0 and sh['status']=='in_transit' and eq(s.cash(c,s.supply_cfg(c)['receiving']),order['cost']))
   # Restore the actual dispatched cargo in a new process. Native calendar, not a direct delivery call.
@@ -431,15 +494,26 @@ def check_news(a):
    s.install_news(c);h=digest(c)
    check('Install grants only origin actor access, no historical omniscience',val(c,'select count(*) from news_origins')==8 and val(c,'select count(*) from news_access')==8 and not row(c,'select 1 from news_access where holder!=source or hop>0'))
    original=s.interactions.create_interaction
-   def fail(*args,**kw):original(*args,**kw);raise RuntimeError('injected after native contact')
-   c.execute('begin immediate')
-   try:
-    with patch.object(s.interactions,'create_interaction',fail):s.step(c,'retry:0')
-    raise AssertionError('injection did not run')
-   except RuntimeError as exc:assert str(exc)=='injected after native contact'
-   finally:c.rollback()
-   check('Native contact creation failure rolls back receipt, interaction, belief and shared clock',digest(c)==h)
-   c.execute('begin immediate');r=s.step(c,'retry:0');c.commit()
+   actor=actions[0]['actor'];choice=actions[0]['selected'];assert choice.startswith('news:exchange:')
+   def fail(*args,**kw):
+    result=original(*args,**kw)
+    if args[1]==actor and kw.get('terms',{}).get('news_exchange'):raise RuntimeError('injected after native contact')
+    return result
+   for phase in ('failure','commit'):
+    c.execute('begin immediate');s.instruct(c,'fixture:news',actor,choice)
+    for other, in c.execute('select actor from sched_roster where actor!=? order by actor',(actor,)).fetchall():
+     s.instruct(c,f'fixture:wait:{other}',other,'idle',1)
+    fault=patch.object(s.interactions,'create_interaction',fail) if phase=='failure' else nullcontext()
+    try:
+     with fault:s.simulate_tick(c)
+     assert phase!='failure','injection did not run'
+     r=s.action_receipt(c,val(c,"select consumed_action from sched_instructions where id='fixture:news'"))
+     assert r
+     c.commit()
+    except RuntimeError as exc:assert phase=='failure' and str(exc)=='injected after native contact'
+    finally:
+     if c.in_transaction:c.rollback()
+     if phase=='failure':check('Native contact creation failure rolls back receipt, interaction, belief and shared clock',digest(c)==h)
    check('Successful retry creates exactly one pending actual interaction',r['selected'].startswith('news:exchange:') and val(c,'select count(*) from news_contacts')==1 and val(c,'select count(*) from news_access where hop>0')==0)
    before=digest(c);q=row(c,'select * from news_contacts')
   # Restore while pending in fresh process and resolve normally.
@@ -456,7 +530,8 @@ def check_news(a):
    c.execute('begin immediate')
    loc=val(c,'select current_location_id from actors where id=?',(q['target'],));other=val(c,'select min(id) from locations where id!=?',(loc,))
    c.execute('update actors set current_location_id=? where id=?',(other,q['target']))
-   s.advance(c,48-(s.clock(c)%48))
+   due=max(val(c,'select response_due_day from interactions where id=?',(q['interaction'],)),s.clock(c)//48+1)*48
+   while s.clock(c)<due:s.simulate_tick(c)
    check('Undeliverable contact cancels without native testimony or learning',val(c,'select status from interactions where id=?',(q['interaction'],))=='cancelled' and not row(c,'select 1 from news_access where interaction=?',(q['interaction'],)) and val(c,'select learning from news_contacts where interaction=?',(q['interaction'],)) is None)
    c.rollback();check('Cancellation counterfactual rolls back all changes',digest(c)==before)
  fresh=json.loads(subprocess.check_output([*cli,'--sources',a.sources,'--db',a.db,'verify'],text=True))

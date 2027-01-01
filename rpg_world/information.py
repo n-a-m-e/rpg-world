@@ -109,13 +109,12 @@ class NewsScheduler(_SupplyScheduler):
                 d['scores'][k]=score+(v['own_stance']+v['own_trust'])/20-12*v['prior_contacts']+bias
                 d['news_context']['candidates'][k]=v
         d['selected']=best_scored_action(d['scores']);return d
-    def news_action(self,c,action,a,d,*,advance_clock=True):
+    def news_action(self,c,action,a,d):
         b=int(d['selected'].split(':')[-1]);v=self.news_candidates(c,a).get(b)
         assert v and v==d['news_context']['candidates'][d['selected']]
         t=self.clock(c);day=t//48
         i=self.interactions.create_interaction(c,a,b,'conversation',day,urgency=2,stakes=1,terms={'purpose':'voluntary exchange of shareable local paid-work experiences','news_exchange':True},rationale='Own contact relationship and desire to exchange local news',response_due_day=day+1)
         c.execute('insert into news_contacts(interaction,action,actor,target,invitation_tick) values(?,?,?,?,?)',(i,action,a,b,t))
-        if advance_clock:self.advance(c,1)
         return {'status':'invited','interaction':i,'target':b,'due_day':day+1,'duration':1,'physical_meeting':False}
     def advance(self,c,n,*,settle_actors=False):
         if not self.installed_news(c):return super().advance(c,n,settle_actors=settle_actors)

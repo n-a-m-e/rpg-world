@@ -1304,7 +1304,7 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertIsNone(work.meal_view(c,645,accounts))
             self.assertEqual(digest(c),before)
 
-    def test_specialist_dispatch_persists_receipt_and_replans_at_midnight(self):
+    def test_specialist_dispatch_persists_receipts_across_midnight(self):
         # Test scheduler routing, not the native specialist handlers.
         for selected, method, status in (
             ('work:start:C-0001', 'job_action', 'in_progress'),
@@ -1318,19 +1318,20 @@ class SchedulerMigrationTest(unittest.TestCase):
             with self.subTest(selected=selected), sqlite3.connect(':memory:') as c:
                 c.row_factory = sqlite3.Row
                 c.executescript(runtime.SCHEMA + """
-                    create table actors(id integer primary key,status text,current_location_id integer);
-                    insert into actors values(142,'active',5),(645,'active',5);
+                    create table cohorts(id integer primary key);
+                    create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
+                    insert into actors values(142,'character','active',5),(645,'character','active',5);
                     create table explore_clock(tick integer);
                     insert into explore_clock values(40);
-                    create table explore_minds(actor integer,payload text);
-                    insert into explore_minds values(645,'{"needs":{}}');
+                    create table explore_minds(actor integer primary key,payload text);
+                    insert into explore_minds values(142,'{"needs":{}}'),(645,'{"needs":{}}');
                     insert into sched_roster values(142,40),(645,40);
-                    insert into sched_config values(1,645,'fixture');
+                    insert into sched_config values(1,'fixture');
                 """)
                 scheduler = runtime.Scheduler.__new__(runtime.Scheduler)
                 scheduler.sim = Mock()
                 scheduler.sim.current_day.side_effect = lambda db: scheduler.clock(db)//48
-                scheduler.decide = lambda db, actor: {'selected': selected, 'scores': {selected: 1, 'idle': -100}}
+                scheduler.decide = lambda db, actor: {'selected': selected, 'scores': {selected: 1, 'idle': -100}} if actor==645 else {'selected':'idle','scores':{'idle':0}}
                 scheduler.check = Mock()
                 def advance(db, n, *, settle_actors=False):
                     db.execute('update explore_clock set tick=tick+?', (n,))
@@ -1338,29 +1339,41 @@ class SchedulerMigrationTest(unittest.TestCase):
                     if settle_actors:scheduler.settle_activity_frontier(db,scheduler.clock(db))
                 scheduler.advance = advance
 
-                def handle(db, action, actor, decision, *, advance_clock):
-                    self.assertFalse(advance_clock)
-                    self.assertEqual(scheduler.clock(db),41)
+                def handle(db, action, actor, decision):
+                    self.assertEqual(scheduler.clock(db),int(action.split(':')[1])+1)
                     return {'status': status, 'duration': 1}
                 handler = Mock(side_effect=handle)
                 setattr(scheduler, method, handler)
-                receipt = scheduler.step(c, 'specialist:0')
-                self.assertEqual(receipt['outcome']['status'], status)
-                self.assertEqual(receipt['tick_after'], 41)
-                self.assertEqual(val(c, 'select next_actor from sched_config'), 142)
-                handler.assert_called_once_with(c, 'specialist:0', 645,
-                    {'selected': selected, 'scores': {selected: 1, 'idle': -100}}, advance_clock=False)
-                self.assertEqual(tuple(c.execute("select started_tick,due_tick,finished_tick,status from sched_activities where action='specialist:0'").fetchone()),(40,41,41,'completed'))
-                before = digest(c)
-                self.assertEqual(scheduler.step(c, 'specialist:0'), receipt)
-                self.assertEqual(digest(c), before)
-                handler.assert_called_once()
+                c.execute('savepoint dispatch')
+                opening=digest(c)
+                def run():
+                    scheduler.simulate_tick(c)
+                    receipt=scheduler.action_receipt(c,'frontier:40:645')
+                    self.assertEqual(receipt['outcome']['status'],status)
+                    self.assertEqual(receipt['tick_after'],41)
+                    self.assertEqual(scheduler.action_receipt(c,'frontier:40:142')['selected'],'idle')
+                    handler.assert_called_once_with(c,'frontier:40:645',645,
+                        {'selected':selected,'scores':{selected:1,'idle':-100}})
+                    self.assertEqual(tuple(c.execute("select started_tick,due_tick,finished_tick,status from sched_activities where action='frontier:40:645'").fetchone()),(40,41,41,'completed'))
+                    before=digest(c)
+                    self.assertEqual(scheduler.action_receipt(c,'frontier:40:645'),receipt)
+                    self.assertEqual(digest(c),before)
+                    handler.reset_mock()
+                    return receipt,before
+                first=run()
+                c.execute('rollback to dispatch')
+                self.assertEqual(digest(c),opening)
+                self.assertEqual(run(),first)
+                c.execute('release dispatch')
                 c.execute('update explore_clock set tick=47')
                 c.execute('update sched_roster set observed_tick=47')
-                next_receipt = scheduler.step(c, 'specialist:midnight', 645)
-                self.assertEqual(next_receipt['outcome']['status'], 'replan_next_day')
-                self.assertEqual(next_receipt['tick_after'], 48)
-                handler.assert_called_once()
+                scheduler.simulate_tick(c)
+                next_receipt=scheduler.action_receipt(c,'frontier:47:645')
+                self.assertEqual(next_receipt['outcome']['status'],status)
+                self.assertEqual(next_receipt['tick_after'],48)
+                self.assertEqual(scheduler.action_receipt(c,'frontier:47:142')['tick_after'],48)
+                handler.assert_called_once_with(c,'frontier:47:645',645,
+                    {'selected':selected,'scores':{selected:1,'idle':-100}})
 
     def test_family_dispatch_reuses_completion_and_preserves_clock_ownership(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
@@ -1382,43 +1395,42 @@ class SchedulerMigrationTest(unittest.TestCase):
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+"""
-                create table actors(id integer primary key,name text,status text,current_location_id integer);
-                insert into actors values(1,'one','active',5),(2,'kin','active',5);
+                create table cohorts(id integer primary key);
+                create table actors(id integer primary key,name text,actor_type text,status text,current_location_id integer);
+                insert into actors values(1,'one','character','active',5),(2,'kin','character','active',5);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
                 create table explore_minds(actor integer primary key,payload text);
                 insert into explore_minds values(1,'{"needs":{"family_responsibility":80}}');
                 insert into sched_roster values(1,40);
-                insert into sched_config values(1,1,'fixture');
+                insert into sched_config values(1,'fixture');
             """)
             c.execute('savepoint family')
             opening=digest(c)
-            actual=scheduler.step(c,'sync',1)
-            self.assertEqual(actual['outcome'],{'status':'completed','duration':2})
-            self.assertEqual(actual['needs']['family_responsibility'],42)
-            self.assertEqual(actual['tick_after'],42)
-            scheduler.finish_family.assert_called_once_with(c,'sync',1,[2],2)
-            self.assertEqual(tuple(c.execute("select started_tick,due_tick,finished_tick,status from sched_activities").fetchone()),(40,42,42,'completed'))
-            committed=digest(c)
-            self.assertEqual(scheduler.step(c,'sync',1),actual)
-            self.assertEqual(digest(c),committed)
+            def run():
+                scheduler.simulate_tick(c)
+                self.assertEqual(actor_mind(c,1)['needs']['family_responsibility'],81)
+                scheduler.finish_family.assert_not_called()
+                scheduler.simulate_tick(c)
+                actual=scheduler.action_receipt(c,'frontier:40:1')
+                self.assertEqual(actual['outcome'],{'status':'completed','duration':2})
+                self.assertEqual(actual['needs']['family_responsibility'],42)
+                self.assertEqual(actual['tick_after'],42)
+                scheduler.finish_family.assert_called_once_with(c,'frontier:40:1',1,[2],2)
+                self.assertEqual(tuple(c.execute("select started_tick,due_tick,finished_tick,status from sched_activities").fetchone()),(40,42,42,'completed'))
+                committed=digest(c)
+                self.assertEqual(scheduler.action_receipt(c,'frontier:40:1'),actual)
+                self.assertEqual(digest(c),committed)
+                scheduler.finish_family.reset_mock()
+                return actual,committed
+            first=run()
             c.execute('rollback to family')
             self.assertEqual(digest(c),opening)
-            scheduler.finish_family.reset_mock()
-            scheduler.schedule_frontier_actor(c,40,1,False)
-            scheduler.advance(c,1,settle_actors=True)
-            self.assertEqual(actor_mind(c,1)['needs']['family_responsibility'],81)
-            scheduler.finish_family.assert_not_called()
-            scheduler.advance(c,1,settle_actors=True)
-            reference=scheduler.action_receipt(c,'frontier:40:1')
-            self.assertEqual({k:v for k,v in actual.items() if k!='id'},{k:v for k,v in reference.items() if k!='id'})
-            scheduler.finish_family.assert_called_once_with(c,'frontier:40:1',1,[2],2)
+            self.assertEqual(run(),first)
             c.execute('rollback to family')
-            scheduler.finish_family.reset_mock()
-            scheduler.schedule_frontier_actor(c,40,1,False)
-            scheduler.advance(c,1,settle_actors=True)
+            scheduler.simulate_tick(c)
             scheduler.partners=lambda *args:[]
-            scheduler.advance(c,1,settle_actors=True)
+            scheduler.simulate_tick(c)
             self.assertEqual(scheduler.action_receipt(c,'frontier:40:1')['outcome']['status'],'invalidated')
             self.assertEqual(actor_mind(c,1)['needs']['family_responsibility'],82)
             scheduler.finish_family.assert_not_called()
@@ -2370,7 +2382,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'idle':-100}}
         with sqlite3.connect(':memory:') as c:
-            c.executescript(runtime.SCHEMA+"create table actors(id integer primary key,actor_type text,status text);insert into actors values(142,'character','active'),(645,'character','active');create table explore_clock(tick integer);insert into explore_clock values(40);insert into sched_roster values(645,40);insert into sched_roster values(142,40);insert into sched_config values(1,645,'fixture');")
+            c.executescript(runtime.SCHEMA+"create table actors(id integer primary key,actor_type text,status text);insert into actors values(142,'character','active'),(645,'character','active');create table explore_clock(tick integer);insert into explore_clock values(40);insert into sched_roster values(645,40);insert into sched_roster values(142,40);insert into sched_config values(1,'fixture');")
             scheduler.instruct(c,'one',645,'idle',5)
             scheduler.instruct(c,'two',142,'idle',1)
             before=digest(c)
@@ -2537,7 +2549,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table explore_minds(actor integer primary key,payload text);
                 insert into explore_minds values(1,'{"needs":{"fatigue":20}}'),(2,'{"needs":{"fatigue":20}}');
                 insert into sched_roster values(2,16),(1,16);
-                insert into sched_config values(1,1,'fixture');
+                insert into sched_config values(1,'fixture');
             """)
             before=digest(c)
             def run():
@@ -2554,14 +2566,10 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('rollback to replay')
             self.assertEqual(digest(c),before)
             run();self.assertEqual(digest(c),first)
-            expected={a:actor_mind(c,a) for a in (1,2)}
-            c.execute('rollback to replay')
-            # The isolated caller uses exactly the same pinned duration and
-            # per-frontier physiology, not its old four-tick sleep override.
-            receipt=scheduler.step(c,'isolated-sleep',1)
+            receipt=scheduler.action_receipt(c,'frontier:16:1')
             self.assertEqual((receipt['tick_after'],receipt['outcome']['duration']),(32,16))
-            self.assertEqual({a:actor_mind(c,a) for a in (1,2)},expected)
             self.assertEqual(tuple(c.execute("select started_tick,due_tick,finished_tick from sched_activities where actor=1").fetchone()),(16,32,32))
+            self.assertEqual(digest(c),first)
             c.execute('release replay')
 
     def test_concurrent_meal_instruction_revalidates_and_replays(self):
@@ -2593,7 +2601,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                     create table explore_minds(actor integer primary key,payload text);
                     insert into explore_minds values(1,'{"needs":{"fatigue":20}}'),(2,'{"needs":{"fatigue":20}}');
                     insert into sched_roster values(1,16),(2,16);
-                    insert into sched_config values(1,1,'fixture');
+                    insert into sched_config values(1,'fixture');
                 """)
                 scheduler.instruct(c,'meal-request',1,'meal')
                 before=digest(c)
@@ -2611,7 +2619,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                         'frontier:16:1' if scenario=='feasible' else None)
                     if scenario=='feasible':
                         scheduler.meal.assert_called_once()
-                        self.assertFalse(scheduler.meal.call_args.kwargs['advance_clock'])
+                        self.assertEqual(scheduler.meal.call_args.kwargs,{})
                         self.assertEqual(first['outcome']['food_consumed'],1)
                     else:scheduler.meal.assert_not_called()
                     self.assertEqual([actor_mind(c,a)['needs']['fatigue'] for a in (1,2)],[20.5,20.5])
@@ -2834,7 +2842,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
                 insert into sched_roster values(1,40);
-                insert into sched_config values(1,1,'fixture');
+                insert into sched_config values(1,'fixture');
             """)
             scheduler.instruct(c,'rest',1,'sleep',10,priority=999)
             scheduler.decide=lambda c,a:{'selected':'sleep','scores':{'sleep':10,'meal':1,'idle':-100},'needs':{'hunger':100}}
@@ -2894,7 +2902,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table explore_minds(actor integer,payload text);
                 insert into explore_minds values(645,'{"needs":{}}'),(142,'{"needs":{}}');
                 insert into sched_roster values(645,40),(142,40);
-                insert into sched_config values(1,645,'fixture');
+                insert into sched_config values(1,'fixture');
             """)
             before=digest(c)
             c.execute('SAVEPOINT replay')
@@ -2937,12 +2945,12 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute('insert into sched_actions values(?,?,?,?,?)',
                       ('done', 645, 40, dump({'dc': 12}), dump(receipt)))
             before = digest(c)
-            self.assertEqual(scheduler.step(c, 'done'), receipt)
-            self.assertEqual(scheduler.step(c, 'done', 645, 12), receipt)
+            self.assertEqual(scheduler.action_receipt(c, 'done'), receipt)
+            self.assertEqual(scheduler.action_receipt(c, 'done', 645, 12), receipt)
             with self.assertRaisesRegex(ValueError, 'conflicting duplicate actor'):
-                scheduler.step(c, 'done', 142)
+                scheduler.action_receipt(c, 'done', 142)
             with self.assertRaisesRegex(ValueError, 'conflicting duplicate DC'):
-                scheduler.step(c, 'done', 645, 13)
+                scheduler.action_receipt(c, 'done', 645, 13)
             self.assertEqual(digest(c), before)
 
     def test_pending_objectives_require_own_accepted_belief(self):

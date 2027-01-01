@@ -162,7 +162,7 @@ jobs:
                   create table explore_minds(actor integer,payload text);
                   insert into explore_minds values(645,'{"needs":{}}'),(142,'{"needs":{}}');
                   insert into sched_roster values(645,40),(142,40);
-                  insert into sched_config values(1,645,'fixture');
+                  insert into sched_config values(1,'fixture');
               """)
               scheduler=Scheduler.__new__(Scheduler)
               scheduler.sim=SimpleNamespace(current_day=lambda db:scheduler.clock(db)//48)
