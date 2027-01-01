@@ -105,7 +105,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| G01 | Permanent identity allocation and reservation | pending | — |
+| G01 | Permanent identity allocation and reservation | in progress | Existing permanent identity allocator returns the actual reserved UID interval to initial cohort creation and demographic births; removed independent newborn UID prediction. Native birth integration remains outstanding; qualification deferred. |
 | G02 | Complete background identity coverage | in progress | Universal inventory now includes existing unlinked singleton native latent provider, consistent with authoritative handle verification; autonomous execution and reservoir overlap reconciliation remain pending. Qualification deferred. |
 | G03 | Human population participation | pending | — |
 | G04 | Animal population participation | pending | — |

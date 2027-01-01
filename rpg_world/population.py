@@ -934,8 +934,8 @@ def create_group(c, name, location, model, population, *, cadence_ticks, birth_p
     c.execute("""insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
         values(?,?,?,?,?,?)""",(cohort,model,cadence_ticks,tick+cadence_ticks,birth_ppm,death_ppm))
     initial=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(model,)))
-    allocate_group_identities(c,cohort,population)
-    store_identified_group_execution(c,cohort,[([(1,population)],{'needs':initial})],tick)
+    members=allocate_group_identities(c,cohort,population)
+    store_identified_group_execution(c,cohort,[(members,{'needs':initial})],tick)
     return cohort
 
 
@@ -948,7 +948,7 @@ def allocate_group_identities(c,cohort,count):
     """
     if not c.in_transaction or type(count) is not int or count<0:
         raise ValueError('Identity allocation requires a transaction and nonnegative count')
-    if not count:return
+    if not count:return []
     if not row(c,"select 1 from sqlite_master where name='actors' and type='table' and upper(sql) like '%AUTOINCREMENT%'"):
         raise ValueError('Native actor reservation requires the Caerness AUTOINCREMENT allocator')
     c.execute('savepoint allocate_group_identities')
@@ -968,6 +968,7 @@ def allocate_group_identities(c,cohort,count):
         c.execute('release allocate_group_identities')
         raise
     c.execute('release allocate_group_identities')
+    return [(first,first+count-1)]
 
 
 def verify_group_actor_reservations(c):
@@ -994,7 +995,7 @@ def reconcile_group_identities(c,cohort,births,deaths,*,victims=None):
             mark_actor_deceased(c,actor,reason='ecological population mortality')
     reconcile_group_deaths(c,val(c,'select current_day from world_state where id=1'),
         victims=[(cohort,uid,actor) for uid,actor in victims],adjust_census=False)
-    allocate_group_identities(c,cohort,births)
+    return allocate_group_identities(c,cohort,births)
 
 
 def verify_group_identities(c,cohort):
@@ -1058,7 +1059,6 @@ def advance_groups(c,tick):
         victims=c.execute("select uid,actor from sched_group_identities where cohort=? and retired=0 order by uid limit ?",(cohort,deaths)).fetchall()
         subsets=None
         if schema_installed(c,'sched_group_execution_membership'):
-            newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
             identified,identity_tick=load_identified_group_execution(c,cohort)
             if identified and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
             subsets=[]
@@ -1068,10 +1068,10 @@ def advance_groups(c,tick):
                     if any(a<=uid<=b for a,b in intervals):
                         intervals=extract_identity_interval_member(intervals,uid)
                 if intervals:subsets.append((intervals,state))
-            if births:
-                first=1+val(c,'select coalesce(max(uid),0) from sched_group_identities where cohort=?',(cohort,))
-                subsets.append(([(first,first+births-1)],{'needs':newborn}))
-        reconcile_group_identities(c,cohort,births,deaths,victims=victims)
+        newborn_members=reconcile_group_identities(c,cohort,births,deaths,victims=victims)
+        if subsets is not None and newborn_members:
+            newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
+            subsets.append((newborn_members,{'needs':newborn}))
         after=view['population_estimate']+births-deaths
         if n+births-deaths==0:bc=dc=0
         c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
