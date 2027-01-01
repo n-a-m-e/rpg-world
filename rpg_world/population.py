@@ -1271,8 +1271,8 @@ def verify_execution_handles(c,participants,*,owners=None):
             for p in participants if p.representation=='actor'}
     latent={p.handle:(p.origin,p.partition,p.intervals[0][0])
             for p in participants if p.representation=='latent'}
+    verify_native_identity_links(c)
     if actors:
-        verify_native_identity_links(c)
         for origin,partition,intervals,actor in (execution_participants(c) if owners is None else owners):
             if actor is not None and actors.get(actor)==(origin,partition,intervals[0][0]):del actors[actor]
     if latent:
