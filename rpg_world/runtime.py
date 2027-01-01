@@ -1662,7 +1662,12 @@ class Scheduler(Loop,InstructionOperations):
     def select_activity(self,c,target,tick,decision,*,receipts=None):
         """Apply the same instruction and priority policy to every participant."""
         allowed,request=instruction_selection(c,target,tick,decision['scores'],subset_receipts=receipts)
-        return choose_frontier_activity(decision,allowed,request)
+        selected,request,urgent=choose_frontier_activity(decision,allowed,request)
+        if not supported_frontier_activity(selected):raise ValueError(f'No action handler for {selected}')
+        decision['selected']=selected
+        if urgent:decision['interruption']='urgent feasible food action'
+        elif request:decision['instruction']=request[0]
+        return selected,request,urgent
 
     def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold,*,capture_basic_decision=False):
         """Use the common activity scoring and instruction selection for a subset."""
@@ -1677,10 +1682,10 @@ class Scheduler(Loop,InstructionOperations):
         if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
         decision=capability_decision(c,None,dict(needs=needs,scores=self.score_activity_candidates(c,mind,actions,threshold,memory=read_memory_snapshot(self,prior))),model=model)
         scores=decision['scores']
-        instruction=None;mode=None
-        kind,request,urgent=self.select_activity(c,{'cohort':cohort},tick,decision,
+        kind,request,_=self.select_activity(c,{'cohort':cohort},tick,decision,
             receipts=completed_subset_instructions(state))
-        if request is not None:instruction,kind,mode=request
+        instruction=decision.get('instruction')
+        mode=request[2] if request is not None else None
         if kind=='idle' and instruction is None:
             if not capture_basic_decision:return state
             if row(c,"select 1 from sched_biology where id='native/unknown'"):
@@ -1689,15 +1694,15 @@ class Scheduler(Loop,InstructionOperations):
                 return dict(state,reconsider_due_tick=idle_reconsider_deadline(tick,wait))
         duration=self.frontier_duration(kind,{},lambda activity:self.waking_duration(c,None,activity,mind=mind,scale=scale))
         location=val(c,'select location_id from cohorts where id=?',(cohort,))
-        decision=None
+        opening=None
         if capture_basic_decision and basic_frontier_activity(kind):
             # Admission proves no external candidate provider can contribute.
             # Identical opening facts are recorded by the native singleton path.
-            decision=frontier_decision_record(None,tick,location,needs,sha(dump(mind)),kind,scores)
-            decision['dc']=12
-            if urgent:decision['interruption']='urgent feasible food action'
+            opening=frontier_decision_record(None,tick,location,needs,sha(dump(mind)),kind,scores)
+            opening['dc']=12
+            if 'interruption' in decision:opening['interruption']=decision['interruption']
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode,
-            start_location=location,decision=decision))
+            start_location=location,decision=opening))
 
     def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
         """Native actor adapter for non-basic activity settlement."""
@@ -2466,13 +2471,8 @@ class Scheduler(Loop,InstructionOperations):
             self.instruct(c,f'step:{action}',actor,choice,1)
             d['requested_choice']=choice
         if 'scores' in d:
-            selected,request,urgent=self.select_activity(c,actor,tick,d)
-            if urgent:d['interruption']='urgent feasible food action'
-            elif request:
-                id,selected,kind=request
-                d['instruction']=id
-            d['selected']=selected
-        if not supported_frontier_activity(selected):raise ValueError(f'No action handler for {selected}')
+            selected,_,_=self.select_activity(c,actor,tick,d)
+        elif not supported_frontier_activity(selected):raise ValueError(f'No action handler for {selected}')
         if defer_idle and selected=='idle' and not d.get('instruction'):return actor,d,tick,selected
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
         return actor,d,tick,selected

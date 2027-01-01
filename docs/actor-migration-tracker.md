@@ -57,7 +57,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| D01 | Universal activity selection | in progress | b251c1d: shared highest-score selection; candidate generation and execution remain distinct; qualification deferred. |
+| D01 | Universal activity selection | in progress | b251c1d: shared highest-score selection; candidate generation and execution remain distinct; qualification deferred. Shared select_activity now owns handler admission, selected action, instruction attribution and urgent interruption metadata for both counted and native registration. Qualification deferred. |
 | D02 | Activity participation | pending | — |
 | D03 | Activity start and opening context | pending | — |
 | D04 | Activity duration | in progress | Existing waking_duration now applies sleep scaling for native and counted minds; frontier_duration and pinned resolver retained. Qualification deferred. |
