@@ -1706,7 +1706,7 @@ class Scheduler(Loop,InstructionOperations):
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode,
             start_location=location,decision=opening))
 
-    def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
+    def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration,*,advance_clock=False):
         """Native actor adapter for non-basic activity settlement."""
         if kind not in fresh['scores']:
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
@@ -1723,7 +1723,7 @@ class Scheduler(Loop,InstructionOperations):
                 self.reward_need(c,actor,'training_drive',40,'train',1)
         elif kind.startswith('survey:'):
             plan=fresh['surveys'][kind]
-            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=False)
+            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=advance_clock)
             if outcome['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
         elif kind=='meal':
             if not same_meal_intention(d,fresh):
@@ -2515,13 +2515,8 @@ class Scheduler(Loop,InstructionOperations):
             plan=d['surveys'][selected]
             out=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=dc,target=plan['room'],defer=True)
             if out['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
-        elif selected.startswith('work:'):out=self.job_action(c,action,actor,d)
-        elif selected.startswith('social:'):out=self.social_action(c,action,actor,d)
-        elif selected.startswith('news:exchange:'):out=self.news_action(c,action,actor,d)
-        elif selected=='market:bid':out=self.market_bid(c,action,actor,d)
-        elif selected=='market:delivery':out=self.food_delivery(c,action,actor,d)
-        elif selected=='aid:collect':out=self.aid_action(c,action,actor,d)
-        elif selected=='meal':out=self.meal(c,action,actor,d)
+        elif selected.startswith(('work:','social:','news:exchange:')) or selected in ('market:bid','market:delivery','aid:collect','meal'):
+            out=self.complete_actor_activity(c,action,actor,selected,d,d,length,advance_clock=True)
         elif selected.startswith('eat-stock:'):
             self.advance(c,1);out=self.consume_owned_stock(c,action,actor,int(selected.split(':',1)[1]),1)
         elif selected=='family':out=self.family(c,action,actor,d)
