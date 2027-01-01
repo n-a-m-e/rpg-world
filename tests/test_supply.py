@@ -21,7 +21,7 @@ import contextlib
 import io
 from types import SimpleNamespace
 from unittest.mock import patch
-from rpg_world import information
+from rpg_world import information,supply
 from rpg_world.supply import RegionalSupplyOperations
 from rpg_world.state import connect, val
 
@@ -634,10 +634,11 @@ class SharedFrontierForwardingTest(unittest.TestCase):
                     scheduler.installed_news = lambda db: False
                     scheduler.supply_installed = lambda db: True
                     collected = []
-                    scheduler.collect_supply = collected.append
-                    with patch.object(StoryScheduler, 'advance', autospec=True) as parent:
+                    with patch.object(StoryScheduler, 'advance', autospec=True) as parent, patch.object(
+                            supply, 'reconcile_supply_shipments', side_effect=lambda runtime,db:collected.append(db)) as collect:
                         scheduler.advance(c, 1, sleep_actor=3, skip_actor=5, settle_actors=settle)
                         parent.assert_called_once_with(scheduler, c, 1, 3, 5, settle_actors=settle)
+                        collect.assert_called_once_with(scheduler,c)
                     self.assertEqual(collected, [c])
 
 

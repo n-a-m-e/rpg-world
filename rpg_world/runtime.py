@@ -1736,7 +1736,15 @@ class Scheduler(Loop,InstructionOperations):
             kin=self.partners(c,actor)
             if not kin:outcome={'status':'invalidated','reason':'kin no longer colocated'}
             else:
-                self.reward_need(c,actor,'family_responsibility',40,'family_duty',(duration)/2)
+                if advance_clock:
+                    # Preserve the pinned synchronous resolver's physiology until
+                    # its equivalence to concurrent settlement is qualified.
+                    tick=self.clock(c);ch=actor_mind(c,actor);ch['name']=val(c,'select name from actors where id=?',(actor,))
+                    from .characters import resolve_family_activity
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        _,duration=resolve_family_activity(self.resolve_action,self.recent,ch,tick//48,tick)
+                    persist_actor_mind(c,actor,ch);self.advance(c,duration,skip_actor=actor)
+                else:self.reward_need(c,actor,'family_responsibility',40,'family_duty',duration/2)
                 outcome=self.finish_family(c,action,actor,kin,duration)
         elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=advance_clock)
         elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=advance_clock)
@@ -2434,16 +2442,6 @@ class Scheduler(Loop,InstructionOperations):
         write_action_economy_journal(c,action,ledger)
         prediction=self.learn(c,action,actor,'meal:prepared')
         return dict(status='completed',chain=line,before=before,after=self.accounts(c),coin_conserved=True,food_consumed=1,learning=prediction)
-    def family(self,c,action,actor,decision):
-        kin=self.partners(c,actor)
-        if not kin:return dict(status='invalidated',reason='kin no longer colocated')
-        tick=self.clock(c);ch=actor_mind(c,actor);ch['name']=val(c,'select name from actors where id=?',(actor,))
-        from .characters import resolve_family_activity
-        with contextlib.redirect_stdout(io.StringIO()):
-            outcome,n=resolve_family_activity(self.resolve_action,self.recent,ch,tick//48,tick)
-        persist_actor_mind(c,actor,ch);self.advance(c,n,skip_actor=actor)
-        return self.finish_family(c,action,actor,kin,n)
-
     def finish_family(self,c,action,actor,kin,n):
         loc=actor_location(c,actor);tick=self.clock(c)
         for target in kin:
@@ -2469,7 +2467,7 @@ class Scheduler(Loop,InstructionOperations):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         if actor is None:actor=val(c,'select min(actor) from sched_roster')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
-        d=capability_decision(c,actor,self.decide(c,actor));d['dc']=dc;tick=self.clock(c);selected=d['selected']
+        d=capability_decision(c,actor,self.decide(c,actor));d['dc']=dc;tick=self.clock(c)
         if choice is not None:
             if choice not in d['scores']:raise ValueError('Action is not currently eligible')
             if not supported_frontier_activity(choice):raise ValueError(f'No action handler for {choice}')
@@ -2477,9 +2475,7 @@ class Scheduler(Loop,InstructionOperations):
             # one-tick request, subject to the same conflict rules as any actor.
             self.instruct(c,f'step:{action}',actor,choice,1)
             d['requested_choice']=choice
-        if 'scores' in d:
-            selected,_,_=self.select_activity(c,actor,tick,d)
-        elif not supported_frontier_activity(selected):raise ValueError(f'No action handler for {selected}')
+        selected,_,_=self.select_activity(c,actor,tick,d)
         if defer_idle and selected=='idle' and not d.get('instruction'):return actor,d,tick,selected
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
         return actor,d,tick,selected
@@ -2508,9 +2504,8 @@ class Scheduler(Loop,InstructionOperations):
         if tick%48+length>=48 and selected!='sleep':
             self.advance(c,48-tick%48)
             out={'status':'replan_next_day','reason':'activity would cross day boundary'}
-        elif selected.startswith(('verify:','survey:','work:','social:','news:exchange:','eat-stock:')) or selected in ('market:bid','market:delivery','aid:collect','meal','travel:cancel'):
+        elif selected.startswith(('verify:','survey:','work:','social:','news:exchange:','eat-stock:')) or selected in ('market:bid','market:delivery','aid:collect','meal','travel:cancel','family'):
             out=self.complete_actor_activity(c,action,actor,selected,d,d,length,advance_clock=True)
-        elif selected=='family':out=self.family(c,action,actor,d)
         elif selected in ('sleep','idle'):
             duration=4 if selected=='sleep' else 1
             self.advance(c,duration,**({'sleep_actor':actor} if selected=='sleep' else {}))
