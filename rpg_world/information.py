@@ -180,9 +180,6 @@ class NewsScheduler(_SupplyScheduler):
         self.origins(c);super().prepare_frontier(c)
     def close_frontier(self,c):
         self.origins(c);super().close_frontier(c)
-    def step(self,c,action,actor=None,dc=12,*,choice=None):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
-        self.origins(c);out=super().step(c,action,actor,dc,choice=choice);self.origins(c);self.check(c);return out
     def check(self,c):
         super().check(c)
         if not self.installed_news(c):return

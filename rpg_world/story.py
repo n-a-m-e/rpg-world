@@ -244,13 +244,6 @@ class StoryScheduler(WorkScheduler):
             result['story']=self.packet(c,action,result['actor'],result)
         super().finish_frontier_action(c,action,result)
 
-    def step(self,c,action,actor=None,dc=12,*,choice=None):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
-        out=super().step(c,action,actor,dc,choice=choice)
-        self.refresh_patterns(c);out['story']=self.packet(c,action,out['actor'],out)
-        self.complete_action(c,action,out)
-        self.check(c)
-        return json.loads(dump(out))
     def check(self,c):
         super().check(c)
         if not self.story_installed(c):return

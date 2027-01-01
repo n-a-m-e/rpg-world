@@ -224,10 +224,6 @@ class RegionalSupplyOperations:
         reconcile_supply_shipments(self,c);self.procure(c);super().prepare_frontier(c)
     def close_frontier(self,c):
         self.daily_needs(c);super().close_frontier(c)
-    def step(self,c,action,actor=None,dc=12,*,choice=None):
-        if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
-        reconcile_supply_shipments(self,c);self.procure(c);out=super().step(c,action,actor,dc,choice=choice)
-        self.daily_needs(c);self.check(c);return out
     def check(self,c):
         super().check(c)
         if not self.supply_installed(c):return

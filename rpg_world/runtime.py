@@ -2501,6 +2501,7 @@ class Scheduler(Loop,InstructionOperations):
         if receipt is not None:return receipt
         if row(c,"select 1 from sched_activities where status='running'"):
             raise ValueError('Finish the active world frontier before executing an unconverted synchronous action')
+        self.prepare_frontier(c)
         actor,d,tick,selected=self.register_action(c,action,actor,dc,choice=choice)
         length=6 if selected=='family' else 2 if selected=='meal' or (selected.startswith('verify:') or selected.startswith('survey:')) else 1
         # Plan/review boundary: don't execute an activity with old-day preconditions across midnight.
@@ -2518,7 +2519,7 @@ class Scheduler(Loop,InstructionOperations):
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
         result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=actor_mind(c,actor)['needs'])
-        self.complete_action(c,action,result);self.check(c);return json.loads(dump(result))
+        self.finish_frontier_action(c,action,result);self.close_frontier(c);self.check(c);return json.loads(dump(result))
 
 # Ordered by increasing integration depth. Install/verification names are
 # explicit because each layer has distinct integrity checks.
