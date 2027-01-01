@@ -195,9 +195,9 @@ def _consume_native_life_receipts(c,after,high):
             if kind=='birth':
                 source=_source_at_location(location,sources,parents)
             else:
-                attribution=row(c,'select source from sched_named_opening_sources where actor=?',(actor,))
-                if attribution is None:
-                    attribution=row(c,"select source from sched_native_life_receipts where actor=? and kind='birth'",(actor,))
+                attribution=row(c,"""select source from sched_named_opening_sources where actor=?
+                    union all select source from sched_native_life_receipts where actor=? and kind='birth'
+                    limit 1""",(actor,actor))
                 if attribution is not None:source=attribution[0]
         c.execute('insert into sched_native_life_receipts values(?,?,?,?,?)',(event,actor,kind,source,location))
     c.execute('update sched_native_life_cursor set last_event=? where id=1',(high,))
