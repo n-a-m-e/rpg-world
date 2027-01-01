@@ -44,13 +44,13 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | C01 | Common instruction admission | in progress | [52769d5](https://github.com/n-a-m-e/rpg-world/commit/52769d59d315416d5f7e98778b0c01d8726f50ac): shared individual/cohort admission; native actor targeting remains; qualification deferred. |
 | C02 | Individual instruction targeting | pending | — |
 | C03 | Population instruction targeting | pending | — |
-| C04 | Organisation instruction targeting | pending | — |
+| C04 | Organisation instruction targeting | blocked | Existing collective projection requires sched_group_identities and character actors; native institution governance operations are not equivalent to instruction admission. Requires native actor targeting integration; do not create parallel organisational executor. |
 | C05 | Instruction authority and priorities | pending | — |
 | C06 | Persistent goals and constraints | in progress | Existing native goal synchronization respects interrupted instruction lifecycle as well as expiry and cancellation; qualification deferred. |
 | C07 | Long-duration instructions | pending | — |
 | C08 | Instruction interruption and cancellation | in progress | 52769d5: shared cancellation; interruption migration remains; qualification deferred. Resume autonomy shares target eligibility and existing cancellation for both representations; collective termination now excludes interrupted and consumed requests. Qualification deferred. Shared cancellation defers native goal synchronization during autonomy resumption until all requests are cancelled. |
 | C09 | Instruction progress and deadlines | pending | — |
-| C10 | Delegation to members | pending | — |
+| C10 | Delegation to members | blocked | Existing projection follows permanent population identities, not organisational authority. Inspected native governance operations do not supply an equivalent instruction delegation operation; retain existing population semantics. |
 | C11 | Verified instruction completion | in progress | Live and restored counted receipts use existing complete_action and activity_earns_receipt for one-shot instruction consumption; unmaterialised receipt storage remains separate. Qualification deferred. Collective stay observations now exclude interrupted requests and select eligible stay terms directly without JSON projection. Qualification deferred. |
 
 ## D. Activity execution
@@ -203,10 +203,10 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
 | M01 | Collective goals and agency | pending | — |
-| M02 | Organisational governance | pending | — |
+| M02 | Organisational governance | in progress | Pinned Caerness organization_agency.py provides agency profiles, regimes, capabilities and strategy positions; no equivalent integration implementation found in runtime, population, world or state. Retain native functionality; integration qualification outstanding. |
 | M03 | Membership and delegation | in progress | Native continuity.add_cohort_member now owns membership retirement as well as enrolment; existing role, joining date, significance and notes preserved. Organisational delegation remains outstanding. Qualification deferred. |
-| M04 | Organisational formation and dissolution | pending | — |
-| M05 | Social mergers and splits | pending | — |
+| M04 | Organisational formation and dissolution | in progress | Pinned organization_lifecycle.py provides formation, dissolution and due lifecycle processing; no replacement integration implementation identified in inspected modules. Native execution coverage not yet qualified. |
+| M05 | Social mergers and splits | in progress | Pinned organization_lifecycle.py provides polity merge, unification and breakaway operations. Do not substitute computational cohort split/merge for social lifecycle; native execution coverage not yet qualified. |
 | M06 | Political decisions and voting | pending | — |
 | M07 | Collective conflict and warfare | pending | — |
 | M08 | Rituals and obligations | pending | — |
