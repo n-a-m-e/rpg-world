@@ -13,7 +13,8 @@ class UnifiedValidationTest(unittest.TestCase):
             p,'universal_execution_participants',return_value=snapshot) as inventory, patch.object(
             p,'verify_execution_handles') as handles, patch.object(
             p,'verify_compressed_execution_membership') as compressed, patch.object(
-            p,'verify_living_actor_coverage') as coverage:
+            p,'verify_living_actor_coverage') as coverage, patch.object(
+            p,'verify_living_latent_coverage') as latent:
             result=p.verify_universal_execution_participants(None)
             self.assertEqual(result,snapshot)
             census.assert_called_once_with(None)
@@ -23,13 +24,14 @@ class UnifiedValidationTest(unittest.TestCase):
                 verifier.assert_called_once_with(None,snapshot,owners=owners)
                 self.assertIs(verifier.call_args.args[1],result)
                 self.assertIs(verifier.call_args.kwargs['owners'],owners)
-            coverage.assert_called_once_with(None,snapshot)
-            self.assertIs(coverage.call_args.args[1],result)
+            for verifier in (coverage,latent):
+                verifier.assert_called_once_with(None,snapshot)
+                self.assertIs(verifier.call_args.args[1],result)
 
     def test_failure_propagates(self):
-        for name in ('verify_execution_handles','verify_compressed_execution_membership','verify_living_actor_coverage'):
+        for name in ('verify_execution_handles','verify_compressed_execution_membership','verify_living_actor_coverage','verify_living_latent_coverage'):
             with self.subTest(verifier=name), patch.object(p,'execution_participants',return_value=[]), patch.object(
                 p,'verify_execution_handles'), patch.object(p,'verify_compressed_execution_membership'), patch.object(
-                p,'verify_living_actor_coverage'), patch.object(p,name,side_effect=ValueError('invalid ownership')):
+                p,'verify_living_actor_coverage'), patch.object(p,'verify_living_latent_coverage'), patch.object(p,name,side_effect=ValueError('invalid ownership')):
                 with self.assertRaisesRegex(ValueError,'invalid ownership'):
                     p.verify_universal_execution_participants(None,[])
