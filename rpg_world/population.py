@@ -1196,15 +1196,14 @@ def verify_living_latent_coverage(c,participants):
     if not schema_installed(c,'latent_entities'):return
     owners={p.handle:(p.origin,p.partition,p.intervals[0][0])
             for p in participants if p.representation=='latent'}
-    for latent,count,partition,uid,actor,status in c.execute("""select e.id,e.count_estimate,
-        l.partition_id,l.local_uid,l.actor_id,l.status
+    for latent,count,partition,uid,actor,status,entity_status,crystallized in c.execute("""select e.id,e.count_estimate,
+        l.partition_id,l.local_uid,l.actor_id,l.status,e.status,e.crystallized_entity_id
         from latent_entities e left join background_population_identity_links l on l.latent_entity_id=e.id
         where e.latent_kind='person' and e.status in ('latent','partially_crystallized')
         order by e.id,l.partition_id,l.local_uid"""):
         if actor is not None:continue
         if partition is None and count==1 and owners.get(latent)==('latent',0,latent):
-            if not row(c,"""select 1 from latent_entities where id=? and status='latent'
-                and crystallized_entity_id is null""",(latent,)):
+            if entity_status!='latent' or crystallized is not None:
                 raise ValueError(f'Native latent person {latent} has unsupported lineage')
             continue
         if count!=1 or partition is None or status!='latent':
