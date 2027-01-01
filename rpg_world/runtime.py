@@ -1723,12 +1723,12 @@ class Scheduler(Loop,InstructionOperations):
                 self.reward_need(c,actor,'training_drive',40,'train',1)
         elif kind.startswith('survey:'):
             plan=fresh['surveys'][kind]
-            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=advance_clock)
+            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=False)
             if outcome['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
         elif kind=='meal':
             if not same_meal_intention(d,fresh):
                 outcome={'status':'invalidated','reason':'meal plan changed before completion'}
-            else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
+            else:outcome=self.meal(c,action,actor,fresh,advance_clock=advance_clock)
         elif kind.startswith('eat-stock:'):
             outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),duration)
         elif kind=='family':
@@ -1737,12 +1737,12 @@ class Scheduler(Loop,InstructionOperations):
             else:
                 self.reward_need(c,actor,'family_responsibility',40,'family_duty',(duration)/2)
                 outcome=self.finish_family(c,action,actor,kin,duration)
-        elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=False)
-        elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=False)
-        elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=False)
-        elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=False)
-        elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=False)
-        elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=False)
+        elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=advance_clock)
+        elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=advance_clock)
+        elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=advance_clock)
+        elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=advance_clock)
+        elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=advance_clock)
+        elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=advance_clock)
         elif kind=='travel:cancel':
             plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
             self.api.ecology.cancel_travel(c,plan);outcome={'status':'cancelled','plan':plan}
