@@ -26,14 +26,14 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
 | B01 | Native actor context construction | pending | — |
-| B02 | Shared candidate generation | pending | — |
+| B02 | Shared candidate generation | in progress | Existing basic and food candidate builders shared; scoring now applies memory projection centrally; specialist candidate discovery remains native-only. |
 | B03 | Deterministic highest-utility selection | in progress | [b251c1d](https://github.com/n-a-m-e/rpg-world/commit/b251c1d409666a1d470642371290845c9da5f195): existing integration uses highest utility; native bypass remains; qualification deferred. |
 | B04 | Stable decision tie-breaking | in progress | b251c1d: reuse existing lexical tie-break; qualification deferred. |
 | B05 | Capability-based action eligibility | in progress | Shared capability_decision and model_allows_activity for native and counted candidates; exact food eligibility; qualification deferred. |
 | B06 | Physiological decision priorities | in progress | Existing urgent_choice and activity_interruption retained; counted food feasibility now checks exact eligible candidates; broader physiology remains. |
-| B07 | Personality and preference scoring | pending | — |
+| B07 | Personality and preference scoring | in progress | Existing score_activity_candidates applies personality and learned preferences through one scoring entry point; native review scoring remains distinct. |
 | B08 | Health-adjusted decisions | pending | — |
-| B09 | Learned preferences | pending | — |
+| B09 | Learned preferences | in progress | Moved existing learned-preference projection into shared score_activity_candidates; both storage paths supply existing verified memory; qualification deferred. |
 | B10 | Subjective knowledge constraints | pending | — |
 | B11 | Remove resolution-dependent behaviour | pending | — |
 

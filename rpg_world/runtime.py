@@ -1653,7 +1653,8 @@ class Scheduler(Loop,InstructionOperations):
         return [dict(name=f'eat:{item}',action_type='eat',
             satisfies={'hunger':self.recovery['consume'][1]}) for item in items]
 
-    def score_activity_candidates(self,c,mind,actions,threshold):
+    def score_activity_candidates(self,c,mind,actions,threshold,*,memory=None):
+        mind=project_learned_preferences(mind,memory)
         tick=self.clock(c);world={'day':tick//48,'hour':tick%48//2}
         # Cache only the pure scoring stage, never instruction selection,
         # resource validation, identity-specific execution or world mutation.
@@ -1682,8 +1683,7 @@ class Scheduler(Loop,InstructionOperations):
                 (f['item'] for f in self.collective_food_candidates(c,cohort))))
         prior=state.get('memory')
         if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
-        scoring_mind=project_learned_preferences(mind,read_memory_snapshot(self,prior))
-        decision=capability_decision(c,None,dict(needs=needs,scores=self.score_activity_candidates(c,scoring_mind,actions,threshold)),model=model)
+        decision=capability_decision(c,None,dict(needs=needs,scores=self.score_activity_candidates(c,mind,actions,threshold,memory=read_memory_snapshot(self,prior))),model=model)
         scores=decision['scores']
         instruction=None;mode=None
         kind,request,urgent=self.select_activity(c,{'cohort':cohort},tick,decision,
@@ -2259,7 +2259,6 @@ class Scheduler(Loop,InstructionOperations):
         actions=self.basic_activity_candidates(ch['needs'])
         threshold=row(c,'select b.sleep_threshold from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
         threshold=threshold[0] if threshold else 10
-        fatigue=ch['needs'].get('fatigue',0)
         from .information import pending_map_objectives
         verification_journeys={}
         for oid,p,claim in pending_map_objectives(c,actor):
@@ -2296,10 +2295,8 @@ class Scheduler(Loop,InstructionOperations):
                     join market_goods g on g.id=s.good_id where e.owner_actor_id=? and s.location_id=?
                     and g.category='food' and s.quantity>=1 order by s.id""",(actor,loc)):
                     actions.append(dict(name=f'eat-stock:{stock}',action_type='eat',satisfies={'hunger':self.recovery['consume'][1]}))
-        # Restore learned scoring preference from the SAME identity's memory.
-        ch=project_learned_preferences(ch,read_actor_memory(self,c,actor))
         tick=self.clock(c)
-        scores=self.score_activity_candidates(c,ch,actions,threshold)
+        scores=self.score_activity_candidates(c,ch,actions,threshold,memory=read_actor_memory(self,c,actor))
         # Travel cancellation is externally requested; it does not alter autonomous preferences.
         selected=best_scored_action(scores)
         travel=row(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
