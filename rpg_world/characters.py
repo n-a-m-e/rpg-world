@@ -142,10 +142,18 @@ class CharacterOperations:
         return [r[0] for r in colocated_kin(c,actor,active_only=True)]
 
 
-    def learn(self,c,action,actor,signature):
-        link,h=record_actor_outcome(self,c,actor,event_type='action',signature=signature,outcome='completed',positive=True,delay=0)
-        v=link.predicted_value
-        c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,signature,v,h));return v
+    def learn(self,c,action,actor,signature,*,state=None):
+        if state is None:
+            link,h=record_actor_outcome(self,c,actor,event_type='action',signature=signature,outcome='completed',positive=True,delay=0)
+            c.execute('insert into sched_learning values(?,?,?,?,?)',(action,actor,signature,link.predicted_value,h))
+            return link.predicted_value
+        prior=state.get('memory')
+        if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
+        link,blob=observed_outcome_snapshot(self,prior,self.clock(c)*1800,event_type='action',
+            signature=signature,outcome='completed',positive=True,delay=0)
+        h=sha(blob)
+        state['memory']={'hex':blob.hex(),'sha256':h}
+        return {'signature':signature,'value':link.predicted_value,'sha256':h}
 
     def reward_need(self,c,actor,need,amount,activity,duration=0.5):
         ch=actor_mind(c,actor)

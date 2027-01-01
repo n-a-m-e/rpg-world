@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
                          new_activity_mind,project_need_quantities,reward_activity_mind,
-                         observed_outcome_snapshot,read_memory_snapshot,project_learned_preferences,
+                         read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
 from .upstream import source
@@ -1798,14 +1798,8 @@ class Scheduler(Loop,InstructionOperations):
                 'eat',(tick-activity['started_tick'])/2)
             state['needs']=mind.pop('needs')
             state['mind']=mind
-            prior=state.get('memory')
-            if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
-            link,blob=observed_outcome_snapshot(self,prior,tick*1800,event_type='action',
-                signature='food:consumed',outcome='completed',positive=True,delay=0)
-            checksum=sha(blob)
-            state['memory']={'hex':blob.hex(),'sha256':checksum}
-            learning={'signature':'food:consumed','value':link.predicted_value,'sha256':checksum}
-            outcome.update(food_consumed=1,learning=link.predicted_value)
+            learning=self.learn(c,None,None,'food:consumed',state=state)
+            outcome.update(food_consumed=1,learning=learning['value'])
         # Lowest permanent identities receive scarce portions first. Every
         # member gets its own outcome and actual closing needs, not a batch count.
         return [(count,record_subset_receipt(state,activity,tick,outcome,learning=learning))]+remainder
