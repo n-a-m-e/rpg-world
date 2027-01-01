@@ -1130,8 +1130,7 @@ def qualify(sources,opening,destination):
                     # Calibrate an evolved opening state using the production kernel,
                     # without advancing unrelated characters or the campaign clock.
                     from rpg_world.population import (advance_execution_subsets,
-                        transform_identified_execution_subsets,store_identified_group_execution,
-                        store_execution_subsets)
+                        transform_identified_execution_subsets,store_identified_group_execution)
                     subsets,frontier=load_identified_group_execution(c,group)
                     evolved=transform_identified_execution_subsets(subsets,
                         lambda count,state:advance_execution_subsets([(count,state)],frontier-2,frontier,
@@ -1144,8 +1143,6 @@ def qualify(sources,opening,destination):
                             'subjective_note':{'source':'firsthand'}}
                         evolved=[(members,dict(state,mind=fields)) for members,state in evolved]
                     store_identified_group_execution(c,group,evolved,frontier)
-                    store_execution_subsets(c,group,[(sum(b-a+1 for a,b in members),state)
-                        for members,state in evolved],frontier)
                     before_state_read=digest(c)
                     opening_subsets,opening_tick=load_identified_group_execution(c,group)
                     selected_state,expected_survivors=extract_identified_execution_member(opening_subsets,1)
