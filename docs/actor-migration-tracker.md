@@ -161,7 +161,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | J06 | Trading and purchases | pending | — |
 | J07 | Procurement contracts | in progress | Draft retirement reuses existing terminal projection; native contract replacement remains outstanding. Qualification deferred. |
 | J08 | Resource reservations | pending | — |
-| J09 | Work and employment | in progress | Work expiry output reclamation explicitly ordered by contract; existing funded settlement retained. Qualification deferred. |
+| J09 | Work and employment | in progress | Work expiry output reclamation explicitly ordered by contract; existing funded settlement retained. Qualification deferred.  Native merchant.authorized_enterprises replaces owner-only worksite admission, retaining active recipe and worker checks. Qualification deferred. |
 | J10 | Crafting and production | in progress | Work start and delivery reuse existing native production progress receipt reader also used by metallurgy. Qualification deferred. |
 | J11 | Material ageing and quality | pending | — |
 | J12 | Regional supply and caravans | pending | — |

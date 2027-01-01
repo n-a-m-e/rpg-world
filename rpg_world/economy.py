@@ -216,11 +216,11 @@ class WorkScheduler(Scheduler):
     def cash(self,c,e):return native_cash(c,e)
     def qty(self,c,e,g):return native_stock_quantity(c,e,g)
     def stock(self,c,e,g,n,*,target=None):
-        loc=val(c,'select location_id from civilian_enterprises where id=?',(e,))
-        result=self.agriculture._stock_upsert(c,e,loc,g,n,self.sim.current_day(c))
+        loc=val(c,'select location_id from civilian_enterprises where id=?',(e,));day=self.sim.current_day(c)
+        result=self.agriculture._stock_upsert(c,e,loc,g,n,day)
         if target is not None:
             loc=val(c,'select location_id from civilian_enterprises where id=?',(target,))
-            self.agriculture._stock_upsert(c,target,loc,g,-n,self.sim.current_day(c))
+            self.agriculture._stock_upsert(c,target,loc,g,-n,day)
         return result
     def transfer(self,c,src,dst,n,kind,cid):
         transfer_cash(c,self.sim.current_day(c),src,dst,n,kind,{'questless_contract':cid})
@@ -251,12 +251,13 @@ class WorkScheduler(Scheduler):
         for actor,ent,site in sorted(bindings['sites']):
             if actor not in accounts or ent in (employer,escrow,accounts[actor]['enterprise']):
                 raise ValueError('Worksite requires an existing worker account and distinct native enterprise')
-            if not row(c,"""select 1 from production_sites s join civilian_enterprises e on e.id=s.enterprise_id
+            from engine.merchant import authorized_enterprises
+            if ent not in {e['id'] for e in authorized_enterprises(c,actor)} or not row(c,"""select 1 from production_sites s join civilian_enterprises e on e.id=s.enterprise_id
                 join craft_site_recipes r on r.production_site_id=s.id
                 join craft_site_workers w on w.production_site_id=s.id
-                where s.id=? and s.enterprise_id=? and e.location_id=? and e.owner_actor_id=?
+                where s.id=? and s.enterprise_id=? and e.location_id=?
                 and s.active=1 and s.good_id=2 and s.production_mode='tracked' and r.recipe_id=? and r.active=1
-                and w.actor_id=? and w.status='active'""",(site,ent,loc,actor,recipe,actor)):
+                and w.actor_id=? and w.status='active'""",(site,ent,loc,recipe,actor)):
                 raise ValueError('Native worksite is not configured for this worker and recipe')
             c.execute('insert into work_sites values(?,?,?)',(actor,ent,site))
             wake_subday_reviews(c,(actor,))
