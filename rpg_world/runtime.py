@@ -567,33 +567,24 @@ def native_instruction_decision(c, actor, tier, day, original):
     """Use the native review's clock, candidate audit and action execution.
     No extra decision is produced and no specialist state is authoritative here.
     """
-    if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
+    if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(actor,)):
         return original(c,actor,tier,day)
     # Native behavioural resolution is independent of physiological storage detail.
     tier='ACTIVE'
     busy=row(c,"""select 1 from sched_activities where actor=? and status='running'
         and kind<>'idle' and started_tick<? and due_tick>=?""",(actor,day*48,day*48))
-    modelled=row(c,'select 1 from sched_actor_biology where actor=?',(actor,))
-    if not busy and not modelled and not row(c,"""select 1 from sched_instructions where actor=? and choice like 'native:%'
-            and activates_tick<=? and (expires_tick is null or expires_tick>?)
-            and cancelled_tick is null and interrupted_tick is null and consumed_action is null and consumed_decision is null""",(actor,day*48,day*48)):
-        return original(c,actor,tier,day)
     from engine import decisions, decision_runtime
     envelope,candidates=native_decision_candidates(c,actor,tier,day)
     keys={'native:'+x.key:x for x in candidates if allowed_activity(c,actor,'native:'+x.key)}
     allowed,request=instruction_selection(c,actor,day*48,keys)
     feasible=[candidate for key,candidate in keys.items() if key in allowed]
-    if busy:
+    if busy or not allowed:
         request=None
         candidate=keys['native:hold:current_commitments']
-        evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,candidates,candidate.key)
-    elif request:
-        id,choice,kind=request
-        candidate=keys[choice]
-        evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
+        feasible=[candidate]
     else:
-        candidate=keys[best_scored_action({key:keys[key].utility for key in allowed})]
-        evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
+        candidate=keys[request[1] if request else best_scored_action({key:keys[key].utility for key in allowed})]
+    evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
     return execute_native_candidate(c,actor,tier,day,candidate,evaluation,request)
 
 

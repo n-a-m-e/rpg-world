@@ -25,7 +25,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| B01 | Native actor context construction | pending | — |
+| B01 | Native actor context construction | in progress | Existing native context and candidate generation now used by the existing selector for all living native actor types; counted context remains separate. Qualification deferred. |
 | B02 | Shared candidate generation | in progress | Existing basic and food candidate builders shared; scoring now applies memory projection centrally; specialist candidate discovery remains native-only. |
 | B03 | Deterministic highest-utility selection | in progress | [b251c1d](https://github.com/n-a-m-e/rpg-world/commit/b251c1d409666a1d470642371290845c9da5f195): existing integration uses highest utility; native bypass remains; qualification deferred. |
 | B04 | Stable decision tie-breaking | in progress | b251c1d: reuse existing lexical tie-break; qualification deferred. |
@@ -34,8 +34,8 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | B07 | Personality and preference scoring | in progress | Existing score_activity_candidates applies personality and learned preferences through one scoring entry point; native review scoring remains distinct. |
 | B08 | Health-adjusted decisions | pending | — |
 | B09 | Learned preferences | in progress | Moved existing learned-preference projection into shared score_activity_candidates; both storage paths supply existing verified memory; qualification deferred. |
-| B10 | Subjective knowledge constraints | pending | — |
-| B11 | Remove resolution-dependent behaviour | pending | — |
+| B10 | Subjective knowledge constraints | in progress | Native information-bounded candidate generation retained for all living native actor types; counted subjective knowledge not yet ported. Qualification deferred. |
+| B11 | Remove resolution-dependent behaviour | in progress | Removed model/instruction and character-type selection bypasses; existing ACTIVE candidate tier and stable utility selection used for all living native actors; review cadence and counted execution remain distinct. Qualification deferred. |
 
 ## C. Universal instructions
 
