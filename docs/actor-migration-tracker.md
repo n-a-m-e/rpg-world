@@ -28,7 +28,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | B01 | Native actor context construction | in progress | Existing native context and candidate generation now used by the existing selector for all living native actor types; counted context remains separate. Qualification deferred. |
 | B02 | Shared candidate generation | in progress | Existing basic and food candidate builders shared; scoring now applies memory projection centrally; specialist candidate discovery remains native-only. |
 | B03 | Deterministic highest-utility selection | in progress | [b251c1d](https://github.com/n-a-m-e/rpg-world/commit/b251c1d409666a1d470642371290845c9da5f195): existing integration uses highest utility; native bypass remains; qualification deferred. |
-| B04 | Stable decision tie-breaking | in progress | b251c1d: reuse existing lexical tie-break; qualification deferred. |
+| B04 | Stable decision tie-breaking | in progress | b251c1d: reuse existing lexical tie-break; qualification deferred.  Investigation objective decisions reuse existing deterministic highest-score lexical tie-break. Qualification deferred. |
 | B05 | Capability-based action eligibility | in progress | Shared capability_decision and model_allows_activity for native and counted candidates; exact food eligibility; qualification deferred. |
 | B06 | Physiological decision priorities | in progress | Existing urgent_choice and activity_interruption retained; counted food feasibility now checks exact eligible candidates; broader physiology remains. |
 | B07 | Personality and preference scoring | in progress | Existing score_activity_candidates applies personality and learned preferences through one scoring entry point; native review scoring remains distinct. |
@@ -141,7 +141,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | I01 | Individual relationships | in progress | Existing reciprocal native mediation effect operation reused by both mediation paths; specialist learning retained and rivalry choice uses shared deterministic selector. Qualification deferred. |
 | I02 | Collective relationships | pending | — |
 | I03 | Family interactions | in progress | Family completion reuses existing local perception operation instead of duplicating observation construction. Qualification deferred. |
-| I04 | Social contact and presence | in progress | Family observation uses existing local presence predicate; co-location remains distinct from confirmed physical contact. Qualification deferred. |
+| I04 | Social contact and presence | in progress | Family observation uses existing local presence predicate; co-location remains distinct from confirmed physical contact. Qualification deferred.  Co-location and local presence now reuse the existing native location reader and presence predicate. Qualification deferred. |
 | I05 | Social requests and responses | in progress | Native reply recipient must match recorded invitation target before evidence and learning settlement. Qualification deferred. |
 | I06 | Trust and attitudes | pending | — |
 | I07 | Rivalries and mediation | pending | — |

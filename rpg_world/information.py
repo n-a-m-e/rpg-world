@@ -372,7 +372,8 @@ def objective_decision(runtime,c,actor,character,objectives,*,name=lambda o:'ver
     tick=runtime.clock(c)
     actions=objective_actions(c,actor,objectives,name=name)
     scores={a['name']:runtime.score_action(character,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
-    return dict(actor=actor,tick=tick,scores=scores,selected=max(scores,key=scores.get))
+    from .characters import best_scored_action
+    return dict(actor=actor,tick=tick,scores=scores,selected=best_scored_action(scores))
 
 
 def reconstruct_received_map(runtime,c,run,actor,report_id,skill=100):

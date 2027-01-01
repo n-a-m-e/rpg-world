@@ -495,7 +495,7 @@ def current_actor_location(c,actor):
 
 def actors_colocated(c,first,second):
     loc=current_actor_location(c,first)
-    return loc is not None and loc==current_actor_location(c,second)
+    return actor_present_at(c,second,loc)
 
 
 def start_report_guided_travel(c,ecology,actor,lead,belief_stance,*,metadata):
@@ -580,7 +580,7 @@ def advance_travel_until_terminal(c,simulation,plan,*,max_days):
 def actor_present_at(c,actor,location):
     """Test a local observation without retrieving a subject's remote location."""
     if location is None:return False
-    return bool(row(c,'select 1 from actors where id=? and current_location_id=?',(actor,location)))
+    return current_actor_location(c,actor)==location
 
 
 
