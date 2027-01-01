@@ -1032,7 +1032,14 @@ class InstructionOperations:
         return result
 
     def set_background_detail(self,c,partition,uid,policy):
-        from .population import resolve_background
+        from .population import resolve_background,unresolved_background_participants
+        if policy=='aggregate':
+            if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
+            if type(partition) is not int or type(uid) is not int or partition<1 or uid<1:
+                raise ValueError('Stable background partition and UID required')
+            if any(p==partition and any(lo<=uid<=hi for lo,hi in intervals)
+                   for _,p,intervals,_ in unresolved_background_participants(c)):
+                return dict(partition=partition,uid=uid,mode='aggregate',actor=None)
         return self._set_resolved_detail(c,lambda:resolve_background(c,partition,uid,reason='causal detail resolution'),policy)
 
     def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None,window=None):
