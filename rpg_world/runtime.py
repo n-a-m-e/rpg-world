@@ -2510,10 +2510,10 @@ class Scheduler(Loop,InstructionOperations):
         elif selected.startswith(('verify:','survey:','work:','social:','news:exchange:','eat-stock:')) or selected in ('market:bid','market:delivery','aid:collect','meal','travel:cancel'):
             out=self.complete_actor_activity(c,action,actor,selected,d,d,length,advance_clock=True)
         elif selected=='family':out=self.family(c,action,actor,d)
-        elif selected=='sleep':
-            # Single authoritative time passage; sleeping actor uses native sleep recovery.
-            self.advance(c,4,sleep_actor=actor);out=dict(status='completed',duration=4)
-        elif selected=='idle':self.advance(c,1);out=dict(status='completed',duration=1)
+        elif selected in ('sleep','idle'):
+            duration=4 if selected=='sleep' else 1
+            self.advance(c,duration,**({'sleep_actor':actor} if selected=='sleep' else {}))
+            out=self.settle_activity_effect(selected,None);out['duration']=duration
         else:raise ValueError(f'No action handler for {selected}')
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
