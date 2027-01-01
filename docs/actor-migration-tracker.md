@@ -138,7 +138,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| I01 | Individual relationships | pending | — |
+| I01 | Individual relationships | in progress | Existing reciprocal native mediation effect operation reused by both mediation paths; specialist learning retained and rivalry choice uses shared deterministic selector. Qualification deferred. |
 | I02 | Collective relationships | pending | — |
 | I03 | Family interactions | pending | — |
 | I04 | Social contact and presence | pending | — |

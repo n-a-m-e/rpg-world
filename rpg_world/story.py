@@ -309,12 +309,11 @@ def mediation_consequences(runtime,c,relationships,actor,partner,day,event_id,re
     Caller validates the event, action receipt and participant access.
     """
     if not c.in_transaction:raise ValueError('Mediation requires an active transaction')
-    success=resolution[0]=='full_success'
+    success=apply_mediation_relationship_effects(c,relationships,(actor,partner),day,event_id,resolution,summary='Full settlement')
     results={}
     for a,b in ((actor,partner),(partner,actor)):
         link,checksum=record_actor_outcome(runtime,c,a,event_type='social',signature=f'cooperate:{b}',
             outcome='settlement',positive=success,delay=1.)
-        if success:relationships.record_relationship_effect(c,a,b,day,source_kind='mediation',source_id=event_id,summary='Full settlement',stance_delta=8,trust_delta=5)
         results[a]={'prediction':link.predicted_value,'memory_hash':checksum}
     return results
 
@@ -330,7 +329,7 @@ def discovery_encounters(check_encounters,location,known_facts,encounters):
 
 def rivalry_mediation_decision(runtime,c,mediator,character,memory,pair):
     """Recover learned mediation choice against competing family duties."""
-    from .characters import weighted_expectation,learned_activity_preferences
+    from .characters import weighted_expectation,learned_activity_preferences,best_scored_action
     key='mutual_animosity:'+':'.join(map(str,sorted(pair)))
     if key not in runtime.patterns(c):return None
     prediction=weighted_expectation(memory,'manor_mediation')
@@ -338,7 +337,7 @@ def rivalry_mediation_decision(runtime,c,mediator,character,memory,pair):
     tick=runtime.clock(c)
     actions=[{'name':'mediate','action_type':'socialize','satisfies':{'connection':40}},{'name':'family','action_type':'family_duty','satisfies':{'family_responsibility':40}}]
     scores={a['name']:runtime.score_action(projected,{'day':tick//48,'hour':tick%48/2},a) for a in actions}
-    return dict(mediator=mediator,subjects=sorted(pair),prediction=prediction,scores=scores,choice=max(scores,key=scores.get))
+    return dict(mediator=mediator,subjects=sorted(pair),prediction=prediction,scores=scores,choice=best_scored_action(scores))
 
 
 def resolve_rivalry(runtime,c,relationships,pair,day,event_id,resolution):
@@ -367,14 +366,14 @@ def mediation_feedback(runtime,c,relationships,mediator,pair,day,event_id,resolu
 
 
 
-def apply_mediation_relationship_effects(c,relationships,pair,day,event_id,resolution):
+def apply_mediation_relationship_effects(c,relationships,pair,day,event_id,resolution,*,summary=None):
     """Apply native reciprocal relationship effects only on a successful result."""
     a,b=pair
     if a==b:raise ValueError('Distinct participants required')
     if resolution[0]!='full_success':return False
     for source,target in ((a,b),(b,a)):
         relationships.record_relationship_effect(c,source,target,day,source_kind='mediation',source_id=event_id,
-            summary=resolution[1],stance_delta=8,trust_delta=5)
+            summary=resolution[1] if summary is None else summary,stance_delta=8,trust_delta=5)
     return True
 
 def manor_report_projection(world):
