@@ -128,10 +128,10 @@ Tests: `tests/test_runtime.py` plus relevant scenario drivers and `tests/qualify
 - **COMPOSE, L1404–1624**: `accounts`, `meal_view`, `market_filter`, `decide`, `collective_food_grants`, `collective_food_candidates`, `authorize_collective_food`, `revoke_collective_food`, `debit_food_possession`, `settle_food_possession`, `consume_inherited_food`, `consume_possession`, `consume_owned_stock`, `meal`, `family`, `finish_family`.
   - Upstream: Caerness merchant/craft/competence possessions, household_life; Aevum; PopSim; Questless.
   - Preserve/verify: Keep physical stock/food authorization and native effects; avoid separate family/economic policy paths and count-specific selection.
-- **ADAPT, L1625–1731**: `action_exists`, `action_receipt`, `register_action`, `complete_action`, `step`.
+- **ADAPT, L1625–1731**: `action_receipt`, `register_action`, `complete_action`, `step`.
   - Upstream: Caerness decisions/apply_decision; Aevum; native activity effects.
   - Preserve/verify: External command receipts/idempotency must reflect actual effects; eliminate direct-action bypass of frontier where possible.
-- **ADAPT, L1732–2071**: `_later_layer_command`, `daily_meal_probe`, `request_meal`, `scheduler_summary`, `scheduler_cli`, `open_campaign`, `summary`, `main`, `selected_plan_step`, `perceived_state`, `selected_recipe_names`.
+- **ADAPT, L1732–2071**: `_later_layer_command`, `scheduler_summary`, `scheduler_cli`, `open_campaign`, `summary`, `main`, `selected_plan_step`, `perceived_state`, `selected_recipe_names`.
   - Upstream: Caerness agency/player/timeskip; DoltLite; PopSim planning.
   - Preserve/verify: CLI, diagnostics and transaction orchestration; preserve rollback, read-only view and deterministic replay.
 

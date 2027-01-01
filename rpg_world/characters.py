@@ -569,7 +569,7 @@ def need_reconsider_crossed(before,after,threshold):
     return any(before.get(k,0)<limit<=after.get(k,0) for k,limit in gates)
 
 
-def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,sleep_actors=(),rates=None,skip_actors=()):
+def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actors=(),rates=None,skip_actors=()):
     """Apply the same pinned physiological kernels to individual or shared state.
 
     The pinned Aevum awake/sleep kernels read and mutate only needs. Equivalent
@@ -579,7 +579,6 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,sleep_actors
     import json
     sleepers=set(sleep_actors)
     skips=set(skip_actors)
-    if sleep_actor is not None:sleepers.add(sleep_actor)
     if schema_installed(c,'sched_actor_detail'):
         rows=c.execute("""select m.actor,case when d.need_state is null then m.payload end,d.need_state from explore_minds m
             left join sched_actor_detail d on d.actor=m.actor order by m.actor""").fetchall()

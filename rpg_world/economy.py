@@ -381,9 +381,9 @@ class WorkScheduler(Scheduler):
         return fulfil_work_job(self,c,action,a,board,contract,cid,em,ent,day,advance_clock=advance_clock)
     def prepare_frontier(self,c):
         super().prepare_frontier(c);self.refresh(c)
-    def advance(self,c,n,sleep_actor=None,*,settle_actors=False):
+    def advance(self,c,n,*,settle_actors=False):
         old=self.sim.current_day(c)
-        super().advance(c,n,sleep_actor,settle_actors=settle_actors)
+        super().advance(c,n,settle_actors=settle_actors)
         if self.sim.current_day(c)!=old and schema_installed(c,'work_config'):
             self.refresh(c,post=False)
     def check(self,c):

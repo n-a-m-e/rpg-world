@@ -2165,7 +2165,7 @@ class Scheduler(Loop,InstructionOperations):
         self.close_frontier(c)
         self.check(c)
 
-    def advance(self,c,n,sleep_actor=None,*,settle_actors=False):
+    def advance(self,c,n,*,settle_actors=False):
         if type(n) is not int or n<0:raise ValueError('Invalid time advance')
         old=self.clock(c);new=old+n
         if n>1 and schema_installed(c,'sched_population_groups') and row(c,'select 1 from sched_population_groups limit 1'):
@@ -2205,7 +2205,7 @@ class Scheduler(Loop,InstructionOperations):
         dead.update(actor for actor, in c.execute('select actor from explore_minds') if actor not in opening_minds)
         # Disposable frontier-local kernel results shared by every representation.
         awake_kernel,sleep_kernel=frontier_physiology_kernels(self.api.apply_awake_need_drift,self.sleep)
-        wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
+        wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         wake_character_reviews(c,wake,new//48+1)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
@@ -2440,9 +2440,6 @@ class Scheduler(Loop,InstructionOperations):
             if mem:c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,tick,dump(mem)))
         event=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'family_duty','Family duty completed',dump({'actor':actor,'kin':kin,'duration_ticks':n}),source_actor_id=actor,location_id=loc,visibility='private'))
         return dict(status='completed',kin=kin,event=event,learning=self.learn(c,action,actor,'family:duty'),duration=n)
-    def action_exists(self,c,action):
-        return row(c,'select 1 from sched_actions where id=?',(action,)) is not None
-
     def action_receipt(self,c,action,actor=None,dc=12,*,choice=None):
         old=row(c,'select actor,decision,result from sched_actions where id=?',(action,))
         if old:
@@ -2527,52 +2524,6 @@ def _later_layer_command(c):
     return None
 
 
-def daily_meal_probe(scheduler, base, db, actor):
-    """Five explicit day/meal trials on a disposable, installed scheduler checkpoint.
-
-    Historical verification only: request a feasible meal instead of silently
-    substituting whatever activity the autonomous scheduler prefers. Day and
-    meal are separate transactions, matching the original two-process driver.
-    """
-    if not Path(base).is_file():raise FileNotFoundError(base)
-    backup(base,db)
-    with connect(db) as c:
-        if not schema_installed(c,'sched_config'):
-            raise ValueError('Daily meal probe requires an installed scheduler checkpoint')
-        if _later_layer_command(c):
-            raise ValueError('Daily meal probe requires a scheduler-only checkpoint')
-        if not row(c,'select 1 from sched_roster where actor=?',(actor,)):
-            raise ValueError('Actor is not in the scheduler roster')
-        ids=[f'daily-meal-probe:{i}' for i in range(5)]
-        if any(scheduler.action_exists(c,action) for action in ids):
-            raise ValueError('Probe action IDs already exist in parent checkpoint')
-        scheduler.check(c)
-    decide=scheduler.decide
-    def request_meal(c,a):
-        d=decide(c,a)
-        if 'meal' not in d['scores'] or not d['meal']:
-            raise ValueError('No feasible meal candidate for probe actor')
-        return dict(d,autonomous_selected=d['selected'],selected='meal')
-    for i,action in enumerate(ids,1):
-        with connect(db) as c:
-            c.execute('begin immediate')
-            before=scheduler.clock(c)
-            # Historical day: sixteen hours awake, eight hours asleep.
-            scheduler.advance(c,32)
-            scheduler.advance(c,16,sleep_actor=actor)
-            assert scheduler.clock(c)==before+48
-            scheduler.check(c)
-        with connect(db) as c:
-            c.execute('begin immediate')
-            with patch.object(scheduler,'decide',request_meal):
-                out=scheduler.step(c,action,actor)
-            if out['selected']!='meal' or out['outcome']['status']!='completed':
-                raise ValueError(f"Probe meal did not complete: {out['outcome']['status']}")
-            assert out['outcome']['food_consumed']==1 and out['outcome']['coin_conserved']
-            scheduler.check(c)
-            checkpoint=dict(cycle=i,tick=scheduler.clock(c),day=scheduler.sim.current_day(c))
-        print('CHECKPOINT',dump(checkpoint),flush=True)
-
 def scheduler_summary(scheduler,c):
     return {'digest':digest(c),'tick':scheduler.clock(c),'day':scheduler.sim.current_day(c),
             'accounts':scheduler.accounts(c),'actions':[json.loads(r[0]) for r in c.execute(
@@ -2600,7 +2551,6 @@ def scheduler_cli(argv, factories, *, default_layer):
     st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--choice');st.add_argument('--expected-tick',type=int);st.add_argument('--expected-state')
     if default_layer=='scheduler':
         st.add_argument('--dc',type=int,default=12)
-        probe=s.add_parser('daily-meal-probe');probe.add_argument('--base',required=True);probe.add_argument('--actor',type=int,required=True)
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
@@ -2650,7 +2600,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     layer=getattr(a,'layer',default_layer)
     _,current_command,install_name,verify_name,summary_name=_SCHEDULER_LAYERS[layer]
     commands=[v[1] for v in _SCHEDULER_LAYERS.values()]
-    if a.cmd not in ('install','daily-meal-probe','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes','set-detail','detail-view','population-census','allocate-background-census') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
+    if a.cmd not in ('install','instruct','cancel-instruction','resume-autonomy','native-choices','native-view','choices','outcomes','set-detail','detail-view','population-census','allocate-background-census') and (Path(a.db).exists() if layer=='scheduler' else Path(a.db).is_file()):
         with contextlib.closing(open_campaign()) as c:
             later=_later_layer_command(c)
         if later and commands.index(later)>commands.index(current_command):
@@ -2799,9 +2749,6 @@ def scheduler_cli(argv, factories, *, default_layer):
     if a.cmd=='advance':
         with contextlib.closing(open_campaign()) as c:
             print(dump({'commits':w.advance_checkpointed(c,a.ticks),'tick':w.clock(c)}))
-        return
-    if a.cmd=='daily-meal-probe':
-        daily_meal_probe(w,a.base,a.db,a.actor)
         return
     def summary(c):
         return scheduler_summary(w,c) if layer=='scheduler' else getattr(w,summary_name)(c)

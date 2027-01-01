@@ -209,14 +209,20 @@ checks the actual PopSim route and duration.
 
 ## Explicit verification
 
-To check one day and a feasible meal on a scheduler-only parent:
+On an installed campaign, inspect choices, submit a meal instruction and advance
+the authoritative concurrent frontier. For a disposable verification use a
+separate installed checkpoint, not the live campaign.
 
 ```sh
-python -m rpg_world.runtime --sources SRC --db PROBE.db daily-meal-probe --base BASE.db --actor 645
+python -m rpg_world --sources SRC --db CAMPAIGN.db choices --actor 645
+python -m rpg_world --sources SRC --db CAMPAIGN.db instruct meal-request --actor 645 --choice meal --kind once
+python -m rpg_world --sources SRC --db CAMPAIGN.db advance 48
+python -m rpg_world --sources SRC --db CAMPAIGN.db outcomes --actor 645
 ```
 
-The probe refuses to overwrite a destination and stops on the first failure.
-It is not an autonomous campaign policy.
+All eligible actors advance together. Sleep recovery is determined by persisted
+running sleep activities, not a manual eight-hour override. An unavailable or
+invalidated meal does not consume the one-shot request or fabricate an effect.
 
 Layer installation locks and validates the supplied current-schema parent, records its exact logical digest, and installs its schema transactionally. It does not require a previously published campaign digest.
 

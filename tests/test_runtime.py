@@ -52,7 +52,6 @@ from rpg_world import runtime
 from rpg_world.economy import WorkScheduler
 from rpg_world.information import pending_map_objectives
 from rpg_world.state import dump
-from rpg_world.runtime import daily_meal_probe
 
 # Runtime audit pass84
 class SharedCLITests(unittest.TestCase):
@@ -98,6 +97,20 @@ class SharedCLITests(unittest.TestCase):
         self.assertEqual(self.invoke('work',['step','day:1','--actor','645']),
                          [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
+
+    def test_removed_daily_probe_rejected_without_copy_or_engine_loading(self):
+        destination=self.db.with_name('probe.db')
+        with connect(self.db) as c:
+            before=digest(c)
+        factory=Mock(side_effect=AssertionError('Removed command must not load engines'))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            self.invoke('scheduler',['daily-meal-probe','--base',str(self.db),'--actor','645'],
+                        factories={'scheduler':factory},db=destination)
+        self.assertEqual(error.exception.code,2)
+        factory.assert_not_called()
+        self.assertFalse(destination.exists())
+        with connect(self.db) as c:
+            self.assertEqual(digest(c),before)
 
     def test_instruction_cli_does_not_load_specialist_sources(self):
         with connect(self.db) as c:
@@ -263,7 +276,7 @@ class SharedOperationTests(unittest.TestCase):
             """)
             def awake(ch,h):ch['needs']['hours']+=h
             def sleep(ch,h):ch['needs']['hours']-=h
-            advance_actor_minds(c,4,awake,sleep=sleep,sleep_actor=2,skip_actors=(3,))
+            advance_actor_minds(c,4,awake,sleep=sleep,sleep_actors=(2,),skip_actors=(3,))
             self.assertEqual([json.loads(r[0])['needs']['hours'] for r in c.execute('select payload from explore_minds order by actor')],[2,-2,0])
             stage,finish=exploration_trace(c,'r',1,2,3,{'retry':'o'},48,lambda c:52)
             stage('first',{'value':1});stage('second',{'value':2})
@@ -2531,6 +2544,65 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(tuple(c.execute("select started_tick,due_tick,finished_tick from sched_activities where actor=1").fetchone()),(16,32,32))
             c.execute('release replay')
 
+    def test_concurrent_meal_instruction_revalidates_and_replays(self):
+        # Exercise real selection, frontier advancement and receipts with an
+        # injected meal kernel; actual meal effects belong to pinned qualification.
+        for scenario in ('feasible','unavailable','changed'):
+            with self.subTest(scenario=scenario), sqlite3.connect(':memory:') as c:
+                c.row_factory=sqlite3.Row
+                scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
+                scheduler.sim=N(current_day=lambda db:scheduler.clock(db)//48)
+                scheduler.api=N(apply_awake_need_drift=lambda mind,hours:mind['needs'].__setitem__('fatigue',mind['needs']['fatigue']+hours))
+                scheduler.sleep=lambda mind,hours:None
+                scheduler.check=lambda db:None
+                def decide(db,actor):
+                    scores={'idle':0}
+                    meal=None
+                    if actor==1 and scenario!='unavailable':
+                        scores['meal']=-1
+                        recipe='consume' if scenario=='changed' and scheduler.clock(db)>16 else 'prepare'
+                        meal={'steps':[{'recipe':recipe}]}
+                    return {'selected':'idle','scores':scores,'meal':meal,'meal_seller':None}
+                scheduler.decide=decide
+                scheduler.meal=Mock(return_value={'status':'completed','food_consumed':1,'coin_conserved':True})
+                c.executescript(runtime.SCHEMA+"""
+                    create table cohorts(id integer primary key);
+                    create table actors(id integer primary key,actor_type text,status text,current_location_id integer,name text);
+                    insert into actors values(1,'character','active',7,'one'),(2,'character','active',7,'two');
+                    create table explore_clock(tick integer);insert into explore_clock values(16);
+                    create table explore_minds(actor integer primary key,payload text);
+                    insert into explore_minds values(1,'{"needs":{"fatigue":20}}'),(2,'{"needs":{"fatigue":20}}');
+                    insert into sched_roster values(1,16),(2,16);
+                    insert into sched_config values(1,1,'fixture');
+                """)
+                scheduler.instruct(c,'meal-request',1,'meal')
+                before=digest(c)
+                c.execute('savepoint replay')
+                def run():
+                    scheduler.simulate_tick(c)
+                    self.assertEqual(scheduler.clock(c),17)
+                    first=scheduler.action_receipt(c,'frontier:16:1')
+                    other=scheduler.action_receipt(c,'frontier:16:2')
+                    self.assertEqual(other['selected'],'idle')
+                    self.assertEqual(other['outcome']['status'],'completed')
+                    self.assertEqual(first['selected'],'idle' if scenario=='unavailable' else 'meal')
+                    self.assertEqual(first['outcome']['status'],'invalidated' if scenario=='changed' else 'completed')
+                    self.assertEqual(val(c,"select consumed_action from sched_instructions where id='meal-request'"),
+                        'frontier:16:1' if scenario=='feasible' else None)
+                    if scenario=='feasible':
+                        scheduler.meal.assert_called_once()
+                        self.assertFalse(scheduler.meal.call_args.kwargs['advance_clock'])
+                        self.assertEqual(first['outcome']['food_consumed'],1)
+                    else:scheduler.meal.assert_not_called()
+                    self.assertEqual([actor_mind(c,a)['needs']['fatigue'] for a in (1,2)],[20.5,20.5])
+                    scheduler.meal.reset_mock()
+                    return digest(c)
+                first=run()
+                c.execute('rollback to replay')
+                self.assertEqual(digest(c),before)
+                self.assertEqual(run(),first)
+                c.execute('release replay')
+
     def test_native_goal_lifecycle_preserves_progress_and_other_goals(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         with sqlite3.connect(':memory:') as c:
@@ -2914,113 +2986,6 @@ class SchedulerMigrationTest(unittest.TestCase):
                         scheduler.assert_not_called()
                         with connect(path) as c:
                             self.assertEqual(digest(c), before)
-
-    def test_daily_probe_refuses_later_layer_on_disposable_copy(self):
-        scheduler = Mock()
-        with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory) / 'parent.db'
-            db = Path(directory) / 'probe.db'
-            with sqlite3.connect(base) as c:
-                c.executescript("""
-                    create table sched_config(id integer);
-                    create table news_config(id integer);
-                """)
-                before = digest(c)
-            with self.assertRaisesRegex(ValueError, 'requires a scheduler-only checkpoint'):
-                runtime.daily_meal_probe(scheduler, base, db, 645)
-            self.assertEqual(scheduler.mock_calls, [])
-            for path in (base, db):
-                with connect(path) as c:
-                    self.assertEqual(digest(c), before)
-
-# Scheduler probe
-class ProbeScheduler:
-    """A minimal SQLite scheduler double for orchestration tests, not engine qualification."""
-    def __init__(self, fail_at=None):
-        self.sim = self
-        self.fail_at = fail_at
-
-    def clock(self, c):
-        return val(c, 'select tick from clock')
-
-    def current_day(self, c):
-        return self.clock(c) // 48
-
-    def check(self, c):
-        assert val(c, 'pragma integrity_check') == 'ok'
-
-    def action_exists(self, c, action):
-        return c.execute('select 1 from actions where id=?', (action,)).fetchone() is not None
-
-    def advance(self, c, n, sleep_actor=None):
-        assert c.in_transaction
-        c.execute('update clock set tick=tick+?', (n,))
-        c.execute('insert into advances values (?,?)', (n, sleep_actor))
-
-    def decide(self, c, actor):
-        allowed = self.fail_at != self.current_day(c)
-        return {'selected': 'sleep', 'scores': {'sleep': 100, **({'meal': 10} if allowed else {})},
-                'meal': {'steps': ['prepare']} if allowed else None}
-
-    def step(self, c, action, actor):
-        assert c.in_transaction
-        d = self.decide(c, actor)
-        c.execute('insert into actions values (?,?,?)', (action, actor, json.dumps(d)))
-        self.advance(c, 1)
-        return {'selected': d['selected'], 'outcome': {
-            'status': 'completed', 'food_consumed': 1, 'coin_conserved': True}}
-
-
-class SchedulerProbeTest(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.base = Path(directory.name) / 'base.db'
-        self.db = Path(directory.name) / 'probe.db'
-        with sqlite3.connect(self.base) as c:
-            c.executescript("""
-                create table sched_config(id integer);
-                create table sched_roster(actor integer);
-                insert into sched_roster values(645);
-                create table clock(tick integer);
-                insert into clock values(26);
-                create table advances(n integer, sleep_actor integer);
-                create table actions(id text primary key, actor integer, decision text);
-            """)
-            self.before = digest(c)
-
-    def test_five_cycles_use_only_copy_and_report_committed_clocks(self):
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            daily_meal_probe(ProbeScheduler(), self.base, self.db, 645)
-        checkpoints = [json.loads(line.removeprefix('CHECKPOINT ')) for line in output.getvalue().splitlines()]
-        self.assertEqual(checkpoints, [
-            {'cycle': day, 'day': day, 'tick': 26 + day * 49}
-            for day in range(1, 6)
-        ])
-        with connect(self.db) as c:
-            self.assertEqual([tuple(r) for r in c.execute('select n,sleep_actor from advances')],
-                             [(32, None), (16, 645), (1, None)] * 5)
-            receipts = c.execute('select id,actor,decision from actions order by id').fetchall()
-            self.assertEqual(len(receipts), 5)
-            for i, (action, actor, decision) in enumerate(receipts):
-                self.assertEqual((action, actor), (f'daily-meal-probe:{i}', 645))
-                self.assertEqual(json.loads(decision)['selected'], 'meal')
-                self.assertEqual(json.loads(decision)['autonomous_selected'], 'sleep')
-        with connect(self.base) as c:
-            self.assertEqual(digest(c), self.before)
-        with self.assertRaises(FileExistsError):
-            daily_meal_probe(ProbeScheduler(), self.base, self.db, 645)
-
-    def test_unavailable_meal_stops_without_fake_receipt_or_checkpoint(self):
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            with self.assertRaisesRegex(ValueError, 'No feasible meal'):
-                daily_meal_probe(ProbeScheduler(fail_at=2), self.base, self.db, 645)
-        self.assertEqual(len(output.getvalue().splitlines()), 1)
-        with connect(self.db) as c:
-            self.assertEqual(val(c, 'select count(*) from actions'), 1)
-            self.assertEqual(val(c, 'select tick from clock'), 123)
-        with connect(self.base) as c:
-            self.assertEqual(digest(c), self.before)
 
 class ImplicitIdentityAllocationTests(unittest.TestCase):
     def test_birth_epochs_retirement_and_nonrecycling(self):
