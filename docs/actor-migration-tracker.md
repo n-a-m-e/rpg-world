@@ -2,7 +2,7 @@
 
 See [architecture](universal-actor-architecture.md).
 
-Inventory: 186 goals. Preserve goal IDs. Pending means unassessed for porting, not absent native functionality. Implementation and qualification are independent; never wait for qualification to continue.
+Inventory: 185 goals. Preserve goal IDs. Pending means unassessed for porting, not absent native functionality. Implementation and qualification are independent; never wait for qualification to continue.
 
 Mandatory constraints: no new modules, execution engines, duplicate functions, abstraction layers, duplicate state, compatibility wrappers, upstream patches or speculative functionality. Modify existing code and callers, remove superseded code, minimise code growth. Do not introduce replacement architecture. No backward compatibility, legacy APIs, schemas, commands, fixtures, migration paths or historical reference implementations are required. Remove obsolete paths and references rather than preserving them; retain current functional and deterministic replay coverage. Exact rollback of worlds produced by the current implementation remains mandatory. Record blockers rather than bypassing these constraints.
 
@@ -10,7 +10,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 
 Create a deterministic, autonomous world in which any individual or group can become the currently controlled protagonist, with access to all applicable native Caerness simulation capabilities through representation-independent execution.
 
-Caerness remains authoritative; RPG World integrates and consolidates native functionality. An individual is a population of one. Capabilities depend on actual species, attributes, skills, resources, knowledge, circumstances and authority, never on storage representation or camera selection. Resolution changes computational detail, not behavioural rules or capability access. Observation and instruction are independent; any number of eligible targets may receive instructions simultaneously while all participants retain autonomy. One permanent identity, one execution owner, one authoritative timeline. Identical initial state, configuration, seed and ordered inputs must reproduce identical canonical outcomes; restore any historical tick and branch reproducibly. These are requirements, not claims of current implementation.
+Caerness remains authoritative for world state. RPG World is a minimal integration and orchestration layer connecting the existing engines, not a simulation engine. Reuse applicable functionality from all integrated engines, with Caerness retaining authoritative state and timeline. Prefer direct native calls; use existing integration code only to connect inputs, outputs, targeting, state ownership and scheduling. Reimplement engine functionality only when absolutely necessary: first inspect all applicable integrated engines, establish the concrete missing capability or incompatibility, and document why direct reuse or generalising existing integration cannot satisfy it. Any unavoidable implementation must be minimal, within existing code and constraints, and must not create competing authority. If impossible, record a blocker. An individual is a population of one. Capabilities depend on actual species, attributes, skills, resources, knowledge, circumstances and authority, never on storage representation or camera selection. Resolution changes computational detail, not behavioural rules or capability access. Observation and instruction are independent; any number of eligible targets may receive instructions simultaneously while all participants retain autonomy. One permanent identity, one execution owner, one authoritative timeline. Identical initial state, configuration, seed and ordered inputs must reproduce identical canonical outcomes; restore any historical tick and branch reproducibly. These are requirements, not claims of current implementation.
 
 The seven batches below define implementation priorities, not rigid gates. Implement related cross-batch goals together whenever needed to complete native functionality, avoid temporary code or reduce duplication. Goal IDs remain stable. Continue existing work without restarting. Each step is an entire substantial functional batch combining related goals, native capability integration and removal of superseded paths, not isolated micro-changes. Implement as much of the batch as dependencies permit. Port and consolidate together; consolidation alone is not the objective. Integrate native domain capabilities as soon as their essential dependencies exist. Ownership, determinism, representation independence, lossless continuity and avoidance of unnecessary expansion are requirements throughout, not deferred milestones. Track elapsed execution time, peak memory, participant expansions and workload size throughout; compare equivalent workloads and investigate regressions without waiting for benchmarks.
 
@@ -20,7 +20,14 @@ Check latest relevant CI results once before each batch. Ignore queued or runnin
 
 ### Standard porting procedure
 
-For each capability: (1) inspect pinned native functions, state, scheduling and effects; (2) identify duplicated or incomplete integration; (3) reuse native operations through existing execution paths; (4) generalise individual/group targeting and autonomous/instructed invocation; (5) preserve identities, state, instructions and deterministic ordering; (6) require real authoritative effects and receipts; (7) compress only where equivalent, otherwise use native individual execution; (8) remove superseded code; (9) qualify singleton, counted and mixed execution; (10) record evidence and blockers. No new modules, engines, duplicate functions, abstraction layers, state, compatibility wrappers, upstream patches or speculative functionality. Minimise code growth. Use direct remote GitHub access only; never materialise, download, extract or automatically attach files.
+1. Audit applicable capabilities across pinned integrated engines; identify native source, inputs, effects and authoritative state. Match them to existing goals and add only confirmed missing applicable capabilities.
+2. Use native functionality directly wherever possible. Generalise existing integration only where required for universal targeting, autonomy or representation independence.
+3. Connect native execution to the existing authoritative clock, identity, transactions and receipts; never duplicate engine behaviour or state. If native functionality cannot be reused, document the concrete necessity before implementing the smallest possible integration-specific change within existing constraints.
+4. Preserve deterministic continuity and actual consequences. Use native individual execution when compressed equivalence is unproven; optimise equivalent compressed execution without changing outcomes.
+5. Remove superseded code and obsolete references as part of delivering each capability; do not preserve compatibility or reference implementations.
+6. Trigger applicable qualification asynchronously and record current evidence and blockers; continue without waiting.
+
+Use direct remote GitHub access only; never materialise, download, extract or automatically attach files.
 
 ### Qualification and tracking
 
@@ -30,19 +37,19 @@ Final acceptance campaign: control a farmer travelling to town, a trading carava
 
 ## Tracking rules
 
-Each goal appears once in its primary batch. Cross-batch dependencies use goal IDs. The status and evidence in each row are authoritative; no separate checklist or status copy. Implementation: pending, in progress, implemented, blocked, or not applicable (with reason). Qualification: not started, pending, running, passed, failed, blocked, or not applicable. Mark implemented only when applicable native functionality is integrated; mark passed only with sufficient current evidence. Partial regression passes do not establish full qualification. Audit pinned native capabilities across all actor types against this inventory as part of each batch; add missing applicable goals with stable IDs, not speculative features. Record specific prerequisite IDs and actionable blockers where known. Native module names are investigation targets, not proof of functionality. Record upstream limitations rather than inventing parallel implementations.
+Each goal appears once in its primary batch. Cross-batch dependencies use goal IDs. The status and evidence in each row are authoritative; no separate checklist or status copy. Implementation: pending, in progress, implemented, blocked, or not applicable (with reason). For each goal record native availability in the current functionality field: available directly, integration required, native gap, or unassessed. A native gap requires evidence from applicable engines; do not assume a gap from missing RPG World code. Directly available functionality counts as implemented only when accessible through the required universal execution path. Qualification: not started, pending, running, passed, failed, blocked, or not applicable. Mark implemented only when applicable native functionality is integrated; mark passed only with sufficient current evidence. Partial regression passes do not establish full qualification. Audit pinned native capabilities across all integrated engines and actor types against this inventory as part of each batch; add missing applicable goals with stable IDs, not speculative features. Record specific prerequisite IDs and actionable blockers where known. Native module names are investigation targets, not proof of functionality. Removal of duplicate code is part of capability delivery, not an independent development phase. Investigate upstream limitations only when they block required functionality. Record upstream limitations rather than inventing parallel implementations.
 
-## Batch 1 — Universal character foundation
+## Batch 1 — Universal characters
 
-**Milestone 1. Permanent identity and ownership (P0).** Reuse background_population, person_ecology, population_reconciliation, resolution_controller and household_life; allocate permanent identities at birth, retire at death, transfer ownership atomically, prevent duplicate execution and order by permanent identity. Every living character has exactly one identity and execution owner. Related goal scope: A02–A10, G01–G06, G09–G11, H, P13 (cross-batch dependencies refer to the authoritative rows by ID).
+**Permanent identity and ownership (P0).** Reuse background_population, person_ecology, population_reconciliation, resolution_controller and household_life; allocate permanent identities at birth, retire at death, transfer ownership atomically, prevent duplicate execution and order by permanent identity. Every living character has exactly one identity and execution owner.
 
-**Milestone 2. Universal capabilities and targeting (P0).** Admit individuals, groups and subsets using actual capabilities and authority; deduplicate overlapping membership. Reuse native embodiment and capability admission; use native singleton execution for unqualified compressed effects. Representation alone never rejects an otherwise feasible action. Related goal scope: A04–A10, B05, C02–C05, G14 (cross-batch dependencies refer to the authoritative rows by ID).
+**Universal capabilities and targeting (P0).** Admit individuals, groups and subsets using actual capabilities and authority; deduplicate overlapping membership. Reuse native embodiment and capability admission; use native singleton execution for unqualified compressed effects. Representation alone never rejects an otherwise feasible action.
 
-**Milestone 3. Remove privileged player behaviour (P0).** Investigate player, actions, turns, simulation, memory, interactions and embodiment; remove player-specific autonomy, memory, interaction and combat exceptions; generalise existing action entry points. Changing observation alone leaves authoritative outcomes unchanged. Related goal scope: A01, O02–O04, P14 (cross-batch dependencies refer to the authoritative rows by ID).
+**Remove privileged player behaviour (P0).** Investigate player, actions, turns, simulation, memory, interactions and embodiment; remove player-specific autonomy, memory, interaction and combat exceptions; generalise existing action entry points. Changing observation alone leaves authoritative outcomes unchanged.
 
-**Milestone 14. Lossless adaptive resolution (P0 throughout).** Reuse promotion/demotion, preserve needs, memory, skills, relationships, activities, instructions, deadlines and randomness. Split only when meaningful state diverges; recombine equivalent states losslessly. Avoid unnecessary expansion; use native detailed execution when compressed equivalence is unproven. Representation changes preserve canonical outcomes. Related goal scope: G, A09–A10, F10, P02–P04 (cross-batch dependencies refer to the authoritative rows by ID).
+**Lossless adaptive resolution (P0 throughout).** Reuse promotion/demotion, preserve needs, memory, skills, relationships, activities, instructions, deadlines and randomness. Split only when meaningful state diverges; recombine equivalent states losslessly. Avoid unnecessary expansion; use native detailed execution when compressed equivalence is unproven. Representation changes preserve canonical outcomes.
 
-Current continuation: restore ownership inventory validation, consolidate native/count ownership, linked counted membership, native review exclusion and reverse handoff atomically; share targeting and receipt lineage. Retain native singleton fallback.
+Current continuation: reuse native identity and population operations to resolve linked counted membership, native review exclusion and atomic reverse ownership transfer (A09, G10, G11). Share targeting and receipt lineage; retain native singleton fallback.
 
 | ID | Functionality | Implementation | Qualification | Current functionality / remaining work / blockers |
 |---|---|---|---|---|
@@ -84,13 +91,13 @@ Current continuation: restore ownership inventory validation, consolidate native
 | P13 | Remove redundant population authority | pending | not started | — |
 | P14 | Remove obsolete player-specific integration | pending | not started | — |
 
-## Batch 2 — Universal autonomous execution
+## Batch 2 — Autonomous simulation
 
-**Milestone 4. Universal decisions and instructions (P0).** Reuse decisions, decision_runtime, adaptive_planning, agency and embodiment; unify candidate generation, scoring, selection and external selection auditing; persist goals, constraints, deadlines, cancellation and progress. Long instructions retain eating, sleeping and other autonomy. Equivalent singleton and counted targets generate and select equivalent decisions. Related goal scope: B, C, P10 (cross-batch dependencies refer to the authoritative rows by ID).
+**Universal decisions and instructions (P0).** Reuse decisions, decision_runtime, adaptive_planning, agency and embodiment; unify candidate generation, scoring, selection and external selection auditing; persist goals, constraints, deadlines, cancellation and progress. Long instructions retain eating, sleeping and other autonomy. Equivalent singleton and counted targets generate and select equivalent decisions.
 
-**Milestone 5. Physiology and activity execution (P0).** Consolidate select_activity, complete_actor_activity, complete_action, consume_possession, reward_need and learn; unify needs, timing, start, persistence, interruption, completion, scarcity and receipts; remove remaining synchronous and counted duplication. Equivalent participants experience identical consequences. Related goal scope: D, F, P11 (cross-batch dependencies refer to the authoritative rows by ID).
+**Physiology and activity execution (P0).** Consolidate select_activity, complete_actor_activity, complete_action, consume_possession, reward_need and learn; unify needs, timing, start, persistence, interruption, completion, scarcity and receipts; remove remaining synchronous and counted duplication. Equivalent participants experience identical consequences.
 
-**Milestone 6. Scheduling, deterministic randomness and persistence (P0).** Investigate process_registry, simulation, timeskip, background_population._draw and person_ecology._score; one causal clock, stable event ordering, identity-based draws and event-driven wakeups; preserve deadlines on restart and rollback. Equivalent time increments and representations yield identical outcomes. Reuse current persistence/DoltLite for atomic transactions, crash recovery, exact rollback and reproducible branching; restore pending activities, instructions, deadlines and identity allocators. Resolve simultaneous resource contention in permanent identity order. N04–N10 are implementation goals here; final campaign qualification remains in Batch 7. Related goal scope: E, N01–N03, P12 (cross-batch dependencies refer to the authoritative rows by ID).
+**Scheduling, deterministic randomness and persistence (P0).** Investigate process_registry, simulation, timeskip, background_population._draw and person_ecology._score; one causal clock, stable event ordering, identity-based draws and event-driven wakeups; preserve deadlines on restart and rollback. Equivalent time increments and representations yield identical outcomes. Reuse current persistence/DoltLite for atomic transactions, crash recovery, exact rollback and reproducible branching; restore pending activities, instructions, deadlines and identity allocators. Resolve simultaneous resource contention in permanent identity order. N04–N10 are implementation goals here; final campaign qualification remains in Batch 7.
 
 Current continuation: integrate native decisions, physiology, scheduling and deterministic persistence; finish remaining native/count execution gaps. Exploration clock mode belongs with Batch 3. Resolve completed CI failures under the non-blocking policy.
 
@@ -162,9 +169,9 @@ Current continuation: integrate native decisions, physiology, scheduling and det
 
 Prerequisites: A03, A09, B05, D08 and E01; implement missing dependencies together with the native capability. Integrate exploration run/retry into the shared clock without retaining standalone execution.
 
-**Milestone 7. Movement, perception and exploration (P1).** Reuse native travel, navigation, presence, discovery and environmental effects for individuals, caravans and populations; preserve differences in speed, injuries, supplies and knowledge. Equivalent participants follow identical movement and perception rules. Related goal scope: K, L03, L09 (cross-batch dependencies refer to the authoritative rows by ID).
+**Movement, perception and exploration (P1).** Reuse native travel, navigation, presence, discovery and environmental effects for individuals, caravans and populations; preserve differences in speed, injuries, supplies and knowledge. Equivalent participants follow identical movement and perception rules.
 
-**Milestone 8. Combat, hunting and conflict (P1).** Investigate combat, battle_tactics, interactions, role_experience and household_life; reuse native engagement admission, tactics, equipment, fatigue, injuries, retreat, mortality and experience. Any eligible individual or group can fight and receive tactical instructions with persistent consequences. Individual combat and coordinated battle may legitimately differ by engagement, never by storage representation. Related goal scope: Q01–Q08, M07, F06–F08, H03–H08 (cross-batch dependencies refer to the authoritative rows by ID).
+**Combat, hunting and conflict (P1).** Investigate combat, battle_tactics, interactions, role_experience and household_life; reuse native engagement admission, tactics, equipment, fatigue, injuries, retreat, mortality and experience. Any eligible individual or group can fight and receive tactical instructions with persistent consequences. Individual combat and coordinated battle may legitimately differ by engagement, never by storage representation.
 
 | ID | Functionality | Implementation | Qualification | Current functionality / remaining work / blockers |
 |---|---|---|---|---|
@@ -196,7 +203,7 @@ Prerequisites: A03, A09, B05, D08 and E01; implement missing dependencies togeth
 
 ## Batch 4 — Economic participation
 
-**Milestone 9. Economy, possessions and work (P1).** Reuse native possessions, enterprise admission, production, markets, agriculture, construction and supply where supported; conserve resources, resolve contention in stable participant order and connect work to fatigue and learning. Individual and collective production and consumption use the same authoritative rules. Related goal scope: J, D09–D10 (cross-batch dependencies refer to the authoritative rows by ID).
+**Economy, possessions and work (P1).** Reuse native possessions, enterprise admission, production, markets, agriculture, construction and supply where supported; conserve resources, resolve contention in stable participant order and connect work to fatigue and learning. Individual and collective production and consumption use the same authoritative rules.
 
 | ID | Functionality | Implementation | Qualification | Current functionality / remaining work / blockers |
 |---|---|---|---|---|
@@ -216,11 +223,11 @@ Prerequisites: A03, A09, B05, D08 and E01; implement missing dependencies togeth
 
 ## Batch 5 — Social and intellectual participation
 
-**Milestone 10. Social interactions, relationships and family (P1).** Reuse native interactions, kinship, family life, presence, cooperation, negotiation, reputation and relationship effects; preserve individual relationships rather than lossy averages. Group instructions initiate real social activities with attributable consequences. Related goal scope: I, H06–H08 (cross-batch dependencies refer to the authoritative rows by ID).
+**Social interactions, relationships and family (P1).** Reuse native interactions, kinship, family life, presence, cooperation, negotiation, reputation and relationship effects; preserve individual relationships rather than lossy averages. Group instructions initiate real social activities with attributable consequences.
 
-**Milestone 11. Knowledge, memory and subjective perception (P1).** Reuse memory, discovery, decisions, interactions and person_ecology; preserve information sources, beliefs, rumours, forgetting and memory across representation changes. Observation grants no automatic knowledge; group members may know different things. Related goal scope: L, B10 (cross-batch dependencies refer to the authoritative rows by ID).
+**Knowledge, memory and subjective perception (P1).** Reuse memory, discovery, decisions, interactions and person_ecology; preserve information sources, beliefs, rumours, forgetting and memory across representation changes. Observation grants no automatic knowledge; group members may know different things.
 
-**Milestone 12. Learning, progression and special abilities (P1).** Investigate role_experience, career_reach, cultivation, seeking and decision_runtime; reuse applicable skills, teaching, career and cultivation progression. Preserve identity-specific learning; equivalent participants have equal access to progression. Related goal scope: R01–R05, B09, D12 (cross-batch dependencies refer to the authoritative rows by ID).
+**Learning, progression and special abilities (P1).** Investigate role_experience, career_reach, cultivation, seeking and decision_runtime; reuse applicable skills, teaching, career and cultivation progression. Preserve identity-specific learning; equivalent participants have equal access to progression.
 
 | ID | Functionality | Implementation | Qualification | Current functionality / remaining work / blockers |
 |---|---|---|---|---|
@@ -254,14 +261,14 @@ Prerequisites: A03, A09, B05, D08 and E01; implement missing dependencies togeth
 | R04 | Teaching and collective training | pending | not started | Reuse applicable native operations; preserve individual outcomes. |
 | R05 | Progression continuity and representation equivalence | pending | not started | Preserve identity-specific progression and replay. |
 
-## Batch 6 — Collective agency
+## Batch 6 — Collective participation
 
-**Milestone 13. Organisations, settlements and politics (P2).** Reuse native membership, governance, authority, patronage, territorial and economic operations; support collective goals and legitimate delegation without overriding member autonomy. Collective decisions produce real native consequences. Related goal scope: M, C04–C05, C10 (cross-batch dependencies refer to the authoritative rows by ID).
+**Organisations, settlements and politics (P2).** Reuse native membership, governance, authority, patronage, territorial and economic operations; support collective goals and legitimate delegation without overriding member autonomy. Collective decisions produce real native consequences.
 
 | ID | Functionality | Implementation | Qualification | Current functionality / remaining work / blockers |
 |---|---|---|---|---|
 | C04 | Organisation instruction targeting | blocked | blocked | Existing collective projection requires sched_group_identities and character actors; native institution governance operations are not equivalent to instruction admission. Requires native actor targeting integration; do not create parallel organisational executor. |
-| C10 | Delegation to members | blocked | blocked | Existing projection follows permanent population identities, not organisational authority. Inspected native governance operations do not supply an equivalent instruction delegation operation; retain existing population semantics. |
+| C10 | Delegation to members | blocked | blocked | Existing projection follows permanent population identities, not organisational authority. Audit applicable native collective agency and delegation across integrated engines before extending instruction integration; no parallel organisational executor. |
 | M01 | Collective goals and agency | pending | not started | — |
 | M02 | Organisational governance | in progress | pending | Native organization_agency.py identified; integration and qualification outstanding. |
 | M03 | Membership and delegation | in progress | pending | Native continuity.add_cohort_member now owns membership retirement as well as enrolment; existing role, joining date, significance and notes preserved. Organisational delegation remains outstanding. |
@@ -271,9 +278,9 @@ Prerequisites: A03, A09, B05, D08 and E01; implement missing dependencies togeth
 | M08 | Rituals and obligations | pending | not started | — |
 | M09 | World-system feedback loops | pending | not started | — |
 
-## Batch 7 — Integrated campaign qualification
+## Batch 7 — Integrated gameplay
 
-**Milestone 15. Conversational gameplay, replay and production qualification (P0 replay; P2 interface).** Select any protagonist, translate intentions into supported instructions, advance time and narrate verified receipts and subjective observations. Reuse existing persistence/DoltLite for exact tick rollback, replay and branching; qualify large populations and long durations. Complete campaigns run without invented authoritative outcomes. Related goal scope: N, O, P (cross-batch dependencies refer to the authoritative rows by ID).
+**Conversational gameplay, replay and production qualification (P0 replay; P2 interface).** Select any protagonist, translate intentions into supported instructions, advance time and narrate verified receipts and subjective observations. Reuse existing persistence/DoltLite for exact tick rollback, replay and branching; qualify large populations and long durations. Complete campaigns run without invented authoritative outcomes.
 
 | ID | Functionality | Implementation | Qualification | Current functionality / remaining work / blockers |
 |---|---|---|---|---|
@@ -288,5 +295,4 @@ Prerequisites: A03, A09, B05, D08 and E01; implement missing dependencies togeth
 | P07 | Lifecycle equivalence tests | pending | not started | — |
 | P08 | Replay and rollback tests | pending | not started | — |
 | P09 | Population scale qualification | pending | not started | — |
-| P15 | Audit deferred upstream patches | pending | not started | — |
 
