@@ -1231,12 +1231,13 @@ def verify_universal_execution_participants(c,participants=None):
     Return the validated snapshot for callers that need to inspect it.
     """
     participants=list(universal_execution_participants(c) if participants is None else participants)
-    verify_execution_handles(c,participants)
-    verify_compressed_execution_membership(c,participants)
+    owners=execution_participants(c)
+    verify_execution_handles(c,participants,owners=owners)
+    verify_compressed_execution_membership(c,participants,owners=owners)
     return participants
 
 
-def verify_compressed_execution_membership(c,participants):
+def verify_compressed_execution_membership(c,participants,*,owners=None):
     """Compare compressed ownership against native population membership."""
     validate_execution_ownership(participants)
     def canonical(entries):
@@ -1247,7 +1248,7 @@ def verify_compressed_execution_membership(c,participants):
                 for key,intervals in groups.items()}
     expected=canonical(
         [(origin,partition,intervals) for origin,partition,intervals,actor
-         in execution_participants(c) if actor is None]+
+         in (execution_participants(c) if owners is None else owners) if actor is None]+
         [(origin,partition,intervals) for origin,partition,intervals,_
          in unresolved_background_participants(c)])
     actual=canonical((p.origin,p.partition,p.intervals) for p in participants
@@ -1256,7 +1257,7 @@ def verify_compressed_execution_membership(c,participants):
         raise ValueError('Compressed execution membership differs from authoritative population')
 
 
-def verify_execution_handles(c,participants):
+def verify_execution_handles(c,participants,*,owners=None):
     """Check individual handles against existing authoritative identity owners."""
     validate_execution_ownership(participants)
     actors={p.handle:(p.origin,p.partition,p.intervals[0][0])
@@ -1265,11 +1266,8 @@ def verify_execution_handles(c,participants):
             for p in participants if p.representation=='latent'}
     if actors:
         verify_native_identity_links(c)
-        for actor,origin,partition,uid in c.execute("""select i.actor,i.origin,i.partition_id,i.uid
-            from sched_native_identities i join sched_roster r on r.actor=i.actor
-            join actors a on a.id=i.actor where a.actor_type='character'
-            and a.status not in ('dead','deceased','historical')"""):
-            if actors.get(actor)==(origin,partition,uid):del actors[actor]
+        for origin,partition,intervals,actor in (execution_participants(c) if owners is None else owners):
+            if actor is not None and actors.get(actor)==(origin,partition,intervals[0][0]):del actors[actor]
     if latent:
         for origin,partition,intervals,handle in latent_background_participants(c)+native_singleton_latent_participants(c):
             if latent.get(handle)==(origin,partition,intervals[0][0]):del latent[handle]
