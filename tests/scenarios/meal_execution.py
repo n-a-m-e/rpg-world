@@ -4,7 +4,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 from rpg_world.characters import actor_memory_record, persist_memory
 from rpg_world.characters import (score_named_actions,
-    colocated_kin,resolve_family_activity,observe_memory_snapshot,observe_result)
+    colocated_kin,observe_memory_snapshot,observe_result)
 from rpg_world.runtime import perceived_state
 from rpg_world.economy import dispatch_trade
 from tests.scenarios import preserve_database_path
@@ -16,6 +16,18 @@ from rpg_world.state import backup, sha
 from tests.scenarios import record_integration_receipt, has_integration_receipt, persist_checkpoint_payload, checkpoint_payload
 import argparse, os, sys, sqlite3, json, tempfile
 from pathlib import Path
+
+def resolve_family_activity(resolve,recent,character,day,tick,*,require_same_day=False,quantized_duration=True):
+    """Resolve native family activity; caller owns clock persistence and receipts."""
+    world={'day':day,'hour':tick%48//2}
+    outcome=resolve(world,character,{'action':'family','action_type':'family_duty',
+                                    'action_data':{'satisfies':{'family_responsibility':40}}})
+    duration=outcome['duration_hours'];n=int(duration*2)
+    if n<=0:raise ValueError('Family activity must advance time')
+    if require_same_day:assert world['day']==day and world['hour']==(tick+n)%48/2
+    recent(character,{'day':day,'hour':tick%48/2},'family_duty',n/2 if quantized_duration else duration)
+    return outcome,n
+
 
 def family_duty(c, score, resolve, record_recent, aeon_worker, *, crash=False):
     """Reproduce the historical family action in the caller's transaction."""

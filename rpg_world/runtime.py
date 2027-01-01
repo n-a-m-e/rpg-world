@@ -1706,56 +1706,46 @@ class Scheduler(Loop,InstructionOperations):
         return dict(state,activity=frontier_activity(kind,tick,duration,instruction,mode,
             start_location=location,decision=opening))
 
-    def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration,*,advance_clock=False):
+    def complete_actor_activity(self,c,action,actor,kind,d,fresh,duration):
         """Native actor adapter for non-basic activity settlement."""
         if kind not in fresh['scores']:
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
         elif kind.startswith('verify:'):
             journey=d['verification_journeys'][kind]
-            if not advance_clock and (fresh['verification_journeys'].get(kind)!=journey or journey['ticks']!=duration):
+            if fresh['verification_journeys'].get(kind)!=journey or journey['ticks']!=duration:
                 return {'status':'invalidated','reason':'verification journey changed before completion'}
             previous=getattr(self,'_scheduled_decision',None)
             self._scheduled_decision=fresh
             try:
-                outcome=self.retry(c,'scheduler:'+action,kind,dc=d['dc'],advance_clock=advance_clock,journey=None if advance_clock else journey)
+                outcome=self.retry(c,'scheduler:'+action,kind,dc=d['dc'],advance_clock=False,journey=journey)
             finally:self._scheduled_decision=previous
             if outcome['status'] in ('confirmed','contradicted'):
                 self.reward_need(c,actor,'training_drive',40,'train',1)
         elif kind.startswith('survey:'):
             plan=fresh['surveys'][kind]
-            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=d['dc'] if advance_clock else 12,target=plan['room'],defer=True,advance_clock=advance_clock)
+            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=d['dc'],target=plan['room'],defer=True,advance_clock=False)
             if outcome['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
         elif kind=='meal':
             if not same_meal_intention(d,fresh):
                 outcome={'status':'invalidated','reason':'meal plan changed before completion'}
-            else:outcome=self.meal(c,action,actor,fresh,advance_clock=advance_clock)
+            else:outcome=self.meal(c,action,actor,fresh,advance_clock=False)
         elif kind.startswith('eat-stock:'):
-            if advance_clock:self.advance(c,duration)
             outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),duration)
         elif kind=='family':
             kin=self.partners(c,actor)
             if not kin:outcome={'status':'invalidated','reason':'kin no longer colocated'}
             else:
-                if advance_clock:
-                    # Preserve the pinned synchronous resolver's physiology until
-                    # its equivalence to concurrent settlement is qualified.
-                    tick=self.clock(c);ch=actor_mind(c,actor);ch['name']=val(c,'select name from actors where id=?',(actor,))
-                    from .characters import resolve_family_activity
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        _,duration=resolve_family_activity(self.resolve_action,self.recent,ch,tick//48,tick)
-                    persist_actor_mind(c,actor,ch);self.advance(c,duration,skip_actor=actor)
-                else:self.reward_need(c,actor,'family_responsibility',40,'family_duty',duration/2)
+                self.reward_need(c,actor,'family_responsibility',40,'family_duty',duration/2)
                 outcome=self.finish_family(c,action,actor,kin,duration)
-        elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=advance_clock)
-        elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=advance_clock)
-        elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=advance_clock)
-        elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=advance_clock)
-        elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=advance_clock)
-        elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=advance_clock)
+        elif kind.startswith('work:'):outcome=self.job_action(c,action,actor,fresh,advance_clock=False)
+        elif kind.startswith('social:'):outcome=self.social_action(c,action,actor,fresh,advance_clock=False)
+        elif kind.startswith('news:exchange:'):outcome=self.news_action(c,action,actor,fresh,advance_clock=False)
+        elif kind=='market:bid':outcome=self.market_bid(c,action,actor,fresh,advance_clock=False)
+        elif kind=='market:delivery':outcome=self.food_delivery(c,action,actor,fresh,advance_clock=False)
+        elif kind=='aid:collect':outcome=self.aid_action(c,action,actor,fresh,advance_clock=False)
         elif kind=='travel:cancel':
             plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
             self.api.ecology.cancel_travel(c,plan);outcome={'status':'cancelled','plan':plan}
-            if advance_clock:self.advance(c,duration);outcome['duration']=duration
         else:raise AssertionError(kind)
         return outcome
 
@@ -2175,7 +2165,7 @@ class Scheduler(Loop,InstructionOperations):
         self.close_frontier(c)
         self.check(c)
 
-    def advance(self,c,n,sleep_actor=None,skip_actor=None,*,settle_actors=False):
+    def advance(self,c,n,sleep_actor=None,*,settle_actors=False):
         if type(n) is not int or n<0:raise ValueError('Invalid time advance')
         old=self.clock(c);new=old+n
         if n>1 and schema_installed(c,'sched_population_groups') and row(c,'select 1 from sched_population_groups limit 1'):
@@ -2215,7 +2205,7 @@ class Scheduler(Loop,InstructionOperations):
         dead.update(actor for actor, in c.execute('select actor from explore_minds') if actor not in opening_minds)
         # Disposable frontier-local kernel results shared by every representation.
         awake_kernel,sleep_kernel=frontier_physiology_kernels(self.api.apply_awake_need_drift,self.sleep)
-        wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,skip_actor=skip_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
+        wake=advance_actor_minds(c,n,awake_kernel,sleep=sleep_kernel,sleep_actor=sleep_actor,sleep_actors=sleep_actors,rates=rates,skip_actors=dead)
         wake_character_reviews(c,wake,new//48+1)
         c.execute('update sched_roster set observed_tick=?',(new,))
         if n:
@@ -2499,22 +2489,24 @@ class Scheduler(Loop,InstructionOperations):
             raise ValueError('Finish the active world frontier before executing an unconverted synchronous action')
         self.prepare_frontier(c)
         actor,d,tick,selected=self.register_action(c,action,actor,dc,choice=choice)
-        length=6 if selected=='family' else 2 if selected=='meal' or (selected.startswith('verify:') or selected.startswith('survey:')) else 1
-        # Plan/review boundary: don't execute an activity with old-day preconditions across midnight.
+        length=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
+        # Retain the isolated probe's day-boundary admission rule.
         if tick%48+length>=48 and selected!='sleep':
             self.advance(c,48-tick%48)
             out={'status':'replan_next_day','reason':'activity would cross day boundary'}
-        elif selected.startswith(('verify:','survey:','work:','social:','news:exchange:','eat-stock:')) or selected in ('market:bid','market:delivery','aid:collect','meal','travel:cancel','family'):
-            out=self.complete_actor_activity(c,action,actor,selected,d,d,length,advance_clock=True)
-        elif selected in ('sleep','idle'):
-            duration=4 if selected=='sleep' else 1
-            self.advance(c,duration,**({'sleep_actor':actor} if selected=='sleep' else {}))
-            out=self.settle_activity_effect(selected,None);out['duration']=duration
-        else:raise ValueError(f'No action handler for {selected}')
+            self.finish_frontier_action(c,action,dict(id=action,actor=actor,selected=selected,tick_before=tick,
+                tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=actor_mind(c,actor)['needs']))
+            self.close_frontier(c)
+        else:
+            activity=frontier_activity(selected,tick,length,d.get('instruction'),start_location=actor_location(c,actor),decision=d)
+            self.persist_frontier_activity(c,action,actor,activity)
+            for _ in range(length):
+                self.advance(c,1,settle_actors=True)
+                self.close_frontier(c)
+                if val(c,'select result from sched_actions where id=?',(action,)) is not None:break
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
-        result=dict(id=action,actor=actor,selected=selected,tick_before=tick,tick_after=self.clock(c),native_day=self.sim.current_day(c),outcome=out,needs=actor_mind(c,actor)['needs'])
-        self.finish_frontier_action(c,action,result);self.close_frontier(c);self.check(c);return json.loads(dump(result))
+        self.check(c);return self.action_receipt(c,action,actor,dc,choice=choice)
 
 # Ordered by increasing integration depth. Install/verification names are
 # explicit because each layer has distinct integrity checks.

@@ -636,8 +636,8 @@ class SharedFrontierForwardingTest(unittest.TestCase):
                     collected = []
                     with patch.object(StoryScheduler, 'advance', autospec=True) as parent, patch.object(
                             supply, 'reconcile_supply_shipments', side_effect=lambda runtime,db:collected.append(db)) as collect:
-                        scheduler.advance(c, 1, sleep_actor=3, skip_actor=5, settle_actors=settle)
-                        parent.assert_called_once_with(scheduler, c, 1, 3, 5, settle_actors=settle)
+                        scheduler.advance(c, 1, sleep_actor=3, settle_actors=settle)
+                        parent.assert_called_once_with(scheduler, c, 1, 3, settle_actors=settle)
                         collect.assert_called_once_with(scheduler,c)
                     self.assertEqual(collected, [c])
 

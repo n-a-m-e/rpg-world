@@ -117,11 +117,11 @@ class NewsScheduler(_SupplyScheduler):
         c.execute('insert into news_contacts(interaction,action,actor,target,invitation_tick) values(?,?,?,?,?)',(i,action,a,b,t))
         if advance_clock:self.advance(c,1)
         return {'status':'invited','interaction':i,'target':b,'due_day':day+1,'duration':1,'physical_meeting':False}
-    def advance(self,c,n,sleep_actor=None,skip_actor=None,*,settle_actors=False):
-        if not self.installed_news(c):return super().advance(c,n,sleep_actor,skip_actor,settle_actors=settle_actors)
+    def advance(self,c,n,sleep_actor=None,*,settle_actors=False):
+        if not self.installed_news(c):return super().advance(c,n,sleep_actor,settle_actors=settle_actors)
         with local_contact_responses(self.interactions,self.relationships,'news_contacts',
                 'Local news exchange could not be delivered.'):
-            super().advance(c,n,sleep_actor,skip_actor,settle_actors=settle_actors)
+            super().advance(c,n,sleep_actor,settle_actors=settle_actors)
         self.collect_news(c)
     def candidate_report(self,c,source,target):
         # Only share if sender's OWN relationship warrants it. Receiver can refuse a stable ID already seen.

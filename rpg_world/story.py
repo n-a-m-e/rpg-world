@@ -156,13 +156,13 @@ class StoryScheduler(WorkScheduler):
         c.execute('insert into story_contacts(interaction,action,actor,target,invitation_tick) values(?,?,?,?,?)',(i,action,a,target,tick))
         if advance_clock:self.advance(c,1)
         return {'status':'invited','interaction':i,'target':target,'due_day':day+1,'duration':1,'physical_meeting':False}
-    def advance(self,c,n,sleep_actor=None,skip_actor=None,*,settle_actors=False):
+    def advance(self,c,n,sleep_actor=None,*,settle_actors=False):
         if self.story_installed(c):
             with local_contact_responses(self.interactions,self.relationships,'story_contacts',
                     'Local invitation could not be delivered to the intended recipient.'):
-                super().advance(c,n,sleep_actor,skip_actor,settle_actors=settle_actors)
+                super().advance(c,n,sleep_actor,settle_actors=settle_actors)
             self.collect_replies(c)
-        else:super().advance(c,n,sleep_actor,skip_actor,settle_actors=settle_actors)
+        else:super().advance(c,n,sleep_actor,settle_actors=settle_actors)
     def collect_replies(self,c):
         tick=self.clock(c);day=tick//48
         for j in c.execute("""select x.*,i.status,i.resolved_day,i.recipient_actor_id from story_contacts x

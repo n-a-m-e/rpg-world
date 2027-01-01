@@ -569,7 +569,7 @@ def need_reconsider_crossed(before,after,threshold):
     return any(before.get(k,0)<limit<=after.get(k,0) for k,limit in gates)
 
 
-def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=None,sleep_actors=(),rates=None,skip_actors=()):
+def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,sleep_actors=(),rates=None,skip_actors=()):
     """Apply the same pinned physiological kernels to individual or shared state.
 
     The pinned Aevum awake/sleep kernels read and mutate only needs. Equivalent
@@ -579,7 +579,6 @@ def advance_actor_minds(c,ticks,awake,*,sleep=None,sleep_actor=None,skip_actor=N
     import json
     sleepers=set(sleep_actors)
     skips=set(skip_actors)
-    if skip_actor is not None:skips.add(skip_actor)
     if sleep_actor is not None:sleepers.add(sleep_actor)
     if schema_installed(c,'sched_actor_detail'):
         rows=c.execute("""select m.actor,case when d.need_state is null then m.payload end,d.need_state from explore_minds m
@@ -694,18 +693,6 @@ def colocated_kin(c,actor,*,active_only=True,include_names=False):
     restriction=" and a.status='active' order by a.id" if active_only else ''
     return c.execute(f"""select distinct {columns} from kinship_links k join actors a on a.id=k.actor_b_id
         where k.actor_a_id=? and k.ended_day is null and a.current_location_id=?{restriction}""",(actor,loc)).fetchall()
-
-
-def resolve_family_activity(resolve,recent,character,day,tick,*,require_same_day=False,quantized_duration=True):
-    """Resolve native family activity; caller owns clock persistence and receipts."""
-    world={'day':day,'hour':tick%48//2}
-    outcome=resolve(world,character,{'action':'family','action_type':'family_duty',
-                                    'action_data':{'satisfies':{'family_responsibility':40}}})
-    duration=outcome['duration_hours'];n=int(duration*2)
-    if n<=0:raise ValueError('Family activity must advance time')
-    if require_same_day:assert world['day']==day and world['hour']==(tick+n)%48/2
-    recent(character,{'day':day,'hour':tick%48/2},'family_duty',n/2 if quantized_duration else duration)
-    return outcome,n
 
 
 def preparation_scores(score,character,day,hour,*,names=('prepare',)):
