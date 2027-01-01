@@ -1768,9 +1768,6 @@ class Scheduler(Loop,InstructionOperations):
         phase=self.subset_activity_phase(c,cohort,tick,activity)
         if phase=='running':return [(count,state)]
         state.pop('activity')
-        if phase=='interrupted':
-            return [(count,record_subset_receipt(state,activity,tick,
-                self.settle_activity_effect(activity['kind'],None,phase=phase)))]
         canonical=captured_basic_activity(activity)
         unavailable='activity no longer feasible' if canonical else 'food is no longer held or edible'
         def consume(item):
@@ -1784,7 +1781,7 @@ class Scheduler(Loop,InstructionOperations):
                     return {'status':'invalidated','reason':unavailable}
             portions=min(count,food['portions']) if food else 0
             return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
-        outcome=self.settle_activity_effect(activity['kind'],consume)
+        outcome=self.settle_activity_effect(activity['kind'],consume,phase=phase)
         portions=outcome.get('food_consumed',0)
         remainder=[]
         learning=None
@@ -1919,9 +1916,9 @@ class Scheduler(Loop,InstructionOperations):
                 groups[cohort]=[]
                 due=False
                 for intervals,state in states:
-                    activity=state.get('activity')
+                    phase=self.subset_activity_phase(c,cohort,now,state.get('activity'))
                     for first,last in intervals:
-                        if self.subset_activity_phase(c,cohort,now,activity)!='running':
+                        if phase!='running':
                             pending.append((('cohort',cohort,first,''),'subset',(cohort,first,last,state)))
                             due=True
                         else:groups[cohort].append(([(first,last)],state))

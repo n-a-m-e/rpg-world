@@ -62,7 +62,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | D03 | Activity start and opening context | pending | — |
 | D04 | Activity duration | in progress | Existing waking_duration now applies sleep scaling for native and counted minds; frontier_duration and pinned resolver retained. Qualification deferred. |
 | D05 | Running activity persistence | pending | — |
-| D06 | Activity interruption | in progress | Existing shared effect dispatcher now produces the same interrupted outcome for native and counted settlement; qualification deferred. |
+| D06 | Activity interruption | in progress | Existing shared effect dispatcher now produces the same interrupted outcome for native and counted settlement; qualification deferred. Counted interruption and completion now use the same effect and receipt path; completion eligibility evaluated once per equivalent state rather than per identity interval. Qualification deferred. |
 | D07 | Completion validation | in progress | Live native settlement and inherited counted history use existing complete_action for final activity status and finish time; historical validation retained. Qualification deferred. |
 | D08 | Native consequence execution | in progress | Merged native held and collective-granted possession consumption into existing consume_possession; counted debit already uses same native transaction; specialist effects remain distinct. |
 | D09 | Personal and collective effect allocation | in progress | Existing native possession debit shared for individual and counted portions; removed separate inherited food settlement function. |
