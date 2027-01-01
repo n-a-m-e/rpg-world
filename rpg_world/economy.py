@@ -605,7 +605,7 @@ def reconcile_procurement(c,contract_status,*,retire_nonopen=False):
     for pid,cid in c.execute("select id,json_extract(metadata_json,'$.external_contract') from opportunity_proposals where status='draft' and json_extract(metadata_json,'$.external_contract') is not null order by id").fetchall():
         external=contract_status(cid)
         if (external!='open' if retire_nonopen else external in ('accepted','fulfilled','expired','cancelled','failed')):
-            c.execute("update opportunity_proposals set status='expired' where id=? and status='draft'",(pid,))
+            project_procurement_terminal(c,pid,'expired',None,draft_expiry_only=True)
             changes.append(dict(proposal=pid,contract=cid,status=external))
     return changes
 
@@ -648,7 +648,7 @@ def reconcile_work_lifecycle(runtime,c,board,day,em):
             c.execute("update work_jobs set status='expired_pending' where contract=?",(contract.id,))
     runtime.save(c,board)
     # Reclaim completed output of expired jobs, never pay a lapsed contract or give away inputs.
-    for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending'").fetchall():
+    for j in c.execute("select j.*,o.status as order_status from work_jobs j join craft_production_orders o on o.id=j.order_id where j.status='expired_pending' order by j.contract").fetchall():
         if j['order_status']=='completed':
             ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
             assert runtime.qty(c,ent,2)>=2
@@ -660,8 +660,8 @@ def reconcile_work_lifecycle(runtime,c,board,day,em):
 def fulfil_work_job(runtime,c,action,a,board,contract,cid,em,ent,day,*,advance_clock=True):
     """Native delivery, conserved wage settlement and persistent learning."""
     j=row(c,'select * from work_jobs where contract=?',(cid,));assert j['actor']==a and j['status']=='processing'
-    order=j['order_id'];assert val(c,'select status from craft_production_orders where id=?',(order,))=='completed'
-    assert production_produced(c,order)==contract.qty
+    order=j['order_id'];progress=metallurgy_progress(c,order)
+    assert progress['status']=='completed' and progress['produced']==contract.qty
     assert runtime.qty(c,ent,2)==contract.qty
     w,m=runtime.projection(c);before=runtime.accounts(c)[a];stock_before=runtime.qty(c,em,2);board.fulfil(w,cid,str(a))
     # No fabricated market time series: retain upstream delivery quantity plus real native before/after observation.
@@ -681,8 +681,8 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day,*
     before=runtime.qty(c,em,raw);runtime.stock(c,em,raw,-2,target=ent)
     order=runtime.craft.create_production_order(c,site,2,due_day=contract.deadline_tick,metadata={'questless_contract':cid,'actor':a,'action':action})
     runtime.craft.process_order(c,order,day)
-    assert val(c,'select status from craft_production_orders where id=?',(order,))=='in_progress'
-    assert production_consumed(c,order)==2
+    progress=metallurgy_progress(c,order)
+    assert progress['status']=='in_progress' and progress['consumed']==2
     assert runtime.qty(c,ent,raw)==0 and runtime.qty(c,em,raw)==before-2
     c.execute("insert into work_jobs values(?,?,?,?,'processing')",(cid,a,order,action))
     runtime.event(c,'accepted_and_started',cid,{'actor':a,'order':order,'raw_reserved_consumed':2,'delivery_day':val(c,'select next_review_day from craft_production_orders where id=?',(order,)),'plan':d['work']})
