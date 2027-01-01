@@ -1233,7 +1233,7 @@ def universal_execution_participants(c):
         for origin,partition,intervals,_ in unresolved_background_participants(c))
     participants.extend(
         ExecutionParticipant(origin,partition,intervals,'latent',latent)
-        for origin,partition,intervals,latent in latent_background_participants(c))
+        for origin,partition,intervals,latent in latent_background_participants(c)+native_singleton_latent_participants(c))
     validate_execution_ownership(participants)
     return sorted(participants,key=lambda p:(p.origin,p.partition,p.intervals,p.representation))
 
@@ -1321,10 +1321,6 @@ def verify_execution_handles(c,participants):
             for p in participants if p.representation=='actor'}
     latent={p.handle:(p.origin,p.partition,p.intervals[0][0])
             for p in participants if p.representation=='latent'}
-    if len(actors)!=sum(p.representation=='actor' for p in participants):
-        raise ValueError('Duplicate actor execution handle')
-    if len(latent)!=sum(p.representation=='latent' for p in participants):
-        raise ValueError('Duplicate latent execution handle')
     if actors:
         verify_native_identity_links(c)
         for actor,origin,partition,uid in c.execute("""select i.actor,i.origin,i.partition_id,i.uid
@@ -1342,6 +1338,7 @@ def verify_execution_handles(c,participants):
 def validate_execution_ownership(participants):
     """Reject duplicate permanent membership without expanding UID intervals."""
     namespaces={}
+    handles=set()
     for participant in participants:
         if not participant.intervals:
             raise ValueError('Empty execution participant membership')
@@ -1351,6 +1348,9 @@ def validate_execution_ownership(participants):
                 raise ValueError('Invalid execution participant handle')
             if len(participant.intervals)!=1 or participant.intervals[0][0]!=participant.intervals[0][1]:
                 raise ValueError('Individual execution participant requires singleton membership')
+            key=(representation,participant.handle)
+            if key in handles:raise ValueError(f'Duplicate {representation} execution handle')
+            handles.add(key)
         elif representation in ('counted','background'):
             if participant.handle is not None:
                 raise ValueError('Compressed execution participant cannot have an individual handle')

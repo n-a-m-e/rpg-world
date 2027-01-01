@@ -18,7 +18,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | A06 | Overlapping social membership | pending | — |
 | A07 | Universal actor capabilities | pending | — |
 | A08 | Separate social identity from computational membership | pending | — |
-| A09 | Exclusive biological execution ownership | pending | — |
+| A09 | Exclusive biological execution ownership | in progress | Existing ownership validator now rejects duplicate native actor and latent handles at every inventory validation; separate handle checks removed. Execution transfer remains pending. Qualification deferred. |
 | A10 | Personal, per-member and collective state scopes | pending | — |
 
 ## B. Autonomous decision-making
@@ -106,7 +106,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
 | G01 | Permanent identity allocation and reservation | pending | — |
-| G02 | Complete background identity coverage | pending | — |
+| G02 | Complete background identity coverage | in progress | Universal inventory now includes existing unlinked singleton native latent provider, consistent with authoritative handle verification; autonomous execution and reservoir overlap reconciliation remain pending. Qualification deferred. |
 | G03 | Human population participation | pending | — |
 | G04 | Animal population participation | pending | — |
 | G05 | Monster population participation | pending | — |
