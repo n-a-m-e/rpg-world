@@ -787,7 +787,7 @@ class StoryMigrationTest(unittest.TestCase):
                         c.execute('create table news_config(id integer)')
                 with connect(path) as c:
                     before = digest(c)
-                for command in (['run', '--prefix', 'probe'], ['step', 'probe'],
+                for command in (['run', '--prefix', 'probe'], ['advance', '1'],
                                 ['view', '--actor', '1'], ['verify']):
                     with self.subTest(layer=layer, command=command[0]), \
                          patch.object(story, 'StoryScheduler') as scheduler, \

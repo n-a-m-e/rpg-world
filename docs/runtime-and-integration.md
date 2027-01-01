@@ -20,36 +20,42 @@ layers are runtime (autonomous), economy (work), story, supply and news
 (default). Each layer refuses to bypass a later installed layer. Exploration
 has its own entry point: `python -m rpg_world.environment --help`.
 
-Install, run and verify from a compatible parent database with matching upstream
+Install, advance and verify from a compatible parent database with matching upstream
 sources, using disposable copies:
 
 ```sh
 python -m rpg_world.runtime --sources SRC --db SCHED.db install --base EXPLORE.db
-python -m rpg_world.runtime --sources SRC --db SCHED.db run --count 10 --prefix autonomous
+python -m rpg_world.runtime --sources SRC --db SCHED.db advance 10
 python -m rpg_world.runtime --sources SRC --db SCHED.db verify
 
 python -m rpg_world.economy --sources SRC --db WORK.db install --base SCHED.db
-python -m rpg_world.economy --sources SRC --db WORK.db run --count 10 --prefix work
+python -m rpg_world.economy --sources SRC --db WORK.db advance 10
 python -m rpg_world.economy --sources SRC --db WORK.db verify
 
 python -m rpg_world.story --sources SRC --db STORY.db install --base WORK.db
-python -m rpg_world.story --sources SRC --db STORY.db run --count 10 --prefix story
+python -m rpg_world.story --sources SRC --db STORY.db advance 10
 python -m rpg_world.story --sources SRC --db STORY.db verify
 
 python -m rpg_world --layer supply --sources SRC --db SUPPLY.db install --base STORY.db
-python -m rpg_world --layer supply --sources SRC --db SUPPLY.db run --count 10 --prefix renewal
+python -m rpg_world --layer supply --sources SRC --db SUPPLY.db advance 10
 python -m rpg_world --layer supply --sources SRC --db SUPPLY.db verify
 
 python -m rpg_world --layer news --sources SRC --db NEWS.db install --base SUPPLY.db
-python -m rpg_world --layer news --sources SRC --db NEWS.db run --count 10 --prefix diffusion
+python -m rpg_world --layer news --sources SRC --db NEWS.db advance 10
 python -m rpg_world --layer news --sources SRC --db NEWS.db verify
 python -m rpg_world --layer news --sources SRC --db NEWS.db view --actor 142
 ```
 
-The layers support explicit action steps (`step ID --actor ACTOR`); runtime
-also accepts `--dc DC`. Story and supply support actor-specific views. The
-scheduler uses durable receipts, and retries reuse saved decisions rather than
-rescoring.
+Submit a durable request for any ordinary actor using
+`instruct ID --actor ACTOR --choice ACTION` (or the existing cohort and permanent
+identity targets), then use `advance TICKS` and actor-relative `outcomes`.
+Optional `--expected-tick` and `--expected-state` on instruction submission
+reject stale observations before any new request or materialisation; identical
+instruction retries retain their existing authorisation. Every actor still
+uses the same decision frontier. Story and supply support actor-specific views.
+The isolated explicit step command and its custom difficulty override are
+removed. Historical non-universal continuation verifiers still use sequential
+`run`; do not use it for universal campaigns.
 
 ## Sparse permanent background identities
 

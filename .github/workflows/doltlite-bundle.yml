@@ -147,7 +147,7 @@ jobs:
                   create table world_state(id integer primary key,current_day integer);
                   insert into world_state values(1,0);
                   create table cohorts(id integer primary key);
-                  create table possessions(id integer primary key);
+                  create table possessions(id integer primary key,holder_actor_id integer,item_type text,status text,quantity integer);
                   create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
                   create table decisions(id integer primary key);
                   create table goals(id integer primary key);
@@ -156,17 +156,17 @@ jobs:
                   create table civilian_enterprises(id integer primary key);
                   create table market_goods(id integer primary key);
                   insert into locations values(5);
-                  insert into actors values(645,'character','active',5);
+                  insert into actors values(645,'character','active',5),(142,'character','active',5);
                   create table explore_clock(tick integer);
                   insert into explore_clock values(40);
                   create table explore_minds(actor integer,payload text);
-                  insert into explore_minds values(645,'{"needs":{}}');
-                  insert into sched_roster values(645,40);
+                  insert into explore_minds values(645,'{"needs":{}}'),(142,'{"needs":{}}');
+                  insert into sched_roster values(645,40),(142,40);
                   insert into sched_config values(1,645,'fixture');
               """)
               scheduler=Scheduler.__new__(Scheduler)
               scheduler.sim=SimpleNamespace(current_day=lambda db:scheduler.clock(db)//48)
-              scheduler.decide=lambda db,actor:{"selected":"sleep","scores":{"sleep":10,"idle":-100}}
+              scheduler.decide=lambda db,actor:{"selected":"sleep" if actor==645 else "idle","scores":{"sleep":10 if actor==645 else -101,"idle":-100}}
               scheduler.check=lambda db:None
               scheduler.api=SimpleNamespace(apply_awake_need_drift=lambda *args:None)
               scheduler.sleep=lambda *args:None
@@ -174,19 +174,24 @@ jobs:
               initial_player=digest(c)
               def character_action():
                   with c:
-                      result=scheduler.step(c,"player:1",645,choice="idle")
+                      c.execute("begin immediate")
+                      scheduler.instruct(c,"chosen",645,"idle")
+                      scheduler.simulate_tick(c)
+                      result=scheduler.action_receipt(c,"frontier:40:645")
                       commit_world_tick(c)
                   return result
               receipt=character_action()
               assert receipt["selected"]=="idle" and receipt["tick_after"]==41
-              assert tuple(c.execute("SELECT started_tick,due_tick,finished_tick,status FROM sched_activities WHERE action='player:1'").fetchone())==(40,41,41,"completed")
+              assert tuple(c.execute("SELECT started_tick,due_tick,finished_tick,status FROM sched_activities WHERE action='frontier:40:645'").fetchone())==(40,41,41,"completed")
+              assert scheduler.action_receipt(c,"frontier:40:142")["selected"]=="idle"
+              assert c.execute("SELECT consumed_action FROM sched_instructions WHERE id='chosen'").fetchone()[0]=="frontier:40:645"
               advanced_player=digest(c)
               assert rollback_world_tick(c,40,"player_replay")==40
               assert digest(c)==initial_player
               assert character_action()==receipt
               assert digest(c)==advanced_player
               c.close()
-              print("Production player choice DoltLite replay PASS")
+              print("Concurrent instruction DoltLite replay PASS")
               c=sqlite3.connect(pathlib.Path(tmp)/"sequence.db",isolation_level=None)
               c.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
               opening=c.execute("SELECT dolt_commit('-A','-m','opening')").fetchone()[0]

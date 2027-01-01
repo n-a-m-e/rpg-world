@@ -2440,28 +2440,20 @@ class Scheduler(Loop,InstructionOperations):
             if mem:c.execute('insert into sched_perceptions values(?,?,?,?)',(actor,target,tick,dump(mem)))
         event=self.sim.log_event(c,self.sim.SimEvent(self.clock(c)//48,'family_duty','Family duty completed',dump({'actor':actor,'kin':kin,'duration_ticks':n}),source_actor_id=actor,location_id=loc,visibility='private'))
         return dict(status='completed',kin=kin,event=event,learning=self.learn(c,action,actor,'family:duty'),duration=n)
-    def action_receipt(self,c,action,actor=None,dc=12,*,choice=None):
+    def action_receipt(self,c,action,actor=None,dc=12):
         old=row(c,'select actor,decision,result from sched_actions where id=?',(action,))
         if old:
             if actor is not None and old[0]!=actor:raise ValueError('conflicting duplicate actor')
             if json.loads(old[1]).get('dc')!=dc:raise ValueError('conflicting duplicate DC')
-            if json.loads(old[1]).get('requested_choice')!=choice:raise ValueError('conflicting duplicate choice')
             if old[2] is None:raise ValueError('Action is still in progress')
             return json.loads(old[2])
         return None
 
-    def register_action(self,c,action,actor,dc,*,choice=None,defer_idle=False):
+    def register_action(self,c,action,actor,dc,*,defer_idle=False):
         actor=actor if actor is not None else val(c,'select next_actor from sched_config')
         if actor is None:actor=val(c,'select min(actor) from sched_roster')
         assert row(c,'select 1 from sched_roster where actor=?',(actor,))
         d=capability_decision(c,actor,self.decide(c,actor));d['dc']=dc;tick=self.clock(c)
-        if choice is not None:
-            if choice not in d['scores']:raise ValueError('Action is not currently eligible')
-            if not supported_frontier_activity(choice):raise ValueError(f'No action handler for {choice}')
-            # Explicit step selection is only syntactic sugar for a durable
-            # one-tick request, subject to the same conflict rules as any actor.
-            self.instruct(c,f'step:{action}',actor,choice,1)
-            d['requested_choice']=choice
         selected,_,_=self.select_activity(c,actor,tick,d)
         if defer_idle and selected=='idle' and not d.get('instruction'):return actor,d,tick,selected
         c.execute('insert into sched_actions values(?,?,?,?,null)',(action,actor,tick,dump(d)))
@@ -2477,15 +2469,15 @@ class Scheduler(Loop,InstructionOperations):
                 and consumed_action is null and consumed_decision is null
                 and id=(select json_extract(decision,'$.instruction') from sched_actions where id=?)""",(action,action))
 
-    def step(self,c,action,actor=None,dc=12,*,choice=None):
+    def step(self,c,action,actor=None,dc=12):
         if row(c,"select 1 from sched_biology where id='native/unknown'"):
             raise ValueError('Use instruct and advance for universal concurrent simulation; synchronous step is not a world frontier')
-        receipt=self.action_receipt(c,action,actor,dc,choice=choice)
+        receipt=self.action_receipt(c,action,actor,dc)
         if receipt is not None:return receipt
         if row(c,"select 1 from sched_activities where status='running'"):
             raise ValueError('Finish the active world frontier before executing an unconverted synchronous action')
         self.prepare_frontier(c)
-        actor,d,tick,selected=self.register_action(c,action,actor,dc,choice=choice)
+        actor,d,tick,selected=self.register_action(c,action,actor,dc)
         length=self.frontier_duration(selected,d,lambda kind:self.waking_duration(c,actor,kind))
         # Retain the isolated probe's day-boundary admission rule.
         if tick%48+length>=48 and selected!='sleep':
@@ -2503,7 +2495,7 @@ class Scheduler(Loop,InstructionOperations):
                 if val(c,'select result from sched_actions where id=?',(action,)) is not None:break
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
         c.execute('update sched_config set next_actor=?',(next_actor,))
-        self.check(c);return self.action_receipt(c,action,actor,dc,choice=choice)
+        self.check(c);return self.action_receipt(c,action,actor,dc)
 
 # Ordered by increasing integration depth. Install/verification names are
 # explicit because each layer has distinct integrity checks.
@@ -2534,8 +2526,9 @@ def scheduler_summary(scheduler,c):
 def scheduler_cli(argv, factories, *, default_layer):
     """Shared CLI for all five scheduler layers, retaining their verification policies.
 
-    Each action is one caller-owned transaction; the CLI never bypasses a later
-    installed layer or overwrites a checkpoint. Instantiate only the selected
+    Instructions use caller-owned transactions; advance commits the shared
+    frontier. The CLI never bypasses a later installed layer or overwrites a
+    checkpoint. Instantiate only the selected
     scheduler after argument and checkpoint checks.
     """
     p=argparse.ArgumentParser()
@@ -2548,13 +2541,11 @@ def scheduler_cli(argv, factories, *, default_layer):
     s=p.add_subparsers(dest='cmd',required=True)
     i=s.add_parser('install');i.add_argument('--base',required=True);i.add_argument('--work-bindings')
     r=s.add_parser('run');r.add_argument('--count',type=int,default=10);r.add_argument('--prefix',required=True)
-    st=s.add_parser('step');st.add_argument('id');st.add_argument('--actor',type=int);st.add_argument('--choice');st.add_argument('--expected-tick',type=int);st.add_argument('--expected-state')
-    if default_layer=='scheduler':
-        st.add_argument('--dc',type=int,default=12)
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
     ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--cohort',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
+    ins.add_argument('--expected-tick',type=int);ins.add_argument('--expected-state')
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');ct=cancel.add_mutually_exclusive_group(required=True);ct.add_argument('--actor',type=int);ct.add_argument('--cohort',type=int)
     resume=s.add_parser('resume-autonomy');rt=resume.add_mutually_exclusive_group(required=True);rt.add_argument('--actor',type=int);rt.add_argument('--cohort',type=int)
@@ -2582,9 +2573,6 @@ def scheduler_cli(argv, factories, *, default_layer):
     rb=s.add_parser('rollback');rb.add_argument('tick',type=int);rb.add_argument('--branch',required=True)
     fork=s.add_parser('fork');fork.add_argument('commit');fork.add_argument('--branch',required=True)
     a=p.parse_args(argv)
-    if a.cmd=='step' and a.choice is not None and a.actor is None:p.error('--choice requires --actor')
-    if a.cmd=='step' and a.expected_tick is not None and a.choice is None:p.error('--expected-tick requires --choice')
-    if a.cmd=='step' and a.expected_state is not None and a.choice is None:p.error('--expected-state requires --choice')
     def open_campaign():
         c=connect(a.db)
         if a.timeline:
@@ -2620,6 +2608,11 @@ def scheduler_cli(argv, factories, *, default_layer):
         with contextlib.closing(open_campaign()) as c, c:
             c.execute('begin immediate')
             if a.cmd=='instruct':
+                if (a.expected_state is not None or a.expected_tick is not None) and not row(c,'select 1 from sched_instructions where id=?',(a.id,)):
+                    if a.expected_state is not None and digest(c)!=a.expected_state:
+                        raise ValueError('World state changed; refresh available actions')
+                    if a.expected_tick is not None and val(c,'select tick from explore_clock')!=a.expected_tick:
+                        raise ValueError('World tick changed; refresh available actions')
                 terms=dict(kind=a.kind,priority=a.priority,delay=a.delay,location=a.location,window=a.window)
                 if a.background is not None:
                     sys.path.insert(0,str(source(Path(a.sources),'Caerness-*')))
@@ -2773,26 +2766,17 @@ def scheduler_cli(argv, factories, *, default_layer):
             if digest(c)!=state:raise ValueError('Scene discovery modified world state')
             print(dump(result))
     else:
-        # Print only after the same step has completed; earlier run receipts
-        # remain durable if a subsequent independent transaction fails.
-        actions=[a.id] if a.cmd=='step' else (f'{a.prefix}:{i}' for i in range(a.count))
-        for action in actions:
+        # Historical sequential verification only; universal worlds reject step.
+        for action in (f'{a.prefix}:{i}' for i in range(a.count)):
             with contextlib.closing(open_campaign()) as c:
                 if a.checkpoint_actions:
                     c.execute('SELECT * FROM dolt_log LIMIT 1').fetchone()
                 with c:
                     c.execute('begin immediate')
-                    if a.cmd=='step' and a.expected_state is not None:
-                        if not row(c,'select 1 from sched_actions where id=?',(action,)) and digest(c)!=a.expected_state:
-                            raise ValueError('World state changed; refresh available actions')
-                    if a.cmd=='step' and a.expected_tick is not None:
-                        if not row(c,'select 1 from sched_actions where id=?',(action,)) and w.clock(c)!=a.expected_tick:
-                            raise ValueError('World tick changed; refresh available actions')
-                    result=(w.step(c,action,a.actor,a.dc,choice=a.choice) if a.cmd=='step' and layer=='scheduler'
-                            else w.step(c,action,a.actor,choice=a.choice) if a.cmd=='step' else w.step(c,action))
+                    result=w.step(c,action)
                     if a.checkpoint_actions:
                         result=dict(result,checkpoint=commit_world_tick(c))
-                print(dump(result),flush=a.cmd=='run' and layer!='scheduler')
+                print(dump(result),flush=layer!='scheduler')
 
 
 def main(argv=None):

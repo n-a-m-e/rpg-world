@@ -67,11 +67,12 @@ class SharedCLITests(unittest.TestCase):
         class Stub:
             def __init__(self,sources):
                 outer.assertEqual(sources,'not-native')
-            def step(self,c,action,actor=None,dc=12,*,choice=None):
+            def step(self,c,action,actor=None,dc=12):
                 outer.assertTrue(c.in_transaction)
-                c.execute('insert into receipts values(?,?,?)',(action,actor,dc))
+                if not val(c,'select 1 from receipts where id=?',(action,)):
+                    c.execute('insert into receipts values(?,?,?)',(action,actor,dc))
                 if action==fail:raise RuntimeError('injected failure')
-                return dict(id=action,actor=actor,dc=dc,layer=layer,**({'choice':choice} if choice is not None else {}))
+                return dict(id=action,actor=actor,dc=dc,layer=layer)
             def verify_full(self,c):outer.assertFalse(c.in_transaction)
             check=verify_full
             def summary_(self,c):return {'layer':layer,'receipts':val(c,'select count(*) from receipts')}
@@ -94,19 +95,20 @@ class SharedCLITests(unittest.TestCase):
                         factories={'work':self.factory('work','day:1')})
         with connect(self.db) as c:
             self.assertEqual([r[0] for r in c.execute('select id from receipts')],['day:0'])
-        self.assertEqual(self.invoke('work',['step','day:1','--actor','645']),
-                         [{'id':'day:1','actor':645,'dc':12,'layer':'work'}])
+        self.assertEqual([r['id'] for r in self.invoke('work',['run','--count','2','--prefix','day'])],
+                         ['day:0','day:1'])
         self.assertEqual(self.invoke('work',['verify']),[{'layer':'work','receipts':2}])
 
-    def test_removed_daily_probe_rejected_without_copy_or_engine_loading(self):
+    def test_removed_isolated_commands_rejected_without_copy_or_engine_loading(self):
         destination=self.db.with_name('probe.db')
         with connect(self.db) as c:
             before=digest(c)
         factory=Mock(side_effect=AssertionError('Removed command must not load engines'))
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-            self.invoke('scheduler',['daily-meal-probe','--base',str(self.db),'--actor','645'],
-                        factories={'scheduler':factory},db=destination)
-        self.assertEqual(error.exception.code,2)
+        for command in (['daily-meal-probe','--base',str(self.db),'--actor','645'],
+                        ['step','chosen','--actor','645','--choice','idle']):
+            with self.subTest(command=command[0]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                self.invoke('scheduler',command,factories={'scheduler':factory},db=destination)
+            self.assertEqual(error.exception.code,2)
         factory.assert_not_called()
         self.assertFalse(destination.exists())
         with connect(self.db) as c:
@@ -174,37 +176,38 @@ class SharedCLITests(unittest.TestCase):
             self.invoke('news',['choices','--actor','142'],factories={'news':Writer})
         with connect(self.db) as c:self.assertEqual(digest(c),before)
 
-    def test_same_tick_state_change_rejects_player_choice(self):
+    def test_instruction_snapshot_conflicts_and_idempotent_retry(self):
         with connect(self.db) as c:
-            c.execute('create table sched_actions(id text primary key)')
-            c.execute('create table world_marker(value integer)')
-            c.execute('insert into world_marker values(1)')
+            c.executescript(runtime.SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(142,'character','active');
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+                create table world_marker(value integer);insert into world_marker values(1);
+            """)
             before=digest(c)
             c.execute('update world_marker set value=2')
             current=digest(c)
-        with self.assertRaisesRegex(ValueError,'World state changed'):
-            self.invoke('news',['step','stale','--actor','142','--choice','sleep','--expected-state',before])
+        factory={'news':Mock(side_effect=AssertionError('Instruction must not load engines'))}
+        args=['instruct','chosen','--actor','142','--choice','sleep']
+        for expected,message in ((['--expected-state',before],'World state changed'),
+                                 (['--expected-tick','39'],'World tick changed')):
+            with self.assertRaisesRegex(ValueError,message):
+                self.invoke('news',args+expected,factories=factory)
+            with connect(self.db) as c:self.assertEqual(digest(c),current)
+        snapshot=['--expected-state',current,'--expected-tick','40']
+        result=self.invoke('news',args+snapshot,factories=factory)[0]
+        self.assertEqual((result['actor'],result['choice'],result['activates_tick']),(142,'sleep',40))
         with connect(self.db) as c:
-            self.assertEqual(digest(c),current)
-        self.assertEqual(self.invoke('news',['step','fresh','--actor','142','--choice','sleep','--expected-state',current])[0]['choice'],'sleep')
-
-    def test_stale_player_choice_rejected(self):
-        with connect(self.db) as c:
-            c.execute('create table sched_actions(id text primary key)')
-        base=self.factory('news')
-        class Clocked(base):
-            def clock(self,c):return 41
-        with self.assertRaisesRegex(ValueError,'World tick changed'):
-            self.invoke('news',['step','stale','--actor','142','--choice','sleep','--expected-tick','40'],factories={'news':Clocked})
-        with connect(self.db) as c:
-            self.assertEqual(val(c,'select count(*) from receipts'),0)
-        self.assertEqual(self.invoke('news',['step','fresh','--actor','142','--choice','sleep','--expected-tick','41'],factories={'news':Clocked})[0]['choice'],'sleep')
-
-    def test_explicit_choice_dispatch(self):
-        self.assertEqual(self.invoke('news',['step','chosen','--actor','142','--choice','sleep']),
-                         [{'id':'chosen','actor':142,'dc':12,'layer':'news','choice':'sleep'}])
+            self.assertEqual(val(c,'select count(*) from sched_actions'),0)
+            c.execute('update explore_clock set tick=41')
+            after=digest(c)
+        self.assertEqual(self.invoke('news',args+snapshot,factories=factory)[0],result)
+        with self.assertRaisesRegex(ValueError,'Conflicting instruction ID'):
+            self.invoke('news',args[:-1]+['idle']+snapshot,factories=factory)
+        with connect(self.db) as c:self.assertEqual(digest(c),after)
         with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
-            self.invoke('news',['step','invalid','--choice','sleep'])
+            self.invoke('news',['instruct','invalid','--choice','sleep'],factories=factory)
+        factory['news'].assert_not_called()
 
     def test_layer_dispatch_view_and_guard_before_construction(self):
         factories={x:self.factory(x) for x in ('supply','news')}
@@ -215,12 +218,12 @@ class SharedCLITests(unittest.TestCase):
             with self.subTest(layer=layer),contextlib.redirect_stderr(io.StringIO()) as err:
                 def forbidden(sources):self.fail('constructed obsolete layer')
                 with self.assertRaises(SystemExit):
-                    self.invoke(layer,['step','bad'],factories={layer:forbidden})
+                    self.invoke(layer,['advance','1'],factories={layer:forbidden})
                 self.assertIn('news',err.getvalue())
         self.assertEqual(self.invoke('news',['view','--actor','645']),
                          [{'actor':645,'layer':'news'}])
 
-    def test_install_copies_parent_and_scheduler_dc(self):
+    def test_install_copies_parent(self):
         with connect(self.db) as c:before=digest(c)
         target=self.db.with_name('child.db')
         self.assertEqual(self.invoke('story',['install','--base',str(self.db)],db=target),
@@ -228,8 +231,6 @@ class SharedCLITests(unittest.TestCase):
         with connect(self.db) as c:self.assertEqual(digest(c),before)
         with self.assertRaises(FileExistsError):
             self.invoke('story',['install','--base',str(self.db)],db=target)
-        self.assertEqual(self.invoke('scheduler',['step','check','--actor','7','--dc','19']),
-                         [{'id':'check','actor':7,'dc':19,'layer':'scheduler'}])
 
 
 class SharedOperationTests(unittest.TestCase):
@@ -2854,46 +2855,58 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(runtime.instruction_selection(c,1,40,candidates)[1],('low','native:walk','prefer'))
             self.assertEqual(scheduler.cancel_instruction(c,'block',1)['cancelled_tick'],40)
 
-    def test_player_choice_replay_and_conflicts(self):
+    def test_concurrent_instruction_replay_and_conflicts(self):
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
-        scheduler.sim=Mock()
-        scheduler.sim.current_day.side_effect=lambda db:scheduler.clock(db)//48
-        scheduler.decide=lambda db,actor:{'selected':'sleep','scores':{'sleep':10,'idle':-100,'unimplemented':0}}
+        scheduler.sim=N(current_day=lambda db:scheduler.clock(db)//48)
+        scheduler.decide=lambda db,actor:{'selected':'sleep' if actor==645 else 'idle',
+            'scores':{'sleep':10 if actor==645 else -101,'idle':-100,'unimplemented':-102}}
         scheduler.check=Mock()
         scheduler.api=N(apply_awake_need_drift=lambda *args:None)
         scheduler.sleep=lambda *args:None
+        scheduler.resolve_action=lambda *args:{'duration_hours':.5}
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+"""
+                create table cohorts(id integer primary key);
                 create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
-                insert into actors values(645,'character','active',5);
+                insert into actors values(645,'character','active',5),(142,'character','active',5);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(40);
                 create table explore_minds(actor integer,payload text);
-                insert into explore_minds values(645,'{"needs":{}}');
-                insert into sched_roster values(645,40);
+                insert into explore_minds values(645,'{"needs":{}}'),(142,'{"needs":{}}');
+                insert into sched_roster values(645,40),(142,40);
                 insert into sched_config values(1,645,'fixture');
             """)
             before=digest(c)
-            with self.assertRaisesRegex(ValueError,'not currently eligible'):
-                scheduler.step(c,'invalid',645,choice='teleport')
-            self.assertEqual(digest(c),before)
-            with self.assertRaisesRegex(ValueError,'No action handler'):
-                scheduler.step(c,'unsupported',645,choice='unimplemented')
-            self.assertEqual(digest(c),before)
             c.execute('SAVEPOINT replay')
-            receipt=scheduler.step(c,'player:1',645,choice='idle')
-            self.assertEqual(receipt['selected'],'idle')
-            self.assertEqual(receipt['tick_after'],41)
-            after=digest(c)
-            self.assertEqual(scheduler.step(c,'player:1',645,choice='idle'),receipt)
-            with self.assertRaisesRegex(ValueError,'conflicting duplicate choice'):
-                scheduler.step(c,'player:1',645,choice='sleep')
-            self.assertEqual(digest(c),after)
+            scheduler.instruct(c,'unavailable',645,'teleport')
+            scheduler.simulate_tick(c)
+            self.assertEqual(scheduler.action_receipt(c,'frontier:40:645')['selected'],'sleep')
+            self.assertIsNone(val(c,"select consumed_action from sched_instructions where id='unavailable'"))
             c.execute('ROLLBACK TO replay')
             self.assertEqual(digest(c),before)
-            self.assertEqual(scheduler.step(c,'player:1',645,choice='idle'),receipt)
-            self.assertEqual(digest(c),after)
+            scheduler.instruct(c,'unsupported',645,'unimplemented')
+            with self.assertRaisesRegex(ValueError,'No action handler'):
+                scheduler.simulate_tick(c)
+            c.execute('ROLLBACK TO replay')
+            self.assertEqual(digest(c),before)
+            def run():
+                instruction=scheduler.instruct(c,'chosen',645,'idle')
+                scheduler.simulate_tick(c)
+                receipt=scheduler.action_receipt(c,'frontier:40:645')
+                self.assertEqual((receipt['selected'],receipt['tick_after']),('idle',41))
+                self.assertEqual(scheduler.action_receipt(c,'frontier:40:142')['selected'],'idle')
+                self.assertEqual(val(c,"select consumed_action from sched_instructions where id='chosen'"),'frontier:40:645')
+                after=digest(c)
+                self.assertEqual(scheduler.instruct(c,'chosen',645,'idle'),instruction)
+                with self.assertRaisesRegex(ValueError,'Conflicting instruction ID'):
+                    scheduler.instruct(c,'chosen',645,'sleep')
+                self.assertEqual(digest(c),after)
+                return receipt,after
+            expected=run()
+            c.execute('ROLLBACK TO replay')
+            self.assertEqual(digest(c),before)
+            self.assertEqual(run(),expected)
             c.execute('RELEASE replay')
 
     def test_duplicate_receipt_rejects_conflicting_request_without_mutation(self):
@@ -2975,7 +2988,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 with sqlite3.connect(path) as c:
                     c.execute(f'create table {table}(id integer)')
                     before = digest(c)
-                for command in (['run', '--prefix', 'probe'], ['step', 'probe'], ['verify']):
+                for command in (['run', '--prefix', 'probe'], ['advance', '1'], ['verify']):
                     with self.subTest(table=table, command=command[0]), \
                          patch.object(runtime, 'Scheduler') as scheduler, \
                          contextlib.redirect_stderr(io.StringIO()) as err:

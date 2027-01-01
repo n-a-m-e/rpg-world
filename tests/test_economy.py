@@ -1008,7 +1008,7 @@ class WorkMigrationTest(unittest.TestCase):
                     c.execute(f'create table {table}(id integer)')
                     before = digest(c)
                 for command in (['run', '--prefix', 'probe'],
-                                ['step', 'probe'], ['verify']):
+                                ['advance', '1'], ['verify']):
                     with self.subTest(table=table, command=command[0]), \
                          patch.object(economy, 'WorkScheduler') as scheduler, \
                          contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1022,7 +1022,7 @@ class WorkMigrationTest(unittest.TestCase):
                 # Test the published module command with no upstream engines.
                 result = subprocess.run(
                     [sys.executable, '-S', '-m', 'rpg_world.economy',
-                     *prefix, 'step', 'probe'], capture_output=True, text=True)
+                     *prefix, 'advance', '1'], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(entrypoint, result.stderr)
                 with connect(path) as c:
