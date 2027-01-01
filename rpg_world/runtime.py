@@ -1775,8 +1775,7 @@ class Scheduler(Loop,InstructionOperations):
             if (not food or not self.food_activity_candidates(state['needs'],(item,))
                 or not model_allows_activity(c,model,activity['kind'])):
                 return {'status':'invalidated','reason':unavailable}
-            portions=min(count,food['portions']) if food else 0
-            return self.settle_food_possession(c,item,food['owner'] if food else None,portions)
+            return self.settle_food_possession(c,item,food['owner'],min(count,food['portions']))
         outcome=self.settle_activity_effect(activity['kind'],consume,phase=phase)
         portions=outcome.get('food_consumed',0)
         remainder=[]
@@ -1853,14 +1852,13 @@ class Scheduler(Loop,InstructionOperations):
     def settle_frontier_actor(self,c,activity,now):
         action,actor,kind,start,due,location,current,alive,travel=activity
         phase=frontier_completion_status(kind,start,due,now,alive=bool(alive),location_unchanged=current==location,travel=bool(travel))
+        if phase=='running':return
         if phase=='interrupted':
             outcome=self.settle_activity_effect(kind,None,phase=phase)
-        elif phase=='running':
-            return
         else:
             d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
+            if phase=='settle':fresh=capability_decision(c,actor,self.decide(c,actor))
             def consume(item):
-                fresh=capability_decision(c,actor,self.decide(c,actor))
                 if kind not in fresh['scores']:
                     return {'status':'invalidated','reason':'activity no longer feasible'}
                 if d.get('collective_cohort') is not None:
@@ -1870,10 +1868,9 @@ class Scheduler(Loop,InstructionOperations):
                     if cohort is not None:return self.consume_possession(c,action,actor,item,now-start,cohort=cohort)
                 return self.consume_possession(c,action,actor,item,now-start)
             def specialist():
-                fresh=capability_decision(c,actor,self.decide(c,actor))
                 fresh['selected']=kind
                 return self.complete_actor_activity(c,action,actor,kind,d,fresh,now-start)
-            outcome=self.settle_activity_effect(kind,consume,specialist)
+            outcome=self.settle_activity_effect(kind,consume,specialist,phase=phase)
             if self.clock(c)!=now:
                 raise ValueError('Activity settlement must not advance the shared world clock')
         outcome['duration']=now-start
