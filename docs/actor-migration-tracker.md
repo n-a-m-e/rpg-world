@@ -6,6 +6,55 @@ Baseline: 173 existing migration tasks. Pending means unassessed for migration, 
 
 Mandatory constraints: no new modules, execution engines, duplicate functions, abstraction layers, duplicate state, compatibility wrappers, upstream patches or speculative functionality. Modify existing code and callers, remove superseded code, minimise code growth. Do not introduce replacement architecture. Record blockers rather than bypassing these constraints.
 
+## Primary objective and universal protagonist roadmap
+
+Create a deterministic, autonomous world in which any individual or group can become the currently controlled protagonist, with access to all applicable native Caerness simulation capabilities through representation-independent execution.
+
+Caerness remains authoritative; RPG World integrates and consolidates native functionality. An individual is a population of one. Capabilities depend on actual species, attributes, skills, resources, knowledge, circumstances and authority, never on storage representation or camera selection. Resolution changes computational detail, not behavioural rules or capability access. Observation and instruction are independent; any number of eligible targets may receive instructions simultaneously while all participants retain autonomy. One permanent identity, one execution owner, one authoritative timeline. Identical initial state, configuration, seed and ordered inputs must reproduce identical canonical outcomes; restore any historical tick and branch reproducibly. These are requirements, not claims of current implementation.
+
+### Milestones and acceptance gates
+
+| Milestone | Priority | Existing tracker scope | Implementation and acceptance |
+|---|---|---|---|
+| 1. Permanent identity and ownership | P0 | A02–A10, G01–G06, G09–G11, H, P13 | Reuse background_population, person_ecology, population_reconciliation, resolution_controller and household_life; allocate permanent identities at birth, retire at death, transfer ownership atomically, prevent duplicate execution and order by permanent identity. Every living character has exactly one identity and execution owner. |
+| 2. Universal capabilities and targeting | P0 | A04–A10, B05, C02–C05, G14 | Admit individuals, groups and subsets using actual capabilities and authority; deduplicate overlapping membership. Reuse native embodiment and capability admission; use native singleton execution for unqualified compressed effects. Representation alone never rejects an otherwise feasible action. |
+| 3. Remove privileged player behaviour | P0 | A01, O02–O04, P14 | Investigate player, actions, turns, simulation, memory, interactions and embodiment; remove player-specific autonomy, memory, interaction and combat exceptions; generalise existing action entry points. Changing observation alone leaves authoritative outcomes unchanged. |
+| 4. Universal decisions and instructions | P0 | B, C, P10 | Reuse decisions, decision_runtime, adaptive_planning, agency and embodiment; unify candidate generation, scoring, selection and external selection auditing; persist goals, constraints, deadlines, cancellation and progress. Long instructions retain eating, sleeping and other autonomy. Equivalent singleton and counted targets generate and select equivalent decisions. |
+| 5. Physiology and activity execution | P0 | D, F, P11 | Consolidate select_activity, complete_actor_activity, complete_action, consume_possession, reward_need and learn; unify needs, timing, start, persistence, interruption, completion, scarcity and receipts; remove remaining synchronous and counted duplication. Equivalent participants experience identical consequences. |
+| 6. Scheduling and deterministic randomness | P0 | E, N01–N03, P12 | Investigate process_registry, simulation, timeskip, background_population._draw and person_ecology._score; one causal clock, stable event ordering, identity-based draws and event-driven wakeups; preserve deadlines on restart and rollback. Equivalent time increments and representations yield identical outcomes. |
+| 7. Movement, perception and exploration | P1 | K, L03, L09 | Reuse native travel, navigation, presence, discovery and environmental effects for individuals, caravans and populations; preserve differences in speed, injuries, supplies and knowledge. Equivalent participants follow identical movement and perception rules. |
+| 8. Combat, hunting and conflict | P1 | Q01–Q08, M07, F06–F08, H03–H08 | Investigate combat, battle_tactics, interactions, role_experience and household_life; reuse native engagement admission, tactics, equipment, fatigue, injuries, retreat, mortality and experience. Any eligible individual or group can fight and receive tactical instructions with persistent consequences. Individual combat and coordinated battle may legitimately differ by engagement, never by storage representation. |
+| 9. Economy, possessions and work | P1 | J, D09–D10 | Reuse native possessions, enterprise admission, production, markets, agriculture, construction and supply where supported; conserve resources, resolve contention in stable participant order and connect work to fatigue and learning. Individual and collective production and consumption use the same authoritative rules. |
+| 10. Social interactions, relationships and family | P1 | I, H06–H08 | Reuse native interactions, kinship, family life, presence, cooperation, negotiation, reputation and relationship effects; preserve individual relationships rather than lossy averages. Group instructions initiate real social activities with attributable consequences. |
+| 11. Knowledge, memory and subjective perception | P1 | L, B10 | Reuse memory, discovery, decisions, interactions and person_ecology; preserve information sources, beliefs, rumours, forgetting and memory across representation changes. Observation grants no automatic knowledge; group members may know different things. |
+| 12. Learning, progression and special abilities | P1 | R01–R05, B09, D12 | Investigate role_experience, career_reach, cultivation, seeking and decision_runtime; reuse applicable skills, teaching, career and cultivation progression. Preserve identity-specific learning; equivalent participants have equal access to progression. |
+| 13. Organisations, settlements and politics | P2 | M, C04–C05, C10 | Reuse native membership, governance, authority, patronage, territorial and economic operations; support collective goals and legitimate delegation without overriding member autonomy. Collective decisions produce real native consequences. |
+| 14. Lossless adaptive resolution | P0 throughout | G, A09–A10, F10, P02–P04 | Reuse promotion/demotion, preserve needs, memory, skills, relationships, activities, instructions, deadlines and randomness. Split only when meaningful state diverges; recombine equivalent states losslessly. Avoid unnecessary expansion; use native detailed execution when compressed equivalence is unproven. Representation changes preserve canonical outcomes. |
+| 15. Conversational gameplay, replay and production qualification | P0 replay; P2 interface | N, O, P | Select any protagonist, translate intentions into supported instructions, advance time and narrate verified receipts and subjective observations. Reuse existing persistence/DoltLite for exact tick rollback, replay and branching; qualify large populations and long durations. Complete campaigns run without invented authoritative outcomes. |
+
+Native module names identify investigation targets, not proof that all listed functionality exists or is already integrated. Record upstream limitations rather than inventing parallel implementations.
+
+### Functional batches
+
+1. Universal character foundations (milestones 1–4): identity, ownership, capabilities, targeting, player independence, decisions and instructions.
+2. Shared execution foundations (5–6): finish current activity and physiology consolidation; unify deterministic scheduling.
+3. Physical world capabilities (7–8): movement, perception, exploration, combat, hunting, injury and mortality.
+4. Economic and social capabilities (9–11): work, resources, trade, family, relationships, knowledge and memory.
+5. Progression and collective capabilities (12–13): learning, cultivation, organisations, settlements and politics.
+6. Integrated qualification (14–15): lossless resolution, replay, rollback, conversational gameplay and scale.
+
+Continue existing activity consolidation alongside foundational identity and decision work; do not restart. Determinism, ownership and representation independence are invariants in every batch. Exhaustive qualification may follow coherent batches, but known failures remain visible and unqualified functionality is not verified.
+
+### Standard porting procedure
+
+For each capability: (1) inspect pinned native functions, state, scheduling and effects; (2) identify duplicated or incomplete integration; (3) reuse native operations through existing execution paths; (4) generalise individual/group targeting and autonomous/instructed invocation; (5) preserve identities, state, instructions and deterministic ordering; (6) require real authoritative effects and receipts; (7) compress only where equivalent, otherwise use native individual execution; (8) remove superseded code; (9) qualify singleton, counted and mixed execution; (10) record evidence and blockers. No new modules, engines, duplicate functions, abstraction layers, state, compatibility wrappers, upstream patches or speculative functionality. Minimise code growth.
+
+### Qualification and tracking
+
+Compare complete canonical logical state, not necessarily raw storage bytes: identities, needs, resources, skills, memories, relationships, instructions, activities, deadlines, events and receipts. Test singleton versus population of one; N singletons versus counted N; mixed representation; promotion and demotion mid-activity; group versus equivalent individual instructions; autonomous versus instructed identical action effects; camera independence; stable participant ordering; time-increment independence; scarcity; combat and mortality; restart; rollback/replay and reproducible branching. Qualify scale and long-duration operation. Track native source, individual/group execution, autonomous/instructed invocation, compression equivalence, replay qualification, removed code, commits and blockers independently. Documentation is not functional progress.
+
+Final acceptance campaign: control a farmer travelling to town, a trading caravan, a hunting wolf, an army defending territory and a settlement managing supplies in the same world. Advance one month while everyone remains autonomous. Observe a soldier's actual injuries, memories, skills and relationships; return to army control without state loss. Roll back before battle, replay identical instructions and verify identical outcomes, then branch with a changed instruction.
+
 ## A. Actor foundation
 
 | ID | Functionality | Status | Evidence / blocker |
@@ -259,7 +308,30 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | P14 | Remove obsolete player-specific integration | pending | — |
 | P15 | Audit deferred upstream patches | pending | — |
 
-## Implementation order
+## Q. Combat, hunting and conflict
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| Q01 | Native combat eligibility and engagement creation | pending | Investigate pinned native combat operations. |
+| Q02 | Individual and group combat targeting and instructions | pending | Same applicable rules; no representation restriction. |
+| Q03 | Tactical selection, movement and coordinated battle | pending | Investigate battle_tactics and native engagement semantics. |
+| Q04 | Equipment, skills, fatigue and morale | pending | Reuse applicable native consequences. |
+| Q05 | Injury, treatment, retreat and surrender | pending | Reuse native health and interaction effects where supported. |
+| Q06 | Hunting and predator/prey participation | pending | Investigate native functionality; no speculative replacement. |
+| Q07 | Casualty identity, mortality and experience reconciliation | pending | Cross-reference H and R; preserve attribution. |
+| Q08 | Combat representation equivalence and replay | pending | Compare equivalent engagements, not different tactical scenarios. |
+
+## R. Character progression
+
+| ID | Functionality | Status | Evidence / blocker |
+|---|---|---|---|
+| R01 | Native skill and role experience | pending | Investigate role_experience. |
+| R02 | Career progression and specialisation | pending | Investigate career_reach. |
+| R03 | Cultivation and applicable special abilities | pending | Investigate cultivation and seeking. |
+| R04 | Teaching and collective training | pending | Reuse applicable native operations; preserve individual outcomes. |
+| R05 | Progression continuity and representation equivalence | pending | Preserve identity-specific progression and replay. |
+
+## Implementation order (existing consolidation sequence; governed by roadmap above)
 
 1. Consolidate existing instruction targeting and lifecycle.
 2. Generalise existing autonomous decisions and capability eligibility.
