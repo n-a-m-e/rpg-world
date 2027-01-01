@@ -1712,24 +1712,25 @@ class Scheduler(Loop,InstructionOperations):
             outcome={'status':'invalidated','reason':'activity no longer feasible'}
         elif kind.startswith('verify:'):
             journey=d['verification_journeys'][kind]
-            if fresh['verification_journeys'].get(kind)!=journey or journey['ticks']!=duration:
+            if not advance_clock and (fresh['verification_journeys'].get(kind)!=journey or journey['ticks']!=duration):
                 return {'status':'invalidated','reason':'verification journey changed before completion'}
             previous=getattr(self,'_scheduled_decision',None)
             self._scheduled_decision=fresh
             try:
-                outcome=self.retry(c,'scheduler:'+action,kind,dc=d['dc'],advance_clock=False,journey=journey)
+                outcome=self.retry(c,'scheduler:'+action,kind,dc=d['dc'],advance_clock=advance_clock,journey=None if advance_clock else journey)
             finally:self._scheduled_decision=previous
             if outcome['status'] in ('confirmed','contradicted'):
                 self.reward_need(c,actor,'training_drive',40,'train',1)
         elif kind.startswith('survey:'):
             plan=fresh['surveys'][kind]
-            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=12,target=plan['room'],defer=True,advance_clock=False)
+            outcome=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=d['dc'] if advance_clock else 12,target=plan['room'],defer=True,advance_clock=advance_clock)
             if outcome['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
         elif kind=='meal':
             if not same_meal_intention(d,fresh):
                 outcome={'status':'invalidated','reason':'meal plan changed before completion'}
             else:outcome=self.meal(c,action,actor,fresh,advance_clock=advance_clock)
         elif kind.startswith('eat-stock:'):
+            if advance_clock:self.advance(c,duration)
             outcome=self.consume_owned_stock(c,action,actor,int(kind.split(':',1)[1]),duration)
         elif kind=='family':
             kin=self.partners(c,actor)
@@ -1746,6 +1747,7 @@ class Scheduler(Loop,InstructionOperations):
         elif kind=='travel:cancel':
             plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
             self.api.ecology.cancel_travel(c,plan);outcome={'status':'cancelled','plan':plan}
+            if advance_clock:self.advance(c,duration);outcome['duration']=duration
         else:raise AssertionError(kind)
         return outcome
 
@@ -2505,28 +2507,12 @@ class Scheduler(Loop,InstructionOperations):
         if tick%48+length>=48 and selected!='sleep':
             self.advance(c,48-tick%48)
             out={'status':'replan_next_day','reason':'activity would cross day boundary'}
-        elif selected.startswith('verify:'):
-            self._scheduled_decision=d
-            try:out=self.retry(c,'scheduler:'+action,selected,dc=dc)
-            finally:self._scheduled_decision=None
-            if out['status'] in ('confirmed','contradicted'):
-                self.reward_need(c,actor,'training_drive',40,'train',1)
-        elif selected.startswith('survey:'):
-            plan=d['surveys'][selected]
-            out=self.run(c,'scheduler:'+action,actor,plan['peer'],plan['site'],skill=100,dc=dc,target=plan['room'],defer=True)
-            if out['status']=='objective_created':self.reward_need(c,actor,'training_drive',30,'train',1)
-        elif selected.startswith(('work:','social:','news:exchange:')) or selected in ('market:bid','market:delivery','aid:collect','meal'):
+        elif selected.startswith(('verify:','survey:','work:','social:','news:exchange:','eat-stock:')) or selected in ('market:bid','market:delivery','aid:collect','meal','travel:cancel'):
             out=self.complete_actor_activity(c,action,actor,selected,d,d,length,advance_clock=True)
-        elif selected.startswith('eat-stock:'):
-            self.advance(c,1);out=self.consume_owned_stock(c,action,actor,int(selected.split(':',1)[1]),1)
         elif selected=='family':out=self.family(c,action,actor,d)
         elif selected=='sleep':
             # Single authoritative time passage; sleeping actor uses native sleep recovery.
             self.advance(c,4,sleep_actor=actor);out=dict(status='completed',duration=4)
-        elif selected=='travel:cancel':
-            plan=val(c,"select id from travel_plans where subject_kind='actor' and subject_id=? and status in ('active','stalled') order by id limit 1",(actor,))
-            self.api.ecology.cancel_travel(c,plan)
-            self.advance(c,1);out=dict(status='cancelled',plan=plan,duration=1)
         elif selected=='idle':self.advance(c,1);out=dict(status='completed',duration=1)
         else:raise ValueError(f'No action handler for {selected}')
         next_actor=val(c,'select coalesce(min(actor),(select min(actor) from sched_roster)) from sched_roster where actor>?',(actor,))
