@@ -1552,7 +1552,6 @@ def advance_group_needs(c,before,after,awake,sleep):
         transformed=transform_identified_execution_subsets(identified,
             lambda count,state:advance_execution_subsets([(count,state)],before,after,awake,sleep,scale,sleep_scale,sleep_threshold=threshold))
         store_identified_group_execution(c,cohort,transformed,after)
-        store_execution_subsets(c,cohort,[(sum(b-a+1 for a,b in members),state) for members,state in transformed],after)
 
 
 def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,opening_state=None):
