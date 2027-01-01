@@ -2111,7 +2111,7 @@ class Scheduler(Loop,InstructionOperations):
         for cohort,plan in plans.items():
             store_identified_group_execution(c,cohort,plan,tick)
         synchronize_detail(c,tick)
-        if row(c,"select 1 from sched_instructions where kind='stay' limit 1"):
+        if row(c,"select 1 from sched_instructions where kind='stay' and cancelled_tick is null and interrupted_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?) limit 1",(tick,tick)):
             enforce_stay_constraints(c,tick)
         self.prepare_frontier(c)
         travel_sql="""exists(select 1 from travel_plans p where p.subject_kind='actor' and p.subject_id=x.actor and p.status='active')""" if schema_installed(c,'travel_plans') else '0'
@@ -2137,9 +2137,11 @@ class Scheduler(Loop,InstructionOperations):
                 where a.status not in ('dead','deceased','historical') and (q.actor is null or q.due_tick<=? or exists(
                     select 1 from sched_instructions i where i.actor=r.actor and i.kind in ('once','prefer','avoid')
                     and i.choice not like 'native:%' and i.activates_tick<=? and (i.expires_tick is null or i.expires_tick>?)
-                    and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null)) and not exists
+                    and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null
+                    and (i.window_start is null or (i.window_start<i.window_end and ?%48>=i.window_start and ?%48<i.window_end)
+                         or (i.window_start>i.window_end and (?%48>=i.window_start or ?%48<i.window_end))))) and not exists
                 (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
-                order by r.actor""",(tick,tick,tick)).fetchall()
+                order by r.actor""",(tick,tick,tick,tick,tick,tick,tick)).fetchall()
         for actor, in sorted(free,key=lambda entry:key(entry[0])):
             self.schedule_frontier_actor(c,tick,actor,universal,urgent_food)
 

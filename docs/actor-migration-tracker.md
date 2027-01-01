@@ -81,7 +81,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | E04 | Event-driven actor reviews | in progress | Shared idle event eligibility entry point; native ungated providers retain bounded attention; native review cadence remains separate. Qualification deferred. |
 | E05 | Physiological wake events | in progress | Shared physiological idle eligibility and sleep duration scaling; wake storage remains representation-specific. Qualification deferred. |
 | E06 | Resource availability wake events | pending | — |
-| E07 | Instruction deadline events | pending | — |
+| E07 | Instruction deadline events | in progress | Subday wake eligibility now respects instruction time windows and ignores inactive stay constraints. Qualification deferred. |
 | E08 | Activity completion events | pending | — |
 | E09 | Stable execution ordering | pending | — |
 | E10 | Resolution-independent deadlines | pending | — |
