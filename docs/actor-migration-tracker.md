@@ -2,9 +2,9 @@
 
 See [architecture](universal-actor-architecture.md) and [deferred patches](deferred-caerness-patches.md).
 
-Baseline: 173 tasks pending migration verification. Existing functionality is not presumed absent or migrated. Step 1 (tracker establishment) is documentation only and does not complete a functional task.
+Baseline: 173 existing migration tasks. Pending means unassessed for migration, not absent functionality. Track implementation independently of qualification: pending, in progress, ported (qualification deferred), blocked, verified. Preserve IDs. Record implementation evidence and qualification separately. Continue coherent functional batches without waiting for exhaustive intermediate tests.
 
-Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly discovered tasks. Complete only with native integration, regression evidence, and no redundant behavioural execution for the migrated scope. Record commit/test evidence and blockers beside each changed status. Continue unrelated patch-free tasks when blocked.
+Mandatory constraints: no new modules, execution engines, duplicate functions, abstraction layers, duplicate state, compatibility wrappers, upstream patches or speculative functionality. Modify existing code and callers, remove superseded code, minimise code growth. Do not introduce replacement architecture. Record blockers rather than bypassing these constraints.
 
 ## A. Actor foundation
 
@@ -27,8 +27,8 @@ Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly di
 |---|---|---|---|
 | B01 | Native actor context construction | pending | — |
 | B02 | Shared candidate generation | pending | — |
-| B03 | Deterministic highest-utility selection | pending | — |
-| B04 | Stable decision tie-breaking | pending | — |
+| B03 | Deterministic highest-utility selection | in progress | [b251c1d](https://github.com/n-a-m-e/rpg-world/commit/b251c1d409666a1d470642371290845c9da5f195): existing integration uses highest utility; native bypass remains; qualification deferred. |
+| B04 | Stable decision tie-breaking | in progress | b251c1d: reuse existing lexical tie-break; qualification deferred. |
 | B05 | Capability-based action eligibility | pending | — |
 | B06 | Physiological decision priorities | pending | — |
 | B07 | Personality and preference scoring | pending | — |
@@ -41,14 +41,14 @@ Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly di
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| C01 | Common instruction admission | pending | — |
+| C01 | Common instruction admission | in progress | [52769d5](https://github.com/n-a-m-e/rpg-world/commit/52769d59d315416d5f7e98778b0c01d8726f50ac): shared individual/cohort admission; native actor targeting remains; qualification deferred. |
 | C02 | Individual instruction targeting | pending | — |
 | C03 | Population instruction targeting | pending | — |
 | C04 | Organisation instruction targeting | pending | — |
 | C05 | Instruction authority and priorities | pending | — |
 | C06 | Persistent goals and constraints | pending | — |
 | C07 | Long-duration instructions | pending | — |
-| C08 | Instruction interruption and cancellation | pending | — |
+| C08 | Instruction interruption and cancellation | in progress | 52769d5: shared cancellation; interruption migration remains; qualification deferred. |
 | C09 | Instruction progress and deadlines | pending | — |
 | C10 | Delegation to members | pending | — |
 | C11 | Verified instruction completion | pending | — |
@@ -57,7 +57,7 @@ Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly di
 
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
-| D01 | Universal activity selection | pending | — |
+| D01 | Universal activity selection | in progress | b251c1d: shared highest-score selection; candidate generation and execution remain distinct; qualification deferred. |
 | D02 | Activity participation | pending | — |
 | D03 | Activity start and opening context | pending | — |
 | D04 | Activity duration | pending | — |
@@ -252,7 +252,7 @@ Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly di
 | P07 | Lifecycle equivalence tests | pending | — |
 | P08 | Replay and rollback tests | pending | — |
 | P09 | Population scale qualification | pending | — |
-| P10 | Remove redundant decision paths | pending | — |
+| P10 | Remove redundant decision paths | in progress | b251c1d: removed weighted-selection candidate-generation monkey patch; remaining paths unassessed. |
 | P11 | Remove redundant activity paths | pending | — |
 | P12 | Remove redundant schedulers | pending | — |
 | P13 | Remove redundant population authority | pending | — |
@@ -261,14 +261,13 @@ Statuses: pending, in progress, blocked, complete. Preserve IDs; append newly di
 
 ## Implementation order
 
-1. Establish this baseline.
-2. Audit actor and player dependencies; remove designated player requirements.
-3. Integrate deterministic native decision provider and universal instructions.
-4. Integrate actor composition, capabilities, property and relationships.
-5. Integrate identity membership, activity execution, physiology and scheduling.
-6. Integrate compression, lifecycle, movement, knowledge and organisational participation.
-7. Verify rollback, conversational interface and representation equivalence.
-8. Remove redundant paths only after regression verification.
-9. Review deferred patches only after practical patch-free work is exhausted.
+1. Consolidate existing instruction targeting and lifecycle.
+2. Generalise existing autonomous decisions and capability eligibility.
+3. Consolidate existing activity selection, execution and consequences.
+4. Unify physiological advancement and event scheduling.
+5. Port existing permanent identities, population ownership and representation transitions to native actors.
+6. Integrate existing domain functionality: lifecycle, relationships, economy, environment, knowledge and organisations.
+7. Consolidate existing rollback and conversational interfaces; qualify major milestones together.
+8. Remove remaining redundant paths and qualify representation equivalence and scale. Record upstream limitations without patching upstream.
 
-After each pass record task IDs, native functions reused, redundant code removed, tests and results, blockers, upstream patch count and next unblocked task. Update this tracker in the same change as implementation evidence.
+Update this tracker with each functional batch: task IDs, existing functions reused or modified, redundant code removed, implementation status, qualification status and blockers. Do not count documentation as functional implementation.
