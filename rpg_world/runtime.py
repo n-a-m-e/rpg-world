@@ -165,10 +165,7 @@ def choose_frontier_activity(decision, allowed, request):
     urgent=urgent_choice(decision)
     if urgent:return urgent,None,True
     if request:return request[1],request,False
-    selected=decision.get('selected')
-    if selected not in allowed:
-        selected=best_scored_action({key:decision['scores'][key] for key in allowed})
-    return selected,None,False
+    return best_scored_action({key:decision['scores'][key] for key in allowed}),None,False
 
 
 def permanent_execution_key(actor,identity=None):
@@ -595,10 +592,8 @@ def native_instruction_decision(c, actor, tier, day, original):
         candidate=keys[choice]
         evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
     else:
-        # Retain the upstream weighted choice and audit. Reuse the already
-        # generated feasible set, avoiding a second context-cache mutation.
-        with patch.object(decision_runtime,'generate_candidates',new=lambda *args:feasible):
-            candidate,evaluation=decision_runtime.choose_candidate(c,actor,tier,day,envelope)
+        candidate=keys[best_scored_action({key:keys[key].utility for key in allowed})]
+        evaluation=decision_runtime.record_external_selection(c,actor,tier,day,envelope,feasible,candidate.key)
     return execute_native_candidate(c,actor,tier,day,candidate,evaluation,request)
 
 
