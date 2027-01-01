@@ -1238,6 +1238,7 @@ def verify_universal_execution_participants(c,participants=None):
     owners=execution_participants(c)
     verify_execution_handles(c,participants,owners=owners)
     verify_compressed_execution_membership(c,participants,owners=owners)
+    verify_living_actor_coverage(c,participants)
     return participants
 
 
