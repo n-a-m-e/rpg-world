@@ -179,6 +179,7 @@ class SharedCLITests(unittest.TestCase):
     def test_instruction_snapshot_conflicts_and_idempotent_retry(self):
         with connect(self.db) as c:
             c.executescript(runtime.SCHEMA+"""
+                create table cohorts(id integer primary key);
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(142,'character','active');
                 create table decisions(id integer primary key);
