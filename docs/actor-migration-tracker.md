@@ -62,13 +62,13 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | D03 | Activity start and opening context | pending | — |
 | D04 | Activity duration | pending | — |
 | D05 | Running activity persistence | pending | — |
-| D06 | Activity interruption | pending | — |
+| D06 | Activity interruption | in progress | Existing shared effect dispatcher now produces the same interrupted outcome for native and counted settlement; qualification deferred. |
 | D07 | Completion validation | pending | — |
-| D08 | Native consequence execution | pending | — |
-| D09 | Personal and collective effect allocation | pending | — |
+| D08 | Native consequence execution | in progress | Merged native held and collective-granted possession consumption into existing consume_possession; counted debit already uses same native transaction; specialist effects remain distinct. |
+| D09 | Personal and collective effect allocation | in progress | Existing native possession debit shared for individual and counted portions; removed separate inherited food settlement function. |
 | D10 | Resource scarcity handling | pending | — |
 | D11 | Activity receipts | pending | — |
-| D12 | Outcome feedback and learning | pending | — |
+| D12 | Outcome feedback and learning | in progress | Native held and granted food now share reward and learning execution; counted memory persistence remains separate. |
 | D13 | Next-decision scheduling | pending | — |
 
 ## E. Time and scheduling

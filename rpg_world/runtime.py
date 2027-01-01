@@ -1742,12 +1742,13 @@ class Scheduler(Loop,InstructionOperations):
         else:raise AssertionError(kind)
         return outcome
 
-    def settle_activity_effect(self,kind,consume,specialist=None):
+    def settle_activity_effect(self,kind,consume,specialist=None,*,phase='settle'):
         """One effect dispatcher for singleton and batched participants.
 
         Adapters supply resource access; unsupported batch effects must not
         silently succeed. Specialist effects currently require a native actor.
         """
+        if phase=='interrupted':return {'status':'interrupted','reason':'death, native travel or native location changed'}
         if kind in ('sleep','idle'):return {'status':'completed'}
         if kind.startswith('eat:'):return consume(int(kind.split(':',1)[1]))
         if specialist is None:raise ValueError(f'Activity requires native actor settlement: {kind}')
@@ -1769,7 +1770,7 @@ class Scheduler(Loop,InstructionOperations):
         state.pop('activity')
         if phase=='interrupted':
             return [(count,record_subset_receipt(state,activity,tick,
-                {'status':'interrupted','reason':'death, native travel or native location changed'}))]
+                self.settle_activity_effect(activity['kind'],None,phase=phase)))]
         canonical=captured_basic_activity(activity)
         unavailable='activity no longer feasible' if canonical else 'food is no longer held or edible'
         def consume(item):
@@ -1871,20 +1872,20 @@ class Scheduler(Loop,InstructionOperations):
         action,actor,kind,start,due,location,current,alive,travel=activity
         phase=frontier_completion_status(kind,start,due,now,alive=bool(alive),location_unchanged=current==location,travel=bool(travel))
         if phase=='interrupted':
-            outcome={'status':'interrupted','reason':'death, native travel or native location changed'}
+            outcome=self.settle_activity_effect(kind,None,phase=phase)
         elif phase=='running':
             return
         else:
             d=json.loads(val(c,'select decision from sched_actions where id=?',(action,)))
             def consume(item):
                 if d.get('collective_cohort') is not None:
-                    return self.consume_inherited_food(c,action,actor,d['collective_cohort'],item,now-start)
+                    return self.consume_possession(c,action,actor,item,now-start,cohort=d['collective_cohort'])
                 fresh=capability_decision(c,actor,self.decide(c,actor))
                 if kind not in fresh['scores']:
                     return {'status':'invalidated','reason':'activity no longer feasible'}
                 if not row(c,'select 1 from possessions where id=? and holder_actor_id=?',(item,actor)):
                     cohort=self.actor_collective_food_grants(c,actor).get(item)
-                    if cohort is not None:return self.consume_inherited_food(c,action,actor,cohort,item,now-start)
+                    if cohort is not None:return self.consume_possession(c,action,actor,item,now-start,cohort=cohort)
                 return self.consume_possession(c,action,actor,item,now-start)
             def specialist():
                 fresh=capability_decision(c,actor,self.decide(c,actor))
@@ -2359,20 +2360,14 @@ class Scheduler(Loop,InstructionOperations):
         if food is None:return {'status':'invalidated','reason':'food is no longer held or edible'}
         return {'status':'completed','possession':item,'food':food,'food_consumed':portions}
 
-    def consume_inherited_food(self,c,action,actor,cohort,item,duration):
-        """Finish a transferred meal against its original, still-valid grant."""
-        member=row(c,"select 1 from cohort_memberships where cohort_id=? and actor_id=? and membership_status='member'",(cohort,actor))
-        grants=self.collective_food_grants(c,cohort,actor_location(c,actor)) if member else []
-        owner=next((owner for granted,owner,quantity in grants if granted==item),None)
+    def consume_possession(self,c,action,actor,item,duration,*,cohort=None):
+        """Eat held native food or food covered by an existing collective grant."""
+        owner=actor
+        if cohort is not None:
+            member=row(c,"select 1 from cohort_memberships where cohort_id=? and actor_id=? and membership_status='member'",(cohort,actor))
+            grants=self.collective_food_grants(c,cohort,actor_location(c,actor)) if member else []
+            owner=next((owner for granted,owner,quantity in grants if granted==item),None)
         outcome=self.settle_food_possession(c,item,owner,1 if owner is not None else 0)
-        if outcome['status']=='completed':
-            self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
-            outcome['learning']=self.learn(c,action,actor,'food:consumed')
-        return outcome
-
-    def consume_possession(self,c,action,actor,item,duration):
-        """Eat one portion of held native food without inventing an enterprise."""
-        outcome=self.settle_food_possession(c,item,actor,1)
         if outcome['status']=='completed':
             self.reward_need(c,actor,'hunger',self.recovery['consume'][1],'eat',duration/2)
             outcome['learning']=self.learn(c,action,actor,'food:consumed')
