@@ -148,14 +148,15 @@ jobs:
                   insert into world_state values(1,0);
                   create table cohorts(id integer primary key);
                   create table possessions(id integer primary key);
-                  create table actors(id integer primary key,actor_type text,status text);
+                  create table actors(id integer primary key,actor_type text,status text,current_location_id integer);
                   create table decisions(id integer primary key);
                   create table goals(id integer primary key);
                   create table locations(id integer primary key);
                   create table travel_plans(id integer primary key,subject_kind text,subject_id integer,status text);
                   create table civilian_enterprises(id integer primary key);
                   create table market_goods(id integer primary key);
-                  insert into actors values(645,'character','active');
+                  insert into locations values(5);
+                  insert into actors values(645,'character','active',5);
                   create table explore_clock(tick integer);
                   insert into explore_clock values(40);
                   create table explore_minds(actor integer,payload text);
@@ -167,7 +168,8 @@ jobs:
               scheduler.sim=SimpleNamespace(current_day=lambda db:scheduler.clock(db)//48)
               scheduler.decide=lambda db,actor:{"selected":"sleep","scores":{"sleep":10,"idle":-100}}
               scheduler.check=lambda db:None
-              scheduler.advance=lambda db,n:db.execute("UPDATE explore_clock SET tick=tick+?",(n,))
+              scheduler.api=SimpleNamespace(apply_awake_need_drift=lambda *args:None)
+              scheduler.sleep=lambda *args:None
               opening=commit_world_tick(c)
               initial_player=digest(c)
               def character_action():
@@ -177,6 +179,7 @@ jobs:
                   return result
               receipt=character_action()
               assert receipt["selected"]=="idle" and receipt["tick_after"]==41
+              assert tuple(c.execute("SELECT started_tick,due_tick,finished_tick,status FROM sched_activities WHERE action='player:1'").fetchone())==(40,41,41,"completed")
               advanced_player=digest(c)
               assert rollback_world_tick(c,40,"player_replay")==40
               assert digest(c)==initial_player
