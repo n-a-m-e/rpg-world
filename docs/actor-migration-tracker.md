@@ -128,8 +128,8 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | H01 | Native birth processing | pending | — |
 | H02 | Ageing and development | pending | — |
 | H03 | Native mortality processing | in progress | Demographic review selects permanent mortality victims once for both compressed membership removal and native death settlement; redundant derived census reads removed. Native death handler retained; qualification deferred. |
-| H04 | Identity retirement | pending | — |
-| H05 | Population census reconciliation | pending | — |
+| H04 | Identity retirement | in progress | Ecological and native mortality now retire identities through existing reconcile_group_deaths. Qualification deferred. |
+| H05 | Population census reconciliation | in progress | Shared death reconciliation preserves single census adjustment: demographic reviews settle combined births and deaths; external native deaths decrement directly. Qualification deferred. |
 | H06 | Household membership continuity | pending | — |
 | H07 | Family formation and kinship | pending | — |
 | H08 | Death-related ownership and relationship consequences | pending | — |

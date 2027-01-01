@@ -992,11 +992,8 @@ def reconcile_group_identities(c,cohort,births,deaths,*,victims=None):
         if actor is not None:
             from engine.household_life import mark_actor_deceased
             mark_actor_deceased(c,actor,reason='ecological population mortality')
-            c.execute("""update cohort_memberships set membership_status='former',
-                left_day=(select current_day from world_state where id=1)
-                where cohort_id=? and actor_id=? and membership_status='member'""",(cohort,actor))
-    c.executemany('update sched_group_identities set retired=1 where cohort=? and uid=?',
-        ((cohort,uid) for uid,_ in victims))
+    reconcile_group_deaths(c,val(c,'select current_day from world_state where id=1'),
+        victims=[(cohort,uid,actor) for uid,actor in victims],adjust_census=False)
     allocate_group_identities(c,cohort,births)
 
 
@@ -1023,20 +1020,22 @@ def group_view(c,cohort):
         'anonymous':val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null",(cohort,))}
 
 
-def reconcile_group_deaths(c,day):
-    """Account native deaths once. Linked identities always use native execution."""
-    dead=c.execute("""select i.cohort,i.uid,i.actor
+def reconcile_group_deaths(c,day,*,victims=None,adjust_census=True):
+    """Retire permanent identities; demographic reviews settle their census in one batch."""
+    dead=victims if victims is not None else c.execute("""select i.cohort,i.uid,i.actor
         from sched_group_identities i join actors a on a.id=i.actor
         left join actor_life_profiles p on p.actor_id=a.id
         where i.retired=0 and (a.status in ('dead','deceased') or p.life_status='deceased')
         order by i.cohort,i.uid""").fetchall()
     for cohort,uid,actor in dead:
         c.execute('update sched_group_identities set retired=1 where cohort=? and uid=?',(cohort,uid))
-        c.execute("""update cohort_memberships set membership_status='former',left_day=?
-            where cohort_id=? and actor_id=? and membership_status='member'""",(day,cohort,actor))
-        c.execute("""update cohorts set population_estimate=population_estimate-1,
-            status=case when population_estimate=1 then 'dissolved' else status end
-            where id=?""",(cohort,))
+        if actor is not None:
+            c.execute("""update cohort_memberships set membership_status='former',left_day=?
+                where cohort_id=? and actor_id=? and membership_status='member'""",(day,cohort,actor))
+        if adjust_census:
+            c.execute("""update cohorts set population_estimate=population_estimate-1,
+                status=case when population_estimate=1 then 'dissolved' else status end
+                where id=?""",(cohort,))
 
 
 def advance_groups(c,tick):
