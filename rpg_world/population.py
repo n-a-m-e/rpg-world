@@ -1232,7 +1232,7 @@ def verify_living_actor_coverage(c,participants):
 def verify_universal_execution_participants(c,participants=None):
     """Validate a participant snapshot against current authoritative owners.
 
-    Checks existing providers and complete living native actor coverage.
+    Checks existing providers and complete living native actor and latent coverage.
     Return the validated snapshot for callers that need to inspect it.
     """
     owners=execution_participants(c)
@@ -1240,6 +1240,7 @@ def verify_universal_execution_participants(c,participants=None):
     verify_execution_handles(c,participants,owners=owners)
     verify_compressed_execution_membership(c,participants,owners=owners)
     verify_living_actor_coverage(c,participants)
+    verify_living_latent_coverage(c,participants)
     return participants
 
 
