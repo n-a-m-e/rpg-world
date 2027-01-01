@@ -1594,7 +1594,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         self.assertEqual((awake.call_count,sleep.call_count),(2,2))
 
     def test_execution_subset_activity_divergence(self):
-        from rpg_world.population import advance_execution_subsets,feed_execution_subsets,extract_execution_member,reconcile_execution_subsets
+        from rpg_world.population import advance_execution_subsets,feed_execution_subsets,extract_identified_execution_member
         sleeping={'needs':{'fatigue':80,'hunger':80},'activity':{'kind':'sleep','started_tick':0,'due_tick':4}}
         waking={'needs':{'fatigue':80,'hunger':80},'instruction':'stay'}
         def awake(mind,hours):mind['needs']['fatigue']+=hours*4
@@ -1604,10 +1604,13 @@ class SchedulerMigrationTest(unittest.TestCase):
         fed=feed_execution_subsets(states,30,lambda needs:needs.update(hunger=40))
         self.assertEqual(sum(n for n,s in fed if s['needs']['hunger']==40),30)
         self.assertEqual(sum(n for n,s in fed if 'activity' in s),60)
-        selected,remaining=extract_execution_member(fed)
-        self.assertEqual(sum(n for n,s in remaining),99)
+        identified=[];first=1
+        for count,state in fed:
+            identified.append(([(first,first+count-1)],state))
+            first+=count
+        selected,remaining=extract_identified_execution_member(identified,1)
+        self.assertEqual(sum(b-a+1 for members,_ in remaining for a,b in members),99)
         self.assertIn('needs',selected)
-        self.assertEqual(sum(n for n,s in reconcile_execution_subsets(fed,5,10,{'needs':{'fatigue':0}})),95)
 
     def test_counted_physiology_partition_storage_and_replay(self):
         from rpg_world.population import GROUP_SCHEMA,partition_physiology,store_identified_group_execution,load_identified_group_execution,transform_identified_execution_subsets

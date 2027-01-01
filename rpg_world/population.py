@@ -1137,23 +1137,6 @@ def feed_execution_subsets(states,portions,recover):
     return merge_execution_subsets(result)
 
 
-def reconcile_execution_subsets(states,births,deaths,newborn_state):
-    """Apply native demographic deltas without losing survivor execution state."""
-    states=merge_execution_subsets(states)
-    if any(type(n) is not int or n<0 for n in (births,deaths)):
-        raise ValueError('Nonnegative integer demographic deltas required')
-    total=sum(n for n,_ in states)
-    if deaths>total:raise ValueError('Deaths exceed anonymous population')
-    allocations=[divmod(n*deaths,total) for n,_ in states] if total else []
-    removed=[q for q,_ in allocations]
-    remaining=deaths-sum(removed)
-    for i in sorted(range(len(states)),key=lambda i:(-allocations[i][1],dump(states[i][1])))[:remaining]:
-        removed[i]+=1
-    result=[(n-removed[i],state) for i,(n,state) in enumerate(states) if n>removed[i]]
-    if births:result.append((births,newborn_state))
-    return merge_execution_subsets(result)
-
-
 def merge_identity_intervals(intervals):
     """Canonical union of disjoint UID intervals; duplicate membership is an error."""
     result=[]
@@ -1173,10 +1156,10 @@ def store_identified_group_execution(c,cohort,subsets,tick):
     if not c.in_transaction:raise ValueError('Execution membership requires a transaction')
     subsets=merge_identified_execution_subsets(subsets)
     intervals=merge_identity_intervals([interval for members,_ in subsets for interval in members])
-    expected=c.execute("""select min(uid),max(uid) from
+    expected=[(first,last) for first,last in c.execute("""select min(uid),max(uid) from
         (select uid,uid-row_number() over(order by uid) as island from sched_group_identities
          where cohort=? and retired=0 and actor is null)
-        group by island order by min(uid)""",(cohort,)).fetchall()
+        group by island order by min(uid)""",(cohort,))]
     if intervals!=expected:raise ValueError('Execution membership differs from permanent identity census')
     c.execute('savepoint identified_execution')
     try:
@@ -1196,10 +1179,10 @@ def load_identified_group_execution(c,cohort):
     if len(ticks)>1:raise ValueError('Execution membership has inconsistent frontiers')
     subsets=merge_identified_execution_subsets([([(first,last)],json.loads(payload)) for payload,first,last,_ in rows])
     actual=merge_identity_intervals([interval for members,_ in subsets for interval in members])
-    expected=c.execute("""select min(uid),max(uid) from
+    expected=[(first,last) for first,last in c.execute("""select min(uid),max(uid) from
         (select uid,uid-row_number() over(order by uid) as island from sched_group_identities
          where cohort=? and retired=0 and actor is null)
-        group by island order by min(uid)""",(cohort,)).fetchall()
+        group by island order by min(uid)""",(cohort,))]
     if actual!=expected:raise ValueError('Execution membership differs from permanent identity census')
     return subsets,next(iter(ticks),None)
 
@@ -1459,22 +1442,6 @@ def split_identity_intervals(intervals,count):
         count-=take
     if count:raise ValueError('Identity split exceeds population')
     return selected,remaining
-
-
-def extract_execution_member(states,ordinal=1):
-    """Transfer a complete execution record without duplicating a member."""
-    states=merge_execution_subsets(states)
-    if type(ordinal) is not int or not 1<=ordinal<=sum(n for n,_ in states):
-        raise ValueError('Invalid anonymous execution ordinal')
-    result=[]
-    selected=None
-    for count,state in states:
-        if selected is None and ordinal<=count:
-            selected=json.loads(dump(state))
-            count-=1
-        elif selected is None:ordinal-=count
-        if count:result.append((count,state))
-    return selected,result
 
 
 def merge_execution_subsets(states):
