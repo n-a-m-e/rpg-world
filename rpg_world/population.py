@@ -1087,39 +1087,6 @@ def advance_groups(c,tick):
         verify_group_identities(c,cohort)
 
 
-def partition_physiology(states, portions, recover):
-    """Pure deterministic partition of anonymous physiological states.
-
-    Input entries are (count, needs). Feed the most hungry first, with
-    canonical state as the tie-breaker. Equal resulting states merge.
-    No native population or inventory is changed by this projection.
-    """
-    if type(portions) is not int or portions<0:raise ValueError('Nonnegative whole portions required')
-    merged={}
-    for count,needs in states:
-        if type(count) is not int or count<=0:raise ValueError('Positive subset count required')
-        key=dump(needs)
-        merged[key]=merged.get(key,0)+count
-    total=sum(merged.values())
-    if portions>total:raise ValueError('Portions exceed anonymous population')
-    result={}
-    def add(count,needs):
-        if count:
-            key=dump(needs)
-            result[key]=result.get(key,0)+count
-    remaining=portions
-    for key,count in sorted(merged.items(),key=lambda pair:(-json.loads(pair[0]).get('hunger',0),pair[0])):
-        needs=json.loads(key)
-        fed=min(count,remaining)
-        remaining-=fed
-        add(count-fed,needs)
-        if fed:
-            recovered=json.loads(key)
-            recover(recovered)
-            add(fed,recovered)
-    return [(count,json.loads(key)) for key,count in sorted(result.items())]
-
-
 def feed_execution_subsets(states,portions,recover):
     """Allocate scarce food without discarding activity or instruction state."""
     states=merge_execution_subsets(states)
@@ -1480,17 +1447,6 @@ def advance_execution_subsets(states,before,after,awake,sleep,awake_scale=1,slee
                 state.pop('reconsider_due_tick')
         result.append((count,state))
     return merge_execution_subsets(result)
-
-
-def advance_physiological_subsets(states,hours,kernel):
-    """Apply the same biological kernel once per equivalent counted state."""
-    if hours<0:raise ValueError('Cannot advance physiology backwards')
-    states=partition_physiology(states,0,lambda needs:None)
-    updated=[]
-    from .characters import project_need_quantities
-    for count,needs in states:
-        updated.append((count,project_need_quantities(needs,hours,kernel)))
-    return partition_physiology(updated,0,lambda needs:None)
 
 
 def advance_group_needs(c,before,after,awake,sleep):

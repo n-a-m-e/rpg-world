@@ -1613,7 +1613,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         self.assertIn('needs',selected)
 
     def test_counted_physiology_partition_storage_and_replay(self):
-        from rpg_world.population import GROUP_SCHEMA,partition_physiology,store_identified_group_execution,load_identified_group_execution,transform_identified_execution_subsets
+        from rpg_world.population import GROUP_SCHEMA,feed_execution_subsets,store_identified_group_execution,load_identified_group_execution,transform_identified_execution_subsets
         from unittest.mock import patch
         with sqlite3.connect(':memory:') as c:
             c.row_factory=sqlite3.Row
@@ -1628,7 +1628,7 @@ class SchedulerMigrationTest(unittest.TestCase):
                 def execute():
                     states,tick=load_identified_group_execution(c,7)
                     self.assertEqual(tick,0)
-                    fed=transform_identified_execution_subsets(states,lambda n,x:[(q,{'needs':v}) for q,v in partition_physiology([(n,x['needs'])],60,recover)])
+                    fed=transform_identified_execution_subsets(states,lambda n,x:feed_execution_subsets([(n,x)],60,recover))
                     self.assertEqual(sorted((sum(b-a+1 for a,b in members),x['needs']['hunger']) for members,x in fed),[(40,80),(60,40)])
                     store_identified_group_execution(c,7,fed,1)
                     self.assertEqual(load_identified_group_execution(c,7),(fed,1))
