@@ -157,7 +157,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | J02 | Communal possessions | pending | — |
 | J03 | Legal ownership and physical holding | pending | — |
 | J04 | Personal and collective accounts | pending | — |
-| J05 | Resource transfers | pending | — |
+| J05 | Resource transfers | in progress | Existing stock operation settles both legs of same-good enterprise transfers for work inputs, returns, specialist ledger settlement and aid; native stock upsert retained. Cross-good conversion remains distinct. Qualification deferred. |
 | J06 | Trading and purchases | pending | — |
 | J07 | Procurement contracts | pending | — |
 | J08 | Resource reservations | pending | — |

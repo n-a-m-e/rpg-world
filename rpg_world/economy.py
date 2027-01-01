@@ -215,9 +215,13 @@ class WorkScheduler(Scheduler):
     def cfg(self,c):return dict(row(c,'select * from work_config'))
     def cash(self,c,e):return native_cash(c,e)
     def qty(self,c,e,g):return native_stock_quantity(c,e,g)
-    def stock(self,c,e,g,n):
+    def stock(self,c,e,g,n,*,target=None):
         loc=val(c,'select location_id from civilian_enterprises where id=?',(e,))
-        return self.agriculture._stock_upsert(c,e,loc,g,n,self.sim.current_day(c))
+        result=self.agriculture._stock_upsert(c,e,loc,g,n,self.sim.current_day(c))
+        if target is not None:
+            loc=val(c,'select location_id from civilian_enterprises where id=?',(target,))
+            self.agriculture._stock_upsert(c,target,loc,g,-n,self.sim.current_day(c))
+        return result
     def transfer(self,c,src,dst,n,kind,cid):
         transfer_cash(c,self.sim.current_day(c),src,dst,n,kind,{'questless_contract':cid})
 
@@ -297,7 +301,7 @@ class WorkScheduler(Scheduler):
             assert str(j.kind)=='transfer'
             if j.asset==A.COIN:self.transfer(c,mapping[j.src][0],mapping[j.dst][0],j.qty,kind,cid)
             elif j.asset==A.FOOD:
-                self.stock(c,mapping[j.src][1],2,-j.qty);self.stock(c,mapping[j.dst][1],2,j.qty)
+                self.stock(c,mapping[j.src][1],2,-j.qty,target=mapping[j.dst][1])
             else:raise AssertionError(j.asset)
             entries.append(asdict(j))
         for k,(coin,food) in mapping.items():
@@ -648,7 +652,7 @@ def reconcile_work_lifecycle(runtime,c,board,day,em):
         if j['order_status']=='completed':
             ent=val(c,'select enterprise from work_sites where actor=?',(j['actor'],))
             assert runtime.qty(c,ent,2)>=2
-            runtime.stock(c,ent,2,-2);runtime.stock(c,em,2,2)
+            runtime.stock(c,ent,2,-2,target=em)
             c.execute("update work_jobs set status='reclaimed' where contract=?",(j['contract'],));runtime.event(c,'expired_output_reclaimed',j['contract'],{'quantity':2,'order':j['order_id']})
     return board
 
@@ -674,7 +678,7 @@ def start_work_job(runtime,c,action,a,d,board,contract,cid,em,ent,site,raw,day,*
     """Accept a funded contract and initiate native production using actual inputs."""
     assert runtime.eligible(c,a) and {k:v for k,v in d['work'].items() if k!='learned_work_preference'}==runtime.work_plan(c,a)
     w,m=runtime.projection(c);board.accept(w,cid,str(a));runtime.save(c,board)
-    before=runtime.qty(c,em,raw);runtime.stock(c,em,raw,-2);runtime.stock(c,ent,raw,2)
+    before=runtime.qty(c,em,raw);runtime.stock(c,em,raw,-2,target=ent)
     order=runtime.craft.create_production_order(c,site,2,due_day=contract.deadline_tick,metadata={'questless_contract':cid,'actor':a,'action':action})
     runtime.craft.process_order(c,order,day)
     assert val(c,'select status from craft_production_orders where id=?',(order,))=='in_progress'
