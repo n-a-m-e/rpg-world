@@ -12,7 +12,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 |---|---|---|---|
 | A01 | Remove designated player dependency | in progress | [Source audit](native-player-independence-audit.md); existing release at installation and native advancement; restoration and current regression results pending. |
 | A02 | Universal actor identity | pending | — |
-| A03 | Permanent character identities | pending | — |
+| A03 | Permanent character identities | in progress | Permanent native actor link verification moved into existing authoritative member resolver for both direct and batch materialisation. Qualification deferred. |
 | A04 | Population-capable actors | pending | — |
 | A05 | Nested actor membership | pending | — |
 | A06 | Overlapping social membership | pending | — |
@@ -110,7 +110,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | G03 | Human population participation | pending | — |
 | G04 | Animal population participation | pending | — |
 | G05 | Monster population participation | pending | — |
-| G06 | Native identity reconciliation | pending | — |
+| G06 | Native identity reconciliation | in progress | Direct and batch materialisation now register permanent origins through existing roster refresh rather than duplicate direct reconciliation. Qualification deferred. |
 | G07 | Computational splitting | pending | — |
 | G08 | Computational merging | pending | — |
 | G09 | Lossless materialisation | pending | — |

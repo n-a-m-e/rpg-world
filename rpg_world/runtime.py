@@ -1362,9 +1362,6 @@ class Scheduler(Loop,InstructionOperations):
                     continue
                 for uid in range(lo,hi+1):
                     actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
-                    linked=row(c,'select actor from sched_group_identities where cohort=? and uid=?',(cohort,uid))
-                    if linked is None or linked[0]!=actor:
-                        raise ValueError('Native execution fallback did not preserve identity link')
                     actors.append(actor)
             store_identified_group_execution(c,cohort,survivors,self.clock(c))
             self.refresh_roster(c)

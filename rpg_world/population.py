@@ -1603,9 +1603,11 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
     from engine.continuity import add_cohort_member
     add_cohort_member(c,cohort,actor,role=f'resolved:{ordinal}',joined_day=tick//48)
     c.execute('update sched_group_identities set actor=? where cohort=? and uid=?',(actor,cohort,ordinal))
+    linked=row(c,'select actor from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
+    if linked is None or linked[0]!=actor:
+        raise ValueError('Native execution fallback did not preserve identity link')
     verify_group_identities(c,cohort)
-    # Batch resolution registers all permanent origins during the final roster refresh.
-    if deferred_inheritance is None:reconcile_native_identities(c)
+    # Direct and batch resolution register permanent origins during roster refresh.
     if survivors is not None:store_identified_group_execution(c,cohort,survivors,tick)
     scheduler.bind_biology(c,actor,model,initial_needs=selected['needs'],
         initial_mind_fields=selected.get('mind'),aggregate=opening_state is not None)
