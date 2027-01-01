@@ -1199,28 +1199,23 @@ class InstructionOperations:
 
     def resume_autonomy(self,c,actor):
         """Cancel every pending or active external instruction for this target."""
+        cohort=None
         if isinstance(actor,dict):
             if set(actor)=={'actor'}:actor=actor['actor']
-            elif set(actor)=={'cohort'}:
-                group_view(c,actor['cohort'])
-                tick=val(c,'select tick from explore_clock')
-                ids=[r[0] for r in c.execute("""select id from sched_instructions
-                    where cohort=? and cancelled_tick is null and (expires_tick is null or expires_tick>?)
-                    order by id""",(actor['cohort'],tick))]
-                for id in ids:self.cancel_instruction(c,id,actor)
-                return dict(target=actor,cancelled_tick=tick,cancelled=ids)
+            elif set(actor)=={'cohort'}:cohort=actor['cohort'];actor=None
             else:raise ValueError('Unknown instruction target')
-        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
+        if cohort is not None:group_view(c,cohort)
+        elif not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
             raise ValueError('Unknown or inactive character')
         tick=val(c,'select tick from explore_clock')
-        ids=[r[0] for r in c.execute("""select id from sched_instructions where actor=? and
-            cancelled_tick is null and interrupted_tick is null
+        ids=[r[0] for r in c.execute("""select id from sched_instructions
+            where actor is ? and cohort is ? and cancelled_tick is null and interrupted_tick is null
             and consumed_action is null and consumed_decision is null
-            and (expires_tick is null or expires_tick>?) order by id""",(actor,tick))]
+            and (expires_tick is null or expires_tick>?) order by id""",(actor,cohort,tick))]
         for id in ids:
-            c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
-        synchronize_native_goals(c,tick)
-        return {'actor':actor,'cancelled_tick':tick,'cancelled':ids}
+            self.cancel_instruction(c,id,{'cohort':cohort} if cohort is not None else actor)
+        if not ids:synchronize_native_goals(c,tick)
+        return dict(cancelled_tick=tick,cancelled=ids,**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
 
     def outcomes(self,c,actor,since=0):
         """Read own action receipts and instruction lifecycle, never another actor's ledger."""
