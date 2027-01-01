@@ -796,13 +796,16 @@ def wake_idle_food_access(c,food_access):
     wake_subday_reviews(c,(a for a, in waiting if a in food_access))
 
 
-def auto_detail_mode(c,actor,tick):
+def auto_detail_mode(c,actor,tick,*,facts=None):
     """Causal attention, never camera selection."""
-    view=actor_detail(c,actor)
-    if view['provider']!='specialist':
-        return 'detailed' if view['native_tier']=='ACTIVE' else 'aggregate'
-    if actor in pending_detail_instructions(c,tick):return 'detailed'
-    return 'detailed' if actor_mind(c,actor)['needs'].get('hunger',0)>=100 and actor in urgent_food_access(c) else 'aggregate'
+    if facts is None:
+        view=actor_detail(c,actor)
+        specialist=view['provider']=='specialist'
+        facts=(specialist,view['native_tier'],
+            specialist and actor in pending_detail_instructions(c,tick),
+            specialist and actor_mind(c,actor)['needs'].get('hunger',0)>=100 and actor in urgent_food_access(c))
+    specialist,native,requested,urgent=facts
+    return 'detailed' if (requested or urgent if specialist else native=='ACTIVE') else 'aggregate'
 
 
 def synchronize_detail(c,tick):
@@ -821,8 +824,7 @@ def synchronize_detail(c,tick):
             if mode=='aggregate' and shared is None and mind is not None:
                 transition_detail(c,actor,'aggregate',policy=policy,reason='configured physiology available')
             continue
-        target=('detailed' if native=='ACTIVE' else 'aggregate') if mind is None else (
-            'detailed' if actor in requested or (hunger>=100 and actor in food) else 'aggregate')
+        target=auto_detail_mode(c,actor,tick,facts=(mind is not None,native,actor in requested,hunger>=100 and actor in food))
         if policy is None or mode!=target or (target=='aggregate' and shared is None and mind is not None):
             transition_detail(c,actor,target,policy='auto',reason='automatic causal attention')
 
@@ -1842,14 +1844,12 @@ class Scheduler(Loop,InstructionOperations):
     def collective_activity_participants(self,c):
         """Enumerate compressed participants for the common scheduling frontier."""
         if not schema_installed(c,'sched_population_groups'):return []
-        participants=[]
-        for cohort,model,scale,threshold in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold
+        return [tuple(record) for record in c.execute("""select g.cohort,g.model,b.sleep_duration_scale,b.sleep_threshold
             from sched_population_groups g join sched_biology b on b.id=g.model
             join cohorts x on x.id=g.cohort
-            where x.status='active' order by g.cohort""").fetchall():
-            if not group_view(c,cohort)['anonymous']:continue
-            participants.append((cohort,model,scale,threshold))
-        return participants
+            where x.status='active' and exists(select 1 from sched_group_identities i
+                where i.cohort=g.cohort and i.retired=0 and i.actor is null)
+            order by g.cohort""")]
 
 
     def simulate_tick(self,c):

@@ -118,7 +118,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | G11 | Atomic execution ownership transfer | pending | — |
 | G12 | Shared state compression | pending | — |
 | G13 | Identity interval management | in progress | Existing compressed membership read/write validation retrieves contiguous permanent UID ranges directly from the census rather than enumerating singleton intervals in Python; database still scans census rows. Qualification deferred. |
-| G14 | Selective participant expansion | pending | — |
+| G14 | Selective participant expansion | in progress | Explicit and batched automatic detail selection share existing auto_detail_mode; counted scheduling eligibility uses census existence rather than administrative detail counts. Ownership transfer remains pending; qualification deferred. |
 | G15 | Representation-independent outcomes | pending | — |
 
 ## H. Lifecycle
