@@ -1147,15 +1147,15 @@ class InstructionOperations:
         """
         if not schema_installed(c,'sched_instructions'):return
         seen=set()
-        for id,cohort,payload in c.execute("""select id,cohort,json_object('kind',kind,'location',target_location) from sched_instructions
-            where cohort is not null and cancelled_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?)
+        for id,cohort,location in c.execute("""select id,cohort,target_location from sched_instructions
+            where cohort is not null and kind='stay' and cancelled_tick is null and interrupted_tick is null
+            and activates_tick<=? and (expires_tick is null or expires_tick>?)
             order by cohort,priority desc,issued_tick,id""",(before,before)).fetchall():
-            terms=json.loads(payload)
-            if terms['kind']!='stay' or cohort in seen:continue
+            if cohort in seen:continue
             seen.add(cohort)
             group=group_view(c,cohort)
             if not group['anonymous']:continue
-            status='within_area' if within_location(c,group['location_id'],terms['location']) else 'outside_area'
+            status='within_area' if within_location(c,group['location_id'],location) else 'outside_area'
             c.execute('insert into sched_collective_outcomes values(?,?,?,?,?)',
                 (id,after,status,group['anonymous'],group['location_id']))
 

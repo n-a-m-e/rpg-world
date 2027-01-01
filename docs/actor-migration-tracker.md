@@ -51,7 +51,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | C08 | Instruction interruption and cancellation | in progress | 52769d5: shared cancellation; interruption migration remains; qualification deferred. |
 | C09 | Instruction progress and deadlines | pending | — |
 | C10 | Delegation to members | pending | — |
-| C11 | Verified instruction completion | in progress | Live and restored counted receipts use existing complete_action and activity_earns_receipt for one-shot instruction consumption; unmaterialised receipt storage remains separate. Qualification deferred. |
+| C11 | Verified instruction completion | in progress | Live and restored counted receipts use existing complete_action and activity_earns_receipt for one-shot instruction consumption; unmaterialised receipt storage remains separate. Qualification deferred. Collective stay observations now exclude interrupted requests and select eligible stay terms directly without JSON projection. Qualification deferred. |
 
 ## D. Activity execution
 
