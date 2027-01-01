@@ -100,25 +100,44 @@ def native_singleton_latent_origin(c,actor):
 
 
 def reconcile_native_identities(c):
-    """Register native actors at the transaction frontier, preserving origin links."""
+    """Register permanent native origins and consume their life events atomically."""
     if not schema_installed(c,'sched_native_identities'):return
     background=schema_installed(c,'background_population_identity_links')
     background_join='left join background_population_identity_links b on b.actor_id=a.id' if background else ''
     background_fields='b.partition_id,b.local_uid' if background else 'null,null'
-    seen=set()
-    for actor,partition,uid,cohort,member in c.execute(f"""select a.id,{background_fields},g.cohort,g.uid
+    pending=c.execute(f"""select a.id,{background_fields},g.cohort,g.uid
         from actors a {background_join} left join sched_group_identities g on g.actor=a.id
         where a.actor_type='character'
         and not exists(select 1 from sched_native_identities i where i.actor=a.id)
-        order by a.id""").fetchall():
-        if actor in seen or (partition is not None and cohort is not None):raise ValueError('Actor has multiple permanent origins')
-        seen.add(actor)
-        origin,partition,uid=('background',partition,uid) if partition is not None else (('cohort',cohort,member) if cohort is not None else ('native',0,actor))
-        if origin=='native':
-            latent=native_singleton_latent_origin(c,actor)
-            if latent is not None:origin,partition,uid='latent',0,latent
-        c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
-    reconcile_native_life_receipts(c)
+        order by a.id""").fetchall()
+    receipts=schema_installed(c,'sched_native_life_cursor') and schema_installed(c,'life_events')
+    high=_native_event_highwater(c,'life_events') if receipts else 0
+    cursor=row(c,'select last_event from sched_native_life_cursor where id=1') if receipts else None
+    if cursor is not None and high<cursor[0]:raise ValueError('Native life event history regressed')
+    if not pending and (not receipts or cursor is not None and high==cursor[0]):return
+    # Keep the caller's transaction open even when registration is its first write.
+    if not c.in_transaction:c.execute('begin')
+    c.execute('savepoint native_identity_reconciliation')
+    try:
+        seen=set()
+        for actor,partition,uid,cohort,member in pending:
+            if actor in seen or (partition is not None and cohort is not None):raise ValueError('Actor has multiple permanent origins')
+            seen.add(actor)
+            origin,partition,uid=('background',partition,uid) if partition is not None else (('cohort',cohort,member) if cohort is not None else ('native',0,actor))
+            if origin=='native':
+                latent=native_singleton_latent_origin(c,actor)
+                if latent is not None:origin,partition,uid='latent',0,latent
+            c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
+        if receipts:
+            if cursor is None:
+                # Opening history is already accounted for by the native census.
+                c.execute('insert into sched_native_life_cursor values(1,?)',(high,))
+            elif high>cursor[0]:_consume_native_life_receipts(c,cursor[0],high)
+    except BaseException:
+        c.execute('rollback to native_identity_reconciliation')
+        c.execute('release native_identity_reconciliation')
+        raise
+    c.execute('release native_identity_reconciliation')
 
 
 def _source_geography(c):
@@ -143,34 +162,6 @@ def _native_event_highwater(c,table):
     if table not in ('life_events','background_population_movements'):
         raise ValueError('Unknown native demographic ledger')
     return val(c,f'select coalesce(max(id),0) from {table}') if schema_installed(c,table) else 0
-
-
-def reconcile_native_life_receipts(c):
-    """Consume real native life events once; never mutate aggregate headcounts.
-
-    A birth is a newly identified person, not a new anonymous UID. Its native
-    event location establishes source attribution even before census activation.
-    Death retains the permanent origin and prior source affiliation. Anonymous
-    sampled deaths remain in Caerness's identity link table.
-    """
-    if not schema_installed(c,'sched_native_life_cursor') or not schema_installed(c,'life_events'):return
-    high=_native_event_highwater(c,'life_events')
-    cursor=row(c,'select last_event from sched_native_life_cursor where id=1')
-    if cursor is None:
-        if not c.in_transaction:raise ValueError('Native life cursor initialization requires a transaction')
-        # Installation starts from the actual native history, not a replay of
-        # previously accounted opening births and deaths.
-        c.execute('insert into sched_native_life_cursor values(1,?)',(high,))
-        return
-    if high<=cursor[0]:return
-    if not c.in_transaction:raise ValueError('Native life receipt reconciliation requires a transaction')
-    c.execute('savepoint native_life_receipts')
-    try:_consume_native_life_receipts(c,cursor[0],high)
-    except BaseException:
-        c.execute('rollback to native_life_receipts')
-        c.execute('release native_life_receipts')
-        raise
-    c.execute('release native_life_receipts')
 
 
 def _consume_native_life_receipts(c,after,high):
@@ -992,17 +983,6 @@ def verify_group_actor_reservations(c):
         raise ValueError('Reserved population actor ID already allocated')
 
 
-def reconcile_group_identities(c,cohort,births,deaths,*,victims=None):
-    """Retire counted identities; linked native actors receive normal death consequences."""
-    if victims is None:
-        victims=c.execute("""select uid,actor from sched_group_identities
-            where cohort=? and retired=0 order by uid limit ?""",(cohort,deaths)).fetchall()
-    if len(victims)!=deaths:raise ValueError('Insufficient living population identities')
-    reconcile_group_deaths(c,val(c,'select current_day from world_state where id=1'),
-        victims=[(cohort,uid,actor) for uid,actor in victims],adjust_census=False)
-    return allocate_group_identities(c,cohort,births)
-
-
 def verify_group_identities(c,cohort):
     view=group_view(c,cohort)
     if view['resolved']+view['anonymous']!=view['population_estimate']:
@@ -1060,41 +1040,54 @@ def advance_groups(c,tick):
     remain in the same transaction as the common frontier.
     """
     if not schema_installed(c,'sched_population_groups') or not row(c,'select 1 from sched_population_groups limit 1'):return
-    reconcile_group_deaths(c,tick//48)
-    for g in c.execute("""select g.* from sched_population_groups g join cohorts c on c.id=g.cohort
-            where c.status='active' and g.next_tick<=? order by g.next_tick,g.cohort""",(tick,)).fetchall():
-        if g['next_tick']!=tick:raise ValueError('Overdue ecological population event')
-        cohort=g['cohort'];view=group_view(c,cohort)
-        n=view['resolved']+view['anonymous']
-        if n!=view['population_estimate']:raise ValueError('Permanent identity census mismatch')
-        births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
-        deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
-        if deaths>n:raise ValueError('Population mortality exceeds living identities')
-        victims=c.execute("select uid,actor from sched_group_identities where cohort=? and retired=0 order by uid limit ?",(cohort,deaths)).fetchall()
-        subsets=None
-        if schema_installed(c,'sched_group_execution_membership'):
-            identified,identity_tick=load_identified_group_execution(c,cohort)
-            if identified and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
-            subsets=[]
-            for intervals,state in identified:
-                for uid,actor in victims:
-                    if actor is not None:continue
-                    if any(a<=uid<=b for a,b in intervals):
-                        intervals=extract_identity_interval_member(intervals,uid)
-                if intervals:subsets.append((intervals,state))
-        newborn_members=reconcile_group_identities(c,cohort,births,deaths,victims=victims)
-        if subsets is not None and newborn_members:
-            newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
-            subsets.append((newborn_members,{'needs':newborn}))
-        after=n+births-deaths
-        if after==0:bc=dc=0
-        c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
-        c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
-            (tick+g['cadence_ticks'],bc,dc,cohort))
-        c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
-        if subsets is not None:
-            store_identified_group_execution(c,cohort,subsets,tick)
-        verify_group_identities(c,cohort)
+    if not c.in_transaction:raise ValueError('Population advancement requires a transaction')
+    c.execute('savepoint population_demography')
+    try:
+        reconcile_group_deaths(c,tick//48)
+        for g in c.execute("""select g.* from sched_population_groups g join cohorts c on c.id=g.cohort
+                where c.status='active' and g.next_tick<=? order by g.next_tick,g.cohort""",(tick,)).fetchall():
+            if g['next_tick']!=tick:raise ValueError('Overdue ecological population event')
+            cohort=g['cohort'];view=group_view(c,cohort)
+            n=view['resolved']+view['anonymous']
+            if n!=view['population_estimate']:raise ValueError('Permanent identity census mismatch')
+            births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
+            deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
+            if deaths>n:raise ValueError('Population mortality exceeds living identities')
+            # The mortality policy selects the lowest living permanent UIDs, not
+            # storage ranks. A single cutoff covers both native and anonymous owners.
+            cutoff=val(c,"select uid from sched_group_identities where cohort=? and retired=0 order by uid limit 1 offset ?",(cohort,deaths-1)) if deaths else 0
+            if cutoff is None:raise ValueError('Insufficient living population identities')
+            subsets=None
+            if schema_installed(c,'sched_group_execution_membership'):
+                identified,identity_tick=load_identified_group_execution(c,cohort)
+                if identified and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
+                subsets=[(survivors,state) for intervals,state in identified
+                          if (survivors:=[(max(first,cutoff+1),last) for first,last in intervals if last>cutoff])]
+            if deaths:
+                native_victims=c.execute("""select cohort,uid,actor from sched_group_identities
+                    where cohort=? and retired=0 and uid<=? and actor is not null order by uid""",(cohort,cutoff)).fetchall()
+                anonymous=c.execute("""update sched_group_identities set retired=1
+                    where cohort=? and retired=0 and uid<=? and actor is null""",(cohort,cutoff)).rowcount
+                if anonymous+len(native_victims)!=deaths:raise ValueError('Insufficient living population identities')
+                reconcile_group_deaths(c,tick//48,victims=native_victims,adjust_census=False)
+            newborn_members=allocate_group_identities(c,cohort,births)
+            if subsets is not None and newborn_members:
+                newborn=dict(c.execute('select need,initial_value from sched_biology_needs where model=? order by need',(g['model'],)))
+                subsets.append((newborn_members,{'needs':newborn}))
+            after=n+births-deaths
+            if after==0:bc=dc=0
+            c.execute("update cohorts set population_estimate=?,status=? where id=?",(after,'active' if after else 'dissolved',cohort))
+            c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
+                (tick+g['cadence_ticks'],bc,dc,cohort))
+            c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
+            if subsets is not None:
+                store_identified_group_execution(c,cohort,subsets,tick)
+            verify_group_identities(c,cohort)
+    except BaseException:
+        c.execute('rollback to population_demography')
+        c.execute('release population_demography')
+        raise
+    c.execute('release population_demography')
 
 
 def feed_execution_subsets(states,portions,recover):

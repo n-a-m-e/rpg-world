@@ -1243,6 +1243,31 @@ def qualify(sources,opening,destination):
                         c.execute('rollback to counted_death')
                         c.execute('release counted_death')
                         assert digest(c)==before_death
+                        c.execute('savepoint mixed_mortality')
+                        mixed=create_group(c,'Mixed mortality qualification',location,model,7,cadence_ticks=4,birth_ppm=0,death_ppm=600000)
+                        doomed=resolve_group_member(scheduler,c,mixed,2)
+                        survivor=resolve_group_member(scheduler,c,mixed,6)
+                        scheduler.refresh_roster(c)
+                        c.execute('update sched_population_groups set next_tick=? where cohort=?',(tick,mixed))
+                        opening=digest(c)
+                        c.execute('savepoint replay_mortality')
+                        advance_groups(c,tick)
+                        assert [uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and retired=1 order by uid",(mixed,))]==[1,2,3,4]
+                        assert val(c,'select status from actors where id=?',(doomed,))=='deceased'
+                        assert val(c,'select status from actors where id=?',(survivor,))=='active'
+                        assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(doomed,))==1
+                        assert (group_view(c,mixed)['population_estimate'],group_view(c,mixed)['anonymous'])==(3,2)
+                        remaining,frontier=load_identified_group_execution(c,mixed)
+                        assert frontier==tick and sorted(interval for intervals,_ in remaining for interval in intervals)==[(5,5),(7,7)]
+                        closing=digest(c)
+                        c.execute('rollback to replay_mortality')
+                        assert digest(c)==opening
+                        advance_groups(c,tick)
+                        assert digest(c)==closing
+                        c.execute('release replay_mortality')
+                        c.execute('rollback to mixed_mortality')
+                        c.execute('release mixed_mortality')
+                        assert digest(c)==before_death
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
                 creatures[model]=actor
                 # The human is enrolled at the opening frontier, not when its

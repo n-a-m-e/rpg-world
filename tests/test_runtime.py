@@ -3208,7 +3208,13 @@ class OpeningCensusTests(unittest.TestCase):
             reconcile_native_identities(c)
         self.assertEqual(val(c,'select last_event from sched_native_life_cursor'),5)
         self.assertEqual(val(c,'select count(*) from sched_native_life_receipts where event>5'),0)
+        self.assertEqual(val(c,'select count(*) from sched_native_identities where actor in (8,9)'),0)
         self.assertEqual(background_census_report(c)['unprocessed_life_events'],2)
+        c.execute('update actor_life_profiles set birth_day=5 where actor_id=9')
+        reconcile_native_identities(c)
+        self.assertEqual(val(c,'select count(*) from sched_native_identities where actor in (8,9)'),2)
+        self.assertEqual(val(c,'select count(*) from sched_native_life_receipts where event>5'),2)
+        self.assertEqual(val(c,'select last_event from sched_native_life_cursor'),7)
         c.rollback()
         self.assertEqual(digest(c),before)
 
