@@ -1044,61 +1044,45 @@ class InstructionOperations:
         return self._set_resolved_detail(c,lambda:resolve_background(c,partition,uid,reason='causal detail resolution'),policy)
 
     def instruct(self,c,id,actor,choice=None,ticks=None,*,kind='once',priority=0,delay=0,location=None,window=None):
-        """Persist an instruction for any living native character, not a camera actor."""
+        """Admit individual and counted targets through the same instruction lifecycle."""
+        cohort=None
         if isinstance(actor,dict):
             if set(actor)=={'actor'}:actor=actor['actor']
             elif set(actor)=={'cohort'}:
-                return self.instruct_collective(c,id,actor['cohort'],choice,ticks,kind=kind,
-                    priority=priority,delay=delay,location=location,window=window)
+                cohort=actor['cohort'];actor=None
+                if not c.in_transaction:raise ValueError('Collective instruction requires a transaction')
+                if type(cohort) is not int:raise ValueError('Invalid target')
             else:raise ValueError('Unknown instruction target')
-        if schema_installed(c,'sched_instructions') and row(c,'select 1 from sched_instructions where cohort is not null and id=?',(id,)):
-            raise ValueError('Instruction ID belongs to a collective target')
         choice,bounds=validate_instruction_terms(id,choice,ticks,kind=kind,priority=priority,
             delay=delay,location=location,window=window)
-        old=row(c,'select actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end from sched_instructions where id=?',(id,))
+        old=row(c,'select actor,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end from sched_instructions where id=?',(id,))
         if old:
-            lifetime=None if old[6] is None else old[6]-old[5]
-            requested_location=old[7] if kind=='stay' and location is None else location
-            if (old[0],old[1],old[2],old[3],old[5]-old[4],lifetime,old[7],old[8],old[9])!=(actor,choice,kind,priority,delay,ticks,requested_location,*bounds):
+            lifetime=None if old[7] is None else old[7]-old[6]
+            requested_location=old[8] if kind=='stay' and location is None else location
+            if (old[0],old[1],old[2],old[3],old[4],old[6]-old[5],lifetime,old[8],old[9],old[10])!=(actor,cohort,choice,kind,priority,delay,ticks,requested_location,*bounds):
                 raise ValueError('Conflicting instruction ID')
-            return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=old[5],expires_tick=old[6],location=old[7],**({'window':list(bounds)} if window is not None else {}))
-        if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
-            raise ValueError('Unknown or inactive character')
-        if kind=='stay':
-            current=actor_location(c,actor)
-            if location is None:location=current
-            if type(location) is not int or not within_location(c,current,location):
-                raise ValueError('Stay area must contain the current native location')
-        self.ensure_enrolled(c,actor)
-        tick=val(c,'select tick from explore_clock');activation=tick+delay;expiry=None if ticks is None else activation+ticks
-        c.execute("""insert into sched_instructions
-            (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end)
-            values(?,?,?,?,?,?,?,?,?,?,?)""",(id,actor,choice,kind,priority,tick,activation,expiry,location,*bounds))
-        if kind=='goal':synchronize_native_goals(c,tick)
-        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
-
-    def instruct_collective(self,c,id,cohort,choice,ticks,**terms):
-        """Persist a collective request; identified members use ordinary instructions."""
-        if not c.in_transaction:raise ValueError('Collective instruction requires a transaction')
-        if type(cohort) is not int:raise ValueError('Invalid target')
-        kind=terms['kind'];priority=terms['priority'];delay=terms['delay']
-        location=terms['location'];window=terms['window']
-        choice,bounds=validate_instruction_terms(id,choice,ticks,kind=kind,priority=priority,
-            delay=delay,location=location,window=window)
-        old=row(c,'select cohort,choice,kind,priority,activates_tick-issued_tick,target_location,window_start,window_end,expires_tick-activates_tick from sched_instructions where id=?',(id,))
-        if old:
-            requested_location=old[5] if kind=='stay' and location is None else location
-            if tuple(old)!=(cohort,choice,kind,priority,delay,requested_location,*bounds,ticks):raise ValueError('Conflicting instruction ID')
+            activation,expiry,location=old[6],old[7],old[8]
         else:
-            group=group_view(c,cohort)
+            if cohort is not None:
+                current=group_view(c,cohort)['location_id']
+            else:
+                if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
+                    raise ValueError('Unknown or inactive character')
+                current=actor_location(c,actor) if kind=='stay' else None
             if kind=='stay':
-                if location is None:location=group['location_id']
-                if type(location) is not int or not within_location(c,group['location_id'],location):raise ValueError('Invalid stay area')
-            tick=val(c,'select tick from explore_clock')
-            c.execute('insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end) values(?,?,?,?,?,?,?,?,?,?,?)',
-                (id,cohort,choice,kind,priority,tick,tick+delay,None if ticks is None else tick+delay+ticks,location,*bounds))
-        self.refresh_collective_instructions(c)
-        return dict(id=id,target={'cohort':cohort},choice=choice,kind=kind)
+                if location is None:location=current
+                if type(location) is not int or not within_location(c,current,location):
+                    raise ValueError('Stay area must contain the current native location')
+            if cohort is None:self.ensure_enrolled(c,actor)
+            tick=val(c,'select tick from explore_clock');activation=tick+delay;expiry=None if ticks is None else activation+ticks
+            c.execute("""insert into sched_instructions
+                (id,actor,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end)
+                values(?,?,?,?,?,?,?,?,?,?,?,?)""",(id,actor,cohort,choice,kind,priority,tick,activation,expiry,location,*bounds))
+            if cohort is None and kind=='goal':synchronize_native_goals(c,tick)
+        if cohort is not None:
+            self.refresh_collective_instructions(c)
+            return dict(id=id,target={'cohort':cohort},choice=choice,kind=kind)
+        return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
 
     def project_collective_instruction(self,c,id,actor,*,cohort=None,historical=False):
         """Use the original request and lifecycle for both live and inherited members."""
@@ -1204,26 +1188,22 @@ class InstructionOperations:
         return self._instruct_resolved(c,lambda:resolve_background(c,partition,uid,reason='external instruction:'+id),id,choice,ticks,terms)
 
     def cancel_instruction(self,c,id,actor):
+        cohort=None
         if isinstance(actor,dict):
             if set(actor)=={'actor'}:actor=actor['actor']
-            elif set(actor)=={'cohort'}:
-                cohort=actor['cohort']
-                instruction=row(c,'select cohort,cancelled_tick from sched_instructions where id=?',(id,))
-                if instruction is None or instruction[0]!=cohort:raise ValueError('Unknown instruction for cohort')
-                tick=instruction[1] if instruction[1] is not None else val(c,'select tick from explore_clock')
-                c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
-                c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
-                    and id in (select execution from sched_collective_members where instruction=?)""",(tick,id))
-                synchronize_native_goals(c,val(c,'select tick from explore_clock'))
-                return dict(id=id,target=actor,cancelled_tick=tick)
+            elif set(actor)=={'cohort'}:cohort=actor['cohort'];actor=None
             else:raise ValueError('Unknown instruction target')
-        instruction=row(c,'select actor,cancelled_tick from sched_instructions where id=?',(id,))
-        if instruction is None or instruction[0]!=actor:
-            raise ValueError('Unknown instruction for character')
-        tick=instruction[1] if instruction[1] is not None else val(c,'select tick from explore_clock')
+        instruction=row(c,'select actor,cohort,cancelled_tick from sched_instructions where id=?',(id,))
+        if instruction is None or (instruction[0],instruction[1])!=(actor,cohort):
+            raise ValueError('Unknown instruction for target')
+        now=val(c,'select tick from explore_clock')
+        tick=instruction[2] if instruction[2] is not None else now
         c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,id))
-        synchronize_native_goals(c,val(c,'select tick from explore_clock'))
-        return dict(id=id,actor=actor,cancelled_tick=tick)
+        if cohort is not None:
+            c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
+                and id in (select execution from sched_collective_members where instruction=?)""",(tick,id))
+        synchronize_native_goals(c,now)
+        return dict(id=id,cancelled_tick=tick,**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
 
     def resume_autonomy(self,c,actor):
         """Cancel every pending or active external instruction for this target."""
