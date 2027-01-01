@@ -1032,15 +1032,17 @@ def reconcile_group_deaths(c,day,*,victims=None,adjust_census=True):
         left join actor_life_profiles p on p.actor_id=a.id
         where i.retired=0 and (a.status in ('dead','deceased') or p.life_status='deceased')
         order by i.cohort,i.uid""").fetchall()
+    counts={}
     for cohort,uid,actor in dead:
         c.execute('update sched_group_identities set retired=1 where cohort=? and uid=?',(cohort,uid))
         if actor is not None:
             c.execute("""update cohort_memberships set membership_status='former',left_day=?
                 where cohort_id=? and actor_id=? and membership_status='member'""",(day,cohort,actor))
-        if adjust_census:
-            c.execute("""update cohorts set population_estimate=population_estimate-1,
-                status=case when population_estimate=1 then 'dissolved' else status end
-                where id=?""",(cohort,))
+        if adjust_census:counts[cohort]=counts.get(cohort,0)+1
+    for cohort,count in sorted(counts.items()):
+        c.execute("""update cohorts set population_estimate=population_estimate-?,
+            status=case when population_estimate=? then 'dissolved' else status end
+            where id=?""",(count,count,cohort))
 
 
 def advance_groups(c,tick):
