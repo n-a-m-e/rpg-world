@@ -69,7 +69,7 @@ class SharedCLITests(unittest.TestCase):
                 outer.assertEqual(sources,'not-native')
             def step(self,c,action,actor=None,dc=12):
                 outer.assertTrue(c.in_transaction)
-                if not val(c,'select 1 from receipts where id=?',(action,)):
+                if c.execute('select 1 from receipts where id=?',(action,)).fetchone() is None:
                     c.execute('insert into receipts values(?,?,?)',(action,actor,dc))
                 if action==fail:raise RuntimeError('injected failure')
                 return dict(id=action,actor=actor,dc=dc,layer=layer)
@@ -181,6 +181,9 @@ class SharedCLITests(unittest.TestCase):
             c.executescript(runtime.SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(142,'character','active');
+                create table decisions(id integer primary key);
+                create table goals(id integer primary key);
+                create table locations(id integer primary key);
                 create table explore_clock(tick integer);insert into explore_clock values(40);
                 create table world_marker(value integer);insert into world_marker values(1);
             """)
