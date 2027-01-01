@@ -1128,17 +1128,12 @@ def store_identified_group_execution(c,cohort,subsets,tick):
     """Persist exact membership, validating against the living anonymous census."""
     if not c.in_transaction:raise ValueError('Execution membership requires a transaction')
     subsets=merge_identified_execution_subsets(subsets)
-    intervals=merge_identity_intervals([interval for members,_ in subsets for interval in members])
-    expected=[(first,last) for first,last in c.execute("""select min(uid),max(uid) from
-        (select uid,uid-row_number() over(order by uid) as island from sched_group_identities
-         where cohort=? and retired=0 and actor is null)
-        group by island order by min(uid)""",(cohort,))]
-    if intervals!=expected:raise ValueError('Execution membership differs from permanent identity census')
     c.execute('savepoint identified_execution')
     try:
         c.execute('delete from sched_group_execution_membership where cohort=?',(cohort,))
         c.executemany('insert into sched_group_execution_membership values(?,?,?,?,?)',
             [(cohort,dump(state),first,last,tick) for members,state in subsets for first,last in members])
+        load_identified_group_execution(c,cohort)
     except BaseException:
         c.execute('rollback to identified_execution')
         c.execute('release identified_execution')
