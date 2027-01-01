@@ -46,9 +46,9 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | C03 | Population instruction targeting | pending | — |
 | C04 | Organisation instruction targeting | pending | — |
 | C05 | Instruction authority and priorities | pending | — |
-| C06 | Persistent goals and constraints | pending | — |
+| C06 | Persistent goals and constraints | in progress | Existing native goal synchronization respects interrupted instruction lifecycle as well as expiry and cancellation; qualification deferred. |
 | C07 | Long-duration instructions | pending | — |
-| C08 | Instruction interruption and cancellation | in progress | 52769d5: shared cancellation; interruption migration remains; qualification deferred. Resume autonomy shares target eligibility and existing cancellation for both representations; collective termination now excludes interrupted and consumed requests. Qualification deferred. |
+| C08 | Instruction interruption and cancellation | in progress | 52769d5: shared cancellation; interruption migration remains; qualification deferred. Resume autonomy shares target eligibility and existing cancellation for both representations; collective termination now excludes interrupted and consumed requests. Qualification deferred. Shared cancellation defers native goal synchronization during autonomy resumption until all requests are cancelled. |
 | C09 | Instruction progress and deadlines | pending | — |
 | C10 | Delegation to members | pending | — |
 | C11 | Verified instruction completion | in progress | Live and restored counted receipts use existing complete_action and activity_earns_receipt for one-shot instruction consumption; unmaterialised receipt storage remains separate. Qualification deferred. Collective stay observations now exclude interrupted requests and select eligible stay terms directly without JSON projection. Qualification deferred. |

@@ -347,10 +347,10 @@ def synchronize_native_goals(c,tick):
     lifecycle; no parallel goal progress or fabricated completion is stored.
     """
     day=tick//48
-    for id,actor,description,priority,activation,expiry,cancelled,goal in c.execute(f"""select
-            id,actor,choice,priority,activates_tick,expires_tick,cancelled_tick,native_goal
+    for id,actor,description,priority,activation,expiry,cancelled,interrupted,goal in c.execute(f"""select
+            id,actor,choice,priority,activates_tick,expires_tick,cancelled_tick,interrupted_tick,native_goal
             from sched_instructions where actor is not null and kind='goal' order by {INSTRUCTION_ORDER}""").fetchall():
-        active=activation<=tick and (expiry is None or tick<expiry) and cancelled is None
+        active=activation<=tick and (expiry is None or tick<expiry) and cancelled is None and interrupted is None
         if active and goal is None:
             if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(actor,)):
                 continue
@@ -1179,7 +1179,7 @@ class InstructionOperations:
         from .population import resolve_background
         return self._instruct_resolved(c,lambda:resolve_background(c,partition,uid,reason='external instruction:'+id),id,choice,ticks,terms)
 
-    def cancel_instruction(self,c,id,actor):
+    def cancel_instruction(self,c,id,actor,*,synchronize=True):
         cohort=None
         if isinstance(actor,dict):
             if set(actor)=={'actor'}:actor=actor['actor']
@@ -1194,7 +1194,7 @@ class InstructionOperations:
         if cohort is not None:
             c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
                 and id in (select execution from sched_collective_members where instruction=?)""",(tick,id))
-        synchronize_native_goals(c,now)
+        if synchronize:synchronize_native_goals(c,now)
         return dict(id=id,cancelled_tick=tick,**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
 
     def resume_autonomy(self,c,actor):
@@ -1213,8 +1213,8 @@ class InstructionOperations:
             and consumed_action is null and consumed_decision is null
             and (expires_tick is null or expires_tick>?) order by id""",(actor,cohort,tick))]
         for id in ids:
-            self.cancel_instruction(c,id,{'cohort':cohort} if cohort is not None else actor)
-        if not ids:synchronize_native_goals(c,tick)
+            self.cancel_instruction(c,id,{'cohort':cohort} if cohort is not None else actor,synchronize=False)
+        synchronize_native_goals(c,tick)
         return dict(cancelled_tick=tick,cancelled=ids,**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
 
     def outcomes(self,c,actor,since=0):
