@@ -29,8 +29,8 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | B02 | Shared candidate generation | pending | — |
 | B03 | Deterministic highest-utility selection | in progress | [b251c1d](https://github.com/n-a-m-e/rpg-world/commit/b251c1d409666a1d470642371290845c9da5f195): existing integration uses highest utility; native bypass remains; qualification deferred. |
 | B04 | Stable decision tie-breaking | in progress | b251c1d: reuse existing lexical tie-break; qualification deferred. |
-| B05 | Capability-based action eligibility | pending | — |
-| B06 | Physiological decision priorities | pending | — |
+| B05 | Capability-based action eligibility | in progress | Shared capability_decision and model_allows_activity for native and counted candidates; exact food eligibility; qualification deferred. |
+| B06 | Physiological decision priorities | in progress | Existing urgent_choice and activity_interruption retained; counted food feasibility now checks exact eligible candidates; broader physiology remains. |
 | B07 | Personality and preference scoring | pending | — |
 | B08 | Health-adjusted decisions | pending | — |
 | B09 | Learned preferences | pending | — |
@@ -98,7 +98,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | F06 | Health and injury | pending | — |
 | F07 | Health-adjusted capacity | pending | — |
 | F08 | Care and treatment | pending | — |
-| F09 | Need thresholds and urgent interruptions | pending | — |
+| F09 | Need thresholds and urgent interruptions | in progress | Counted sleep interruption and compressed admission now check exact food capability; native and counted resource discovery remains distinct. |
 | F10 | Biological state continuity across representation changes | pending | — |
 
 ## G. Population and compression

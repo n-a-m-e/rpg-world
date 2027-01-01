@@ -100,24 +100,24 @@ def allowed_activity(c,actor,activity):
     hold/idle are always available; capability entries may name an exact
     candidate or its activity family (the prefix before the first colon).
     """
-    if activity in ('idle','native:hold:current_commitments','travel:cancel'):return True
-    if not schema_installed(c,'sched_actor_biology'):return True
-    model=row(c,'select model from sched_actor_biology where actor=?',(actor,))
-    if model is None:return True
-    return model_allows_activity(c,model[0],activity)
+    model=row(c,'select model from sched_actor_biology where actor=?',(actor,)) if schema_installed(c,'sched_actor_biology') else None
+    return model_allows_activity(c,model[0] if model else None,activity)
 
 
 def model_allows_activity(c,model,activity):
     """Apply identical biology capability rules to any population size."""
-    if activity in ('idle','native:hold:current_commitments','travel:cancel'):return True
+    if model is None or activity in ('idle','native:hold:current_commitments','travel:cancel'):return True
     return row(c,"select 1 from sched_biology_capabilities where model=? and activity in (?,?,'*')",
                (model,activity,activity.split(':',1)[0])) is not None
 
 
-def capability_decision(c,actor,decision):
+def capability_decision(c,actor,decision,*,model=None):
     if 'scores' not in decision:return decision
-    traveling=active_native_travel(c,actor)
-    scores={key:score for key,score in decision['scores'].items() if allowed_activity(c,actor,key)
+    traveling=actor is not None and active_native_travel(c,actor)
+    if actor is not None and schema_installed(c,'sched_actor_biology'):
+        binding=row(c,'select model from sched_actor_biology where actor=?',(actor,))
+        model=binding[0] if binding else None
+    scores={key:score for key,score in decision['scores'].items() if model_allows_activity(c,model,key)
         and (not traveling or key in ('idle','travel:cancel'))}
     if not scores:raise ValueError('No feasible activity, including the safe fallback')
     selected=decision.get('selected') if decision.get('selected') in scores else best_scored_action(scores)
@@ -1680,13 +1680,13 @@ class Scheduler(Loop,InstructionOperations):
         if needs.get('hunger',0)>=FOOD_NEED_GATE:
             actions.extend(self.food_activity_candidates(needs,
                 (f['item'] for f in self.collective_food_candidates(c,cohort))))
-        actions=[a for a in actions if model_allows_activity(c,model,a['name'])]
         prior=state.get('memory')
         if prior is not None:prior=(bytes.fromhex(prior['hex']),prior['sha256'])
         scoring_mind=project_learned_preferences(mind,read_memory_snapshot(self,prior))
-        scores=self.score_activity_candidates(c,scoring_mind,actions,threshold)
+        decision=capability_decision(c,None,dict(needs=needs,scores=self.score_activity_candidates(c,scoring_mind,actions,threshold)),model=model)
+        scores=decision['scores']
         instruction=None;mode=None
-        kind,request,urgent=self.select_activity(c,{'cohort':cohort},tick,dict(needs=needs,scores=scores),
+        kind,request,urgent=self.select_activity(c,{'cohort':cohort},tick,decision,
             receipts=completed_subset_instructions(state))
         if request is not None:instruction,kind,mode=request
         if kind=='idle' and instruction is None:
@@ -1830,7 +1830,7 @@ class Scheduler(Loop,InstructionOperations):
                 cancelled=instruction_cancelled(c,instruction,tick)
                 reason=activity_interruption(activity['kind'],cancelled=bool(cancelled),
                     hunger=state['needs'].get('hunger',0),
-                    food_feasible=lambda:bool(self.collective_food_candidates(c,cohort)))
+                    food_feasible=lambda:any(model_allows_activity(c,model,f"eat:{f['item']}") for f in self.collective_food_candidates(c,cohort)))
                 if reason:
                     # Elapsed physiology is already persisted. No completion
                     # success or meal debit is earned by an interrupted action.
@@ -2102,8 +2102,7 @@ class Scheduler(Loop,InstructionOperations):
         # Urgent interruption of an existing sleep transfers to native
         # execution until the interruption/restart lifecycle is qualified.
         if activity_interruption(activity['kind'],hunger=state['needs'].get('hunger',0),
-            food_feasible=lambda:model_allows_activity(c,model,'eat')
-                and bool(self.collective_food_candidates(c,cohort))):return None
+            food_feasible=lambda:any(model_allows_activity(c,model,f"eat:{f['item']}") for f in self.collective_food_candidates(c,cohort))):return None
         return state
 
     def expand_native_populations(self,c,*,retain=()):
