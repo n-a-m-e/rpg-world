@@ -154,7 +154,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | ID | Functionality | Status | Evidence / blocker |
 |---|---|---|---|
 | J01 | Personal possessions | pending | — |
-| J02 | Communal possessions | pending | — |
+| J02 | Communal possessions | in progress | Existing collective food grant query now validates identified member permission at settlement alongside holder, location and availability checks; candidate discovery reuses location across memberships. Native communal ownership migration remains outstanding; qualification deferred. |
 | J03 | Legal ownership and physical holding | pending | — |
 | J04 | Personal and collective accounts | pending | — |
 | J05 | Resource transfers | in progress | Existing stock operation settles both legs of same-good enterprise transfers for work inputs, returns, specialist ledger settlement and aid; native stock upsert retained. Cross-good conversion remains distinct. Qualification deferred. |

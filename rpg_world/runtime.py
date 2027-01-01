@@ -2286,7 +2286,7 @@ class Scheduler(Loop,InstructionOperations):
             selected,scores,family=family,meal=meal[2] if meal else None,meal_seller=meal[0] if meal else None,surveys=survey,verification_journeys=verification_journeys))
     learn = CharacterOperations.learn
     reward_need = CharacterOperations.reward_need
-    def collective_food_grants(self,c,cohort,location):
+    def collective_food_grants(self,c,cohort,location,*,actor=None):
         """Native food grants shared by anonymous and identified participants."""
         if not schema_installed(c,'sched_collective_food_access'):return []
         return c.execute("""
@@ -2295,13 +2295,15 @@ class Scheduler(Loop,InstructionOperations):
             join actors a on a.id=g.owner
             where g.cohort=? and a.current_location_id=? and a.status not in ('dead','deceased','historical')
             and p.status='held' and p.item_type='food' and p.quantity>=1
-            order by p.id""",(cohort,location)).fetchall()
+            and (? is null or exists(select 1 from cohort_memberships m
+                where m.cohort_id=g.cohort and m.actor_id=? and m.membership_status='member'))
+            order by p.id""",(cohort,location,actor,actor)).fetchall()
 
     def actor_collective_food_grants(self,c,actor):
         """Resolve the same native food permissions regardless of detail."""
-        grants={}
+        grants={};location=actor_location(c,actor)
         for cohort, in c.execute("select cohort_id from cohort_memberships where actor_id=? and membership_status='member' order by cohort_id",(actor,)):
-            for item,owner,quantity in self.collective_food_grants(c,cohort,actor_location(c,actor)):
+            for item,owner,quantity in self.collective_food_grants(c,cohort,location):
                 grants.setdefault(item,cohort)
         return grants
 
@@ -2353,8 +2355,7 @@ class Scheduler(Loop,InstructionOperations):
         """Eat held native food or food covered by an existing collective grant."""
         owner=actor
         if cohort is not None:
-            member=row(c,"select 1 from cohort_memberships where cohort_id=? and actor_id=? and membership_status='member'",(cohort,actor))
-            grants=self.collective_food_grants(c,cohort,actor_location(c,actor)) if member else []
+            grants=self.collective_food_grants(c,cohort,actor_location(c,actor),actor=actor)
             owner=next((owner for granted,owner,quantity in grants if granted==item),None)
         outcome=self.settle_food_possession(c,item,owner,1 if owner is not None else 0)
         if outcome['status']=='completed':
