@@ -7,7 +7,7 @@ import argparse,contextlib,copy,importlib,io,json,sys
 from pathlib import Path
 from unittest.mock import patch
 from .characters import (CharacterOperations, advance_actor_minds, read_actor_memory, best_scored_action,
-                         new_activity_mind,project_need_quantities,reward_activity_mind,
+                         new_activity_mind,project_need_quantities,
                          read_memory_snapshot,project_learned_preferences,
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA
@@ -1790,11 +1790,8 @@ class Scheduler(Loop,InstructionOperations):
                 remainder=[(count-portions,record_subset_receipt(copy.deepcopy(state),activity,tick,
                     {'status':'invalidated','reason':unavailable}))]
                 count=portions
-            mind=new_activity_mind(state['needs'],state.get('mind'))
-            reward_activity_mind(self.recent,mind,tick,'hunger',self.recovery['consume'][1],
-                'eat',(tick-activity['started_tick'])/2)
-            state['needs']=mind.pop('needs')
-            state['mind']=mind
+            self.reward_need(c,None,'hunger',self.recovery['consume'][1],
+                'eat',(tick-activity['started_tick'])/2,state=state)
             learning=self.learn(c,None,None,'food:consumed',state=state)
             outcome.update(food_consumed=1,learning=learning['value'])
         # Lowest permanent identities receive scarce portions first. Every

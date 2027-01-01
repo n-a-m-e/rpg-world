@@ -68,7 +68,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | D09 | Personal and collective effect allocation | in progress | Existing native possession debit shared for individual and counted portions; removed separate inherited food settlement function. |
 | D10 | Resource scarcity handling | pending | — |
 | D11 | Activity receipts | in progress | Removed duplicated native activity receipt persistence from live settlement and counted-history restoration; existing complete_action owns final persistence. Qualification deferred. |
-| D12 | Outcome feedback and learning | in progress | Native held and granted food share reward and learning execution; counted food now uses existing learn method with its existing snapshot storage. Qualification deferred. |
+| D12 | Outcome feedback and learning | in progress | Native held and granted food share reward and learning execution; counted food now uses existing learn method with its existing snapshot storage. Qualification deferred. Counted food settlement now uses existing reward_need alongside shared learn; physiological reward mutation consolidated, storage remains representation-specific. Qualification deferred. |
 | D13 | Next-decision scheduling | in progress | Counted idle decisions now use existing idle_waits_for_event including common capability lookup and deadline policy. Qualification deferred. |
 
 ## E. Time and scheduling

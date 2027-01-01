@@ -155,10 +155,13 @@ class CharacterOperations:
         state['memory']={'hex':blob.hex(),'sha256':h}
         return {'signature':signature,'value':link.predicted_value,'sha256':h}
 
-    def reward_need(self,c,actor,need,amount,activity,duration=0.5):
-        ch=actor_mind(c,actor)
+    def reward_need(self,c,actor,need,amount,activity,duration=0.5,*,state=None):
+        ch=actor_mind(c,actor) if state is None else new_activity_mind(state['needs'],state.get('mind'))
         reward_activity_mind(self.recent,ch,self.clock(c),need,amount,activity,duration)
-        persist_actor_mind(c,actor,ch)
+        if state is None:persist_actor_mind(c,actor,ch)
+        else:
+            state['needs']=ch.pop('needs')
+            state['mind']=ch
 
     def memory(self,c,actor,source,correct=None):
         key=f'information-source:{source}'
