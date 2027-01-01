@@ -1120,20 +1120,6 @@ def partition_physiology(states, portions, recover):
     return [(count,json.loads(key)) for key,count in sorted(result.items())]
 
 
-def load_execution_subsets(c,cohort):
-    """Read a count projection of authoritative permanent membership."""
-    identified,tick=load_identified_group_execution(c,cohort)
-    return merge_execution_subsets([(sum(b-a+1 for a,b in members),state)
-        for members,state in identified]),tick
-
-
-def store_execution_subsets(c,cohort,states,tick):
-    """Validate a derived projection; never write a second execution state."""
-    current,frontier=load_execution_subsets(c,cohort)
-    if merge_execution_subsets(states)!=current or (current and frontier!=tick):
-        raise ValueError('Count projection differs from authoritative identity membership')
-
-
 def feed_execution_subsets(states,portions,recover):
     """Allocate scarce food without discarding activity or instruction state."""
     states=merge_execution_subsets(states)

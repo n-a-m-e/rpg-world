@@ -116,7 +116,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | G09 | Lossless materialisation | pending | — |
 | G10 | Lossless dematerialisation | pending | — |
 | G11 | Atomic execution ownership transfer | pending | — |
-| G12 | Shared state compression | in progress | Physiological advancement now persists only authoritative identified membership without rereading and comparing its own derived count projection. Removal of unused projection validator awaits complete caller inventory; qualification deferred. |
+| G12 | Shared state compression | in progress | Removed obsolete count projection reader and write validator after checking all production modules and relevant execution tests; authoritative identified membership remains. Full test inventory and qualification deferred. |
 | G13 | Identity interval management | in progress | Existing compressed membership read/write validation retrieves contiguous permanent UID ranges directly from the census rather than enumerating singleton intervals in Python; database still scans census rows. Qualification deferred. |
 | G14 | Selective participant expansion | in progress | Explicit and batched automatic detail selection share existing auto_detail_mode; counted scheduling eligibility uses census existence rather than administrative detail counts. Ownership transfer remains pending; qualification deferred. |
 | G15 | Representation-independent outcomes | pending | — |
