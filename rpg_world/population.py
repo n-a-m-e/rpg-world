@@ -1060,8 +1060,9 @@ def advance_groups(c,tick):
     for g in c.execute("""select g.* from sched_population_groups g join cohorts c on c.id=g.cohort
             where c.status='active' and g.next_tick<=? order by g.next_tick,g.cohort""",(tick,)).fetchall():
         if g['next_tick']!=tick:raise ValueError('Overdue ecological population event')
-        cohort=g['cohort'];n=val(c,'select count(*) from sched_group_identities where cohort=? and retired=0',(cohort,))
-        if n!=val(c,'select population_estimate from cohorts where id=?',(cohort,)):raise ValueError('Permanent identity census mismatch')
+        cohort=g['cohort'];view=group_view(c,cohort)
+        n=view['resolved']+view['anonymous']
+        if n!=view['population_estimate']:raise ValueError('Permanent identity census mismatch')
         births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
         deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
         if deaths>n:raise ValueError('Population mortality exceeds living identities')
