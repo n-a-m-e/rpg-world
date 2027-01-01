@@ -9,12 +9,9 @@ class EvidenceOperations:
     def publish_evidence(self,c,claim,evidence,actor,observation):
         return record_claim_evidence(c,self.api.belief,claim,actor,evidence,observation)
 
-    def create_claim(self,c,key,statement,**metadata):
-        return self.api.belief.ensure_claim(c,key,statement,**metadata)
-
     def record_reply(self,c,interaction,statement,source,participants,proof,status,day):
         B=self.api.belief
-        cid=self.create_claim(c,f'story:reply:{interaction}',statement,subject_kind='actor',subject_id=source,created_day=day,source_kind='direct_interaction')
+        cid=B.ensure_claim(c,f'story:reply:{interaction}',statement,subject_kind='actor',subject_id=source,created_day=day,source_kind='direct_interaction')
         eid=B.add_claim_evidence(c,cid,evidence_kind='direct_reply',summary=statement,source_id=proof,source_actor_id=source,polarity='supports',reliability=1,salience=.7,domain_key='social',available_from_day=day,metadata={'interaction':interaction,'outcome':status,'not_private_attitude':True})
         for person in participants:
             belief=B.observe_claim(c,person,cid,eid,received_day=day,access_kind='direct_reply',weight=1,reason='direct interaction reply')
@@ -310,7 +307,7 @@ def transmit_map_report(runtime,c,run,map_id,sender,recipient):
     rumor=runtime.api.Rumor(content,str(sender),tuple(xy),rumor_id=map_id,confidence_level=confidence,timestamp_created=datetime(2000,1,1)+timedelta(minutes=tick*30))
     with patch('uuid.uuid4',return_value=rid),patch('random.random',return_value=1.):
         got=carry_rumor(rumor,sender,recipient,None)
-    claim=runtime.create_claim(c,'explore:report:'+rid,got.content,created_day=day)
+    claim=runtime.api.belief.ensure_claim(c,'explore:report:'+rid,got.content,created_day=day)
     e,belief=runtime.publish_evidence(c,claim,dict(evidence_kind='testimony',summary=got.content,reliability=got.confidence_level,source_actor_id=sender,available_from_day=day),recipient,dict(received_day=day,access_kind='testimony',weight=.6))
     c.execute('insert into explore_reports values(?,?,?,?,?,?,?)',(rid,run,map_id,sender,recipient,claim,dump(dict(content=got.content,confidence=got.confidence_level,coords=xy,heard_by=sorted(got.heard_by)))))
     return rid,claim,belief.as_dict(),got.confidence_level,prev

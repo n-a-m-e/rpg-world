@@ -107,8 +107,6 @@ class RegionalSupplyOperations:
                 c.execute('release regional_dispatch');return
             except BaseException:
                 c.execute('rollback to regional_dispatch');c.execute('release regional_dispatch');raise
-    def collect_supply(self,c):
-        return reconcile_supply_shipments(self,c)
     def market_signal(self,c,a,*,account=None):
         ch=actor_mind(c,a);v=self.accounts(c)[a] if account is None else account
         need=ch['needs'].get('hunger',0)>=FOOD_NEED_GATE and v['food']==0 and v['location']==actor_location(c,a)
@@ -221,14 +219,14 @@ class RegionalSupplyOperations:
             c.execute('update supply_config set last_closed_day=? where id=1',(day,))
     def advance(self,c,n,sleep_actor=None,skip_actor=None,*,settle_actors=False):
         super().advance(c,n,sleep_actor,skip_actor,settle_actors=settle_actors)
-        if self.supply_installed(c):self.collect_supply(c)
+        if self.supply_installed(c):reconcile_supply_shipments(self,c)
     def prepare_frontier(self,c):
-        self.collect_supply(c);self.procure(c);super().prepare_frontier(c)
+        reconcile_supply_shipments(self,c);self.procure(c);super().prepare_frontier(c)
     def close_frontier(self,c):
         self.daily_needs(c);super().close_frontier(c)
     def step(self,c,action,actor=None,dc=12,*,choice=None):
         if self.action_exists(c,action):return super().step(c,action,actor,dc,choice=choice)
-        self.collect_supply(c);self.procure(c);out=super().step(c,action,actor,dc,choice=choice)
+        reconcile_supply_shipments(self,c);self.procure(c);out=super().step(c,action,actor,dc,choice=choice)
         self.daily_needs(c);self.check(c);return out
     def check(self,c):
         super().check(c)

@@ -1,3 +1,4 @@
+from rpg_world.supply import reconcile_supply_shipments
 """Routine supply verification."""
 import dataclasses
 import json
@@ -564,7 +565,7 @@ class SupplyMigrationTest(unittest.TestCase):
                 c = self.make_db(ship, trade, paid, cash, food)
                 c.execute('begin immediate')
                 before_cash = s.cash(c, 1) + s.cash(c, 2)
-                s.collect_supply(c)
+                reconcile_supply_shipments(s,c)
                 self.assertEqual(val(c, 'select status from supply_orders'), status)
                 self.assertEqual(s.raw_available(c), employer_raw)
                 self.assertEqual(s.cash(c, 2), receiver_cash)
@@ -579,7 +580,7 @@ class SupplyMigrationTest(unittest.TestCase):
                 else:
                     self.assertEqual(val(c, 'select count(*) from supply_events'), 0)
                 before = digest(c)
-                s.collect_supply(c)
+                reconcile_supply_shipments(s,c)
                 self.assertEqual(digest(c), before)
                 c.rollback()
 
@@ -589,7 +590,7 @@ class SupplyMigrationTest(unittest.TestCase):
         c.execute('begin immediate')
         before = digest(c)
         with self.assertRaises(AssertionError):
-            s.collect_supply(c)
+            reconcile_supply_shipments(s,c)
         with self.assertRaises(AssertionError):
             s.move_money(c, 1, 2, 11, 'supply_reserved')
         self.assertEqual(digest(c), before)

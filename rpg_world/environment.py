@@ -218,10 +218,6 @@ class Loop:
         key=sha(f'{run}:{actor}:{room}:{kind}')[:8]
         m=seeded_cartography(self.maps,actor,str(room),xy[0],xy[1],skill,key)
         return m.id,[m.gx,m.gy]
-    def create_claim(self,c,key,statement,**metadata):
-        from .information import EvidenceOperations
-        return EvidenceOperations.create_claim(self,c,key,statement,**metadata)
-
     def publish_evidence(self,c,claim,evidence,actor,observation):
         from .information import EvidenceOperations
         return EvidenceOperations.publish_evidence(self,c,claim,evidence,actor,observation)
