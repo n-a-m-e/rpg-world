@@ -576,7 +576,7 @@ def advance_travel_until_terminal(c,simulation,plan,*,max_days):
 def actor_present_at(c,actor,location):
     """Test a local observation without retrieving a subject's remote location."""
     if location is None:return False
-    return current_actor_location(c,actor)==location
+    return row(c,'select 1 from actors where id=? and current_location_id=?',(actor,location)) is not None
 
 
 

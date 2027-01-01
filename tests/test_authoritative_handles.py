@@ -11,6 +11,8 @@ class AuthoritativeHandlesTest(unittest.TestCase):
             c.executescript("""
                 create table sched_native_identities(actor,origin,partition_id,uid);
                 create table sched_roster(actor);
+                create table sched_group_execution_membership(cohort);
+                create table sched_group_identities(cohort,retired,actor);
                 create table actors(id,actor_type,status);
                 insert into sched_native_identities values(7,'native',0,9);
                 insert into sched_roster values(7);

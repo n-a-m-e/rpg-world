@@ -32,10 +32,10 @@ class NativePlayerIndependenceTests(unittest.TestCase):
         return c.execute("select day from calendar").fetchone()[0]
 
     def advance_connection(self, c, days):
-        self.assertEqual(c.execute(
+        self.assertEqual(tuple(c.execute(
             "select player_actor_id,current_location_id from player_state where id=1"
-        ).fetchone(), (None, None))
-        self.assertEqual(c.execute("select id from actors order by id").fetchall(),
+        ).fetchone()), (None, None))
+        self.assertEqual([tuple(r) for r in c.execute("select id from actors order by id")],
                          [(17,), (23,)])
         c.execute("update calendar set day=day+?", (days,))
         return ["advanced"]
@@ -79,9 +79,9 @@ class NativePlayerIndependenceTests(unittest.TestCase):
                 advanced = digest(reopened)
             with closing(connect(path)) as reopened:
                 self.assertEqual(digest(reopened), advanced)
-                self.assertEqual(reopened.execute(
+                self.assertEqual(tuple(reopened.execute(
                     "select player_actor_id,current_location_id from player_state where id=1"
-                ).fetchone(), (None, None))
+                ).fetchone()), (None, None))
 
 
 if __name__ == "__main__":

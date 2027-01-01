@@ -98,7 +98,9 @@ class InformationAudit(unittest.TestCase):
             before=digest(c)
             d=information.objective_decision(r,c,1,{},rows)
             self.assertEqual(list(d['scores']),['family','meal','rest','verify:a'])
-            self.assertEqual(d['selected'],'family')
+            self.assertEqual(d['selected'],'verify:a')
+            r.score_action=lambda ch,w,a:2 if a['name']=='family' else 1
+            self.assertEqual(information.objective_decision(r,c,1,{},rows)['selected'],'family')
             seen.clear()
             r.score_action=lambda ch,w,a:seen.append((w,a['name'])) or (2 if a['name']=='verify:a' else 1)
             d=information.objective_decision(r,c,1,{},rows)
@@ -530,14 +532,18 @@ class InvestigationProfiles(unittest.TestCase):
             with self.subTest(branch=branch,stance=stance):
                 self.stance=stance;c.execute('begin immediate')
                 statements=[];c.set_trace_callback(statements.append)
-                r=search_lead(c,branch,{'645':{'where':'12'}},self.sim,self.eco,self.belief,SearchRumor,perceive)
-                c.set_trace_callback(None)
-                self.assertTrue(all('current_location_id=?' in q or 'current_location_id=' in q and 'select 1 from actors' in q for q in statements if 'select' in q.lower() and 'id=645' in q))
-                self.assertEqual(r['plan'],plan);self.assertEqual(r['found'],found)
-                self.assertEqual(r['trace'][-1]['day'],269)
-                self.assertEqual(r['memory']['645']['where'],'5' if found else '12')
-                self.assertEqual(c.execute('select count(*) from testimony').fetchone()[0],int(branch!='none'))
-                c.rollback()
+                try:
+                    r=search_lead(c,branch,{'645':{'where':'12'}},self.sim,self.eco,self.belief,SearchRumor,perceive)
+                    reads=[q.lower() for q in statements if 'select' in q.lower() and 'id=645' in q]
+                    self.assertTrue(reads)
+                    self.assertTrue(all('select 1 from actors' in q and 'current_location_id=' in q for q in reads),reads)
+                    self.assertEqual(r['plan'],plan);self.assertEqual(r['found'],found)
+                    self.assertEqual(r['trace'][-1]['day'],269)
+                    self.assertEqual(r['memory']['645']['where'],'5' if found else '12')
+                    self.assertEqual(c.execute('select count(*) from testimony').fetchone()[0],int(branch!='none'))
+                finally:
+                    c.set_trace_callback(None)
+                    c.rollback()
         c.execute('update actors set current_location_id=12 where id=645')
         r=search_lead(c,'accurate',{'645':{'where':'12'}},self.sim,self.eco,self.belief,SearchRumor,perceive)
         self.assertTrue(r['found']);self.assertIsNone(r['plan']);self.assertEqual(len(r['trace']),2)

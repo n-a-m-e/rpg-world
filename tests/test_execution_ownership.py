@@ -1,4 +1,5 @@
 """Exclusive ownership across compressed participant representations."""
+import sqlite3
 import unittest
 from unittest.mock import patch
 from rpg_world import population
@@ -14,13 +15,13 @@ class ExecutionOwnershipTest(unittest.TestCase):
             P('cohort',1,((1,1),),'counted',None)])
 
     def test_overlapping_owners_rejected_by_inventory(self):
-        with patch.object(population,'execution_participants',return_value=[
+        with sqlite3.connect(':memory:') as c, patch.object(population,'execution_participants',return_value=[
             ('background',1,((500,500),),10)]), patch.object(
             population,'unresolved_background_participants',return_value=[
             ('background',1,((1,1000000),),None)]), patch.object(
             population,'latent_background_participants',return_value=[]):
             with self.assertRaisesRegex(ValueError,'execution ownership'):
-                population.universal_execution_participants(None)
+                population.universal_execution_participants(c)
 
     def test_empty_and_internal_overlap(self):
         P=population.ExecutionParticipant
