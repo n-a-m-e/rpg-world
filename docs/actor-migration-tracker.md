@@ -60,7 +60,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | D01 | Universal activity selection | in progress | b251c1d: shared highest-score selection; candidate generation and execution remain distinct; qualification deferred. |
 | D02 | Activity participation | pending | — |
 | D03 | Activity start and opening context | pending | — |
-| D04 | Activity duration | pending | — |
+| D04 | Activity duration | in progress | Existing waking_duration now applies sleep scaling for native and counted minds; frontier_duration and pinned resolver retained. Qualification deferred. |
 | D05 | Running activity persistence | pending | — |
 | D06 | Activity interruption | in progress | Existing shared effect dispatcher now produces the same interrupted outcome for native and counted settlement; qualification deferred. |
 | D07 | Completion validation | in progress | Live native settlement and inherited counted history use existing complete_action for final activity status and finish time; historical validation retained. Qualification deferred. |
@@ -69,7 +69,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | D10 | Resource scarcity handling | pending | — |
 | D11 | Activity receipts | in progress | Removed duplicated native activity receipt persistence from live settlement and counted-history restoration; existing complete_action owns final persistence. Qualification deferred. |
 | D12 | Outcome feedback and learning | in progress | Native held and granted food share reward and learning execution; counted food now uses existing learn method with its existing snapshot storage. Qualification deferred. |
-| D13 | Next-decision scheduling | pending | — |
+| D13 | Next-decision scheduling | in progress | Counted idle decisions now use existing idle_waits_for_event including common capability lookup and deadline policy. Qualification deferred. |
 
 ## E. Time and scheduling
 
@@ -78,8 +78,8 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 | E01 | One authoritative simulation clock | pending | — |
 | E02 | Subday activity timing | pending | — |
 | E03 | Native world process integration | pending | — |
-| E04 | Event-driven actor reviews | pending | — |
-| E05 | Physiological wake events | pending | — |
+| E04 | Event-driven actor reviews | in progress | Shared idle event eligibility entry point; native ungated providers retain bounded attention; native review cadence remains separate. Qualification deferred. |
+| E05 | Physiological wake events | in progress | Shared physiological idle eligibility and sleep duration scaling; wake storage remains representation-specific. Qualification deferred. |
 | E06 | Resource availability wake events | pending | — |
 | E07 | Instruction deadline events | pending | — |
 | E08 | Activity completion events | pending | — |

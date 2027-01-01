@@ -768,12 +768,16 @@ def idle_reconsider_deadline(tick,wait_for_event):
     return None if wait_for_event else tick+4
 
 
-def idle_waits_for_event(c,actor,decision,food_access):
+def idle_waits_for_event(c,actor,decision,food_access,*,model=None,threshold=None):
     """Only defer indefinitely when a new candidate requires a known event."""
-    model=row(c,'select b.model,m.sleep_threshold from sched_actor_biology b join sched_biology m on m.id=b.model where b.actor=?',(actor,))
-    if model is None:return False
-    caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model[0],))}
-    if not idle_waits_for_need_event(decision,caps,model[1],actor in food_access):return False
+    if actor is not None:
+        binding=row(c,'select b.model,m.sleep_threshold from sched_actor_biology b join sched_biology m on m.id=b.model where b.actor=?',(actor,))
+        if binding is None:return False
+        model,threshold=binding
+        food_access=actor in food_access
+    caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
+    if not idle_waits_for_need_event(decision,caps,threshold,food_access):return False
+    if actor is None:return True
     # Actor-scoped ungated providers still require bounded attention.
     for cap,table in (('verify','explore_objectives'),('survey','explore_visits'),('work','work_sites')):
         if cap in caps and schema_installed(c,table) and row(c,f'select 1 from {table} where actor=? limit 1',(actor,)):
@@ -1590,14 +1594,14 @@ class Scheduler(Loop,InstructionOperations):
     def finish_frontier_action(self,c,action,result):
         self.complete_action(c,action,result)
 
-    def waking_duration(self,c,actor,kind):
+    def waking_duration(self,c,actor,kind,*,mind=None,scale=1):
         """Consult the pinned Aevum resolution on disposable character state."""
-        mind=actor_mind(c,actor)
-        scale=1
-        if kind=='sleep':
-            model=row(c,'select b.sleep_duration_scale from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
-            if model is not None:scale=model[0]
-        return self.activity_duration(c,mind,kind,scale)
+        if actor is not None:
+            mind=actor_mind(c,actor)
+            if kind=='sleep':
+                model=row(c,'select b.sleep_duration_scale from sched_actor_biology a join sched_biology b on b.id=a.model where a.actor=?',(actor,))
+                if model is not None:scale=model[0]
+        return self.activity_duration(c,mind,kind,scale if kind=='sleep' else 1)
 
     def activity_duration(self,c,mind,kind,scale=1):
         tick=self.clock(c)
@@ -1682,11 +1686,10 @@ class Scheduler(Loop,InstructionOperations):
         if kind=='idle' and instruction is None:
             if not capture_basic_decision:return state
             if row(c,"select 1 from sched_biology where id='native/unknown'"):
-                caps={x.split(':',1)[0] for x, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
-                wait=idle_waits_for_need_event(dict(needs=needs,scores=scores),caps,threshold,
-                    self.collective_food_access_signal(c,cohort))
+                wait=idle_waits_for_event(c,None,decision,self.collective_food_access_signal(c,cohort),
+                    model=model,threshold=threshold)
                 return dict(state,reconsider_due_tick=idle_reconsider_deadline(tick,wait))
-        duration=self.frontier_duration(kind,{},lambda activity:self.activity_duration(c,mind,activity,scale if activity=='sleep' else 1))
+        duration=self.frontier_duration(kind,{},lambda activity:self.waking_duration(c,None,activity,mind=mind,scale=scale))
         location=val(c,'select location_id from cohorts where id=?',(cohort,))
         decision=None
         if capture_basic_decision and basic_frontier_activity(kind):
