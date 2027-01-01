@@ -1492,6 +1492,7 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
         # the execution handle. Repeated observation must not allocate again.
         if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(identity['actor'],)):
             raise ValueError('Group identity is deceased or inactive')
+        if deferred_inheritance is None:scheduler.refresh_collective_instructions(c)
         return identity['actor']
     tick=val(c,'select tick from explore_clock')
     if opening_state is None:reconcile_group_deaths(c,tick//48)

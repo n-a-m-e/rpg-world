@@ -1379,9 +1379,7 @@ class Scheduler(Loop,InstructionOperations):
         return actors
 
     def resolve_instruction_member(self,c,cohort,ordinal):
-        actor=resolve_group_member(self,c,cohort,ordinal)
-        self.refresh_collective_instructions(c)
-        return actor
+        return resolve_group_member(self,c,cohort,ordinal)
 
     def inherit_subset_execution(self,c,cohort,actor,state,*,refresh=True):
         if refresh:self.refresh_collective_instructions(c)
