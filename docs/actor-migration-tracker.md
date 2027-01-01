@@ -204,7 +204,7 @@ Mandatory constraints: no new modules, execution engines, duplicate functions, a
 |---|---|---|---|
 | M01 | Collective goals and agency | pending | — |
 | M02 | Organisational governance | pending | — |
-| M03 | Membership and delegation | pending | — |
+| M03 | Membership and delegation | in progress | Native continuity.add_cohort_member now owns membership retirement as well as enrolment; existing role, joining date, significance and notes preserved. Organisational delegation remains outstanding. Qualification deferred. |
 | M04 | Organisational formation and dissolution | pending | — |
 | M05 | Social mergers and splits | pending | — |
 | M06 | Political decisions and voting | pending | — |

@@ -1036,8 +1036,10 @@ def reconcile_group_deaths(c,day,*,victims=None,adjust_census=True):
     for cohort,uid,actor in dead:
         c.execute('update sched_group_identities set retired=1 where cohort=? and uid=?',(cohort,uid))
         if actor is not None:
-            c.execute("""update cohort_memberships set membership_status='former',left_day=?
-                where cohort_id=? and actor_id=? and membership_status='member'""",(day,cohort,actor))
+            from engine.continuity import add_cohort_member
+            member=row(c,"select role,joined_day,significance,notes from cohort_memberships where cohort_id=? and actor_id=? and membership_status='member'",(cohort,actor))
+            if member is not None:
+                add_cohort_member(c,cohort,actor,role=member[0],joined_day=member[1],left_day=day,membership_status='former',significance=member[2],notes=member[3])
         if adjust_census:counts[cohort]=counts.get(cohort,0)+1
     for cohort,count in sorted(counts.items()):
         c.execute("""update cohorts set population_estimate=population_estimate-?,
