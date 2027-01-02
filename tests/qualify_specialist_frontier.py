@@ -450,8 +450,17 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False):
                             if receipt['outcome']['status']=='completed':
                                 assert state['memory']['sha256']==receipt['learning']['sha256']
                     snapshots.append(digest(c))
+                observed=digest(c)
+                reports={uid:scheduler.outcomes(c,{'cohort':group,'uid':uid},tick) for uid in identities}
+                assert digest(c)==observed,'Outcome projection expanded or mutated the population'
                 scheduler.expand_population_execution(c,group)
                 for uid,actor in identities.items():
+                    actual=scheduler.outcomes(c,{'cohort':group,'uid':uid},tick)
+                    assert actual['activities']==reports[uid]['activities'],(mode,uid,actual,reports[uid])
+                    if instructed:
+                        prior=next(i for i in reports[uid]['instructions'] if i['origin_instruction']=='compressed-eat-request')
+                        closing=next(i for i in actual['instructions'] if i['origin_instruction']=='compressed-eat-request')
+                        assert prior['consumed_action']==closing['consumed_action'],(mode,uid,prior,closing)
                     receipt=tuple(row(c,"""select kind,started_tick,due_tick,finished_tick,status from sched_activities
                         where actor=? order by started_tick limit 1""",(actor,)))
                     assert receipt==(kind,tick,tick+duration,tick+duration,
@@ -841,6 +850,12 @@ def qualify_universal(sources,opening,destination):
                 assert row(c,"select 1 from sched_activities where actor=? and kind='sleep' and status='completed' and due_tick-started_tick=?",(a,duration))
             assert not row(c,'select 1 from sched_instructions where actor=?',(background,))
             assert row(c,"select 1 from sched_activities where actor=? and kind='sleep' and status='completed'",(background,)), 'Resolved background character never autonomously completed sleep'
+            before_read=digest(c)
+            history=scheduler.outcomes(c,{'partition':sample[0],'uid':sample[1]},tick)
+            direct=scheduler.outcomes(c,background,tick)
+            assert history.pop('target')=={'partition':sample[0],'uid':sample[1]}
+            assert history.pop('representation')=='actor' and history==direct
+            assert digest(c)==before_read
             sleepers=val(c,"select count(distinct actor) from sched_activities where kind='sleep' and status='completed'")
             assert sleepers>=len(natives),sleepers
             assert not row(c,"select 1 from sched_activities where kind='idle'"),'Autonomous non-actions fabricated idle receipts'

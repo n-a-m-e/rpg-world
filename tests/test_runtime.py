@@ -170,6 +170,15 @@ class SharedCLITests(unittest.TestCase):
             self.assertIsNone(val(c,"select cancelled_tick from sched_instructions where id='other'"))
         self.assertEqual(self.invoke('scheduler',['resume-autonomy','--actor','1'],factories=factory)[0]['cancelled'],[])
 
+    def test_outcomes_cli_addresses_permanent_members_without_loading_engines(self):
+        def unavailable(_):raise AssertionError('Read-only outcomes must not import simulation engines')
+        with patch.object(runtime.InstructionOperations,'outcomes',return_value={'activities':[]}) as observe:
+            factory={'scheduler':unavailable}
+            self.assertEqual(self.invoke('scheduler',['outcomes','--group','7','2','--since','4'],factories=factory),[{'activities':[]}])
+            self.assertEqual(observe.call_args.args[1:],({'cohort':7,'uid':2},4))
+            self.assertEqual(self.invoke('scheduler',['outcomes','--background','3','8'],factories=factory),[{'activities':[]}])
+            self.assertEqual(observe.call_args.args[1:],({'partition':3,'uid':8},0))
+
     def test_choices_are_read_only_and_return_state(self):
         with connect(self.db) as c:
             c.execute('create table sched_roster(actor integer)')
@@ -2106,6 +2115,7 @@ class SchedulerMigrationTest(unittest.TestCase):
         scheduler.score_action=lambda mind,world,action:0
         scheduler.activity_duration=lambda c,mind,kind,scale=1:8
         with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key);
                 create table cohorts(id integer primary key,location_id integer,status text);
@@ -2140,6 +2150,14 @@ class SchedulerMigrationTest(unittest.TestCase):
             def execute():
                 scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
                 first=state(1)
+                observed=digest(c)
+                report=scheduler.outcomes(c,{'cohort':7,'uid':1},40)
+                self.assertEqual((report['actor'],report['reserved_actor_id'],report['representation']),(None,101,'counted'))
+                self.assertEqual(report['activities'],[dict(action='frontier:40:101',kind='sleep',
+                    started_tick=40,due_tick=48,finished_tick=None,status='running',start_location=5)])
+                self.assertIsNone(report['instructions'][0]['consumed_action'])
+                self.assertEqual(scheduler.outcomes(c,{'cohort':7,'uid':2},40)['activities'],[])
+                self.assertEqual(digest(c),observed)
                 self.assertEqual(first['activity'],runtime.frontier_activity('sleep',40,8,'collective','once',start_location=5))
                 self.assertNotIn('activity',state(2))
                 scheduler.schedule_subset_activities(c,7,40,'fixture',1,70)
@@ -2155,6 +2173,19 @@ class SchedulerMigrationTest(unittest.TestCase):
                 c.execute('update explore_clock set tick=48')
                 scheduler.settle_activity_frontier(c,48,include_actors=False)
                 self.assertEqual(runtime.completed_subset_instructions(state(1)),{'collective'})
+                observed=digest(c)
+                report=scheduler.outcomes(c,{'cohort':7,'uid':1},40)
+                self.assertEqual(report['activities'][0]['outcome'],{'status':'completed','duration':8})
+                self.assertEqual(report['activities'][0]['own_needs_after'],state(1)['needs'])
+                self.assertEqual(report['instructions'][0]['consumed_action'],'frontier:40:101')
+                self.assertIsNone(scheduler.outcomes(c,{'cohort':7,'uid':2},40)['instructions'][0]['consumed_action'])
+                self.assertEqual(digest(c),observed)
+                self.assertEqual(val(c,'select count(*) from actors'),1)
+                with self.assertRaisesRegex(ValueError,'Unknown permanent group member'):
+                    scheduler.outcomes(c,{'cohort':7,'uid':3})
+                with self.assertRaisesRegex(ValueError,'no resolved actor execution history'):
+                    scheduler.outcomes(c,{'partition':7,'uid':3})
+                self.assertEqual(digest(c),observed)
                 self.assertNotIn('activity',state(1))
                 self.assertNotIn('activity_receipts',state(2))
                 self.assertIsNone(runtime.instruction_selection(c,{'cohort':7},48,candidates,subset_receipts=runtime.completed_subset_instructions(state(1)))[1])

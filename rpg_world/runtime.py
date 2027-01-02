@@ -1178,7 +1178,7 @@ class InstructionOperations:
         No movement, food, sleep or goal completion is invented for anonymous
         populations. A stay observation is not a completed once action.
         """
-        if not schema_installed(c,'sched_instructions'):return
+        if not schema_installed(c,'sched_instructions') or not schema_installed(c,'sched_population_groups'):return
         seen=set()
         for id,cohort,location in c.execute("""select id,cohort,target_location from sched_instructions
             where cohort in (select cohort from sched_population_groups) and kind='stay' and cancelled_tick is null and interrupted_tick is null
@@ -1251,39 +1251,95 @@ class InstructionOperations:
         return dict(cancelled_tick=tick,cancelled=ids,**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
 
     def outcomes(self,c,actor,since=0):
-        """Read own action receipts and instruction lifecycle, never another actor's ledger."""
+        """Read the addressed permanent identity's actual receipts without resolving it."""
         if type(since) is not int or since<0:raise ValueError('Nonnegative starting tick required')
-        if not row(c,"select 1 from actors where id=? and actor_type='character'",(actor,)):
-            raise ValueError('Unknown character')
         tick=val(c,'select tick from explore_clock')
         if since>tick:raise ValueError('Starting tick is after the world clock')
+        target=None;counted=None;reserved=None
+        if isinstance(actor,dict):
+            if set(actor)=={'actor'}:actor=actor['actor']
+            elif set(actor) in ({'cohort','uid'},{'partition','uid'}):
+                target=dict(actor)
+                if any(type(v) is not int or v<1 for v in target.values()):raise ValueError('Positive permanent identity required')
+                if 'cohort' in target:
+                    identity=row(c,"""select actor,reserved_actor_id,retired from sched_group_identities
+                        where cohort=? and uid=?""",(target['cohort'],target['uid']))
+                    if identity is None:raise ValueError('Unknown permanent group member')
+                    actor,reserved,retired=identity
+                    if actor is None:
+                        if retired:raise ValueError('Retired counted identity has no retained execution history')
+                        states=c.execute("""select payload,observed_tick from sched_group_execution_membership
+                            where cohort=? and first_uid<=? and last_uid>=?""",
+                            (target['cohort'],target['uid'],target['uid'])).fetchall()
+                        if len(states)!=1 or states[0][1]!=tick:raise ValueError('Counted member outcome frontier mismatch')
+                        counted=json.loads(states[0][0])
+                else:
+                    registered=row(c,"""select actor from sched_native_identities where origin='background'
+                        and partition_id=? and uid=?""",(target['partition'],target['uid']))
+                    if registered is None:raise ValueError('Background identity has no resolved actor execution history')
+                    actor=registered[0]
+            else:raise ValueError('Unknown outcome target')
+        if counted is None and not row(c,"select 1 from actors where id=? and actor_type='character'",(actor,)):
+            raise ValueError('Unknown character')
         # Some internal receipts include forecasts and the balances of unrelated
         # accounts. Expose only the visible action facts, not their full payloads.
         activities=[]
         own_fields=('status','reason','duration','food','food_consumed','possession',
                     'kin','wages_paid','delivered','contract','order','stock',
                     'objective','claim','reported','actual','check')
-        for entry in c.execute("""select a.action,a.kind,a.started_tick,a.due_tick,
+        consumed={};observed_requests=set()
+        if counted is None:
+            entries=c.execute("""select a.action,a.kind,a.started_tick,a.due_tick,
                 a.finished_tick,a.status,a.start_location,s.result
                 from sched_activities a join sched_actions s on s.id=a.action
                 where a.actor=? and (a.finished_tick is null or a.finished_tick>=?)
-                order by a.started_tick,a.action""",(actor,since)):
+                order by a.started_tick,a.action""",(actor,since))
+        else:
+            entries=[]
+            history=counted.get('activity_receipts',[])
+            if counted.get('activity') is not None:history=history+[{'activity':counted['activity']}]
+            for record in history:
+                activity=record['activity'];finished=record.get('finished_tick')
+                action=f"frontier:{activity['started_tick']}:{reserved}"
+                if activity.get('instruction') is not None:observed_requests.add(activity['instruction'])
+                if finished is not None and activity.get('instruction_kind')=='once' and activity_earns_receipt(record['outcome']['status']):
+                    consumed[activity['instruction']]=action
+                if finished is not None and finished<since:continue
+                entries.append(dict(action=action,kind=activity['kind'],started_tick=activity['started_tick'],
+                    due_tick=activity['due_tick'],finished_tick=finished,
+                    status='running' if finished is None else activity_receipt_status(record['outcome']),
+                    start_location=activity['start_location'],result=None if finished is None else record))
+        for entry in entries:
             receipt=dict(entry);payload=receipt.pop('result')
             if payload is not None:
-                result=json.loads(payload);outcome=result.get('outcome',{})
+                result=json.loads(payload) if isinstance(payload,str) else payload
+                outcome=result.get('outcome',{})
                 receipt['outcome']={k:outcome[k] for k in own_fields if k in outcome}
                 receipt['own_needs_after']=result.get('needs',{})
             activities.append(receipt)
-        native=[dict(r) for r in c.execute("""select d.id,d.day,d.action_type,d.status decision_status,d.target_goal_id,
+        native=[] if counted is not None else [dict(r) for r in c.execute("""select d.id,d.day,d.action_type,d.status decision_status,d.target_goal_id,
                 coalesce(x.status,'unqualified') execution_status,x.effect_kind,x.effect_id,x.instruction
                 from decisions d left join sched_native_execution x on x.decision=d.id
                 where d.actor_id=? and d.day>=? order by d.day,d.id""",(actor,(since+47)//48))]
-        instructions=[dict(r) for r in c.execute("""select id,kind,choice,priority,issued_tick,
+        instructions=[dict(r) for r in c.execute(f"""select id,kind,choice,priority,issued_tick,
                 activates_tick,expires_tick,target_location,window_start,window_end,
-                cancelled_tick,interrupted_tick,interruption_reason,consumed_action,consumed_decision,native_goal
-                from sched_instructions where actor=? order by issued_tick,id""",(actor,))]
-        return {'actor':actor,'tick':tick,'since_tick':since,'activities':activities,
+                cancelled_tick,interrupted_tick,interruption_reason,consumed_action,consumed_decision,native_goal,
+                (select m.instruction from sched_collective_members m where m.execution=sched_instructions.id) as origin_instruction
+                from sched_instructions where {'cohort' if counted is not None else 'actor'}=? order by issued_tick,id""",
+                (target['cohort'] if counted is not None else actor,))]
+        if counted is not None:
+            # These are the actual parent requests and this member's recorded
+            # completions, not fabricated materialised child instruction rows.
+            instructions=[i for i in instructions if i['id'] in observed_requests or
+                (i['cancelled_tick'] is None and i['interrupted_tick'] is None and
+                (i['expires_tick'] is None or i['expires_tick']>tick))]
+            for instruction in instructions:
+                instruction.update(origin_instruction=instruction['id'],consumed_action=consumed.get(instruction['id']))
+        result={'actor':actor,'tick':tick,'since_tick':since,'activities':activities,
                 'native_decision_receipts':native,'instructions':instructions}
+        if target is not None:result.update(target=target,representation='counted' if counted is not None else 'actor')
+        if counted is not None:result['reserved_actor_id']=reserved
+        return result
 
     def native_view(self,c,actor):
         """Actor-relative native observations, without cache writes surviving."""
@@ -2543,7 +2599,9 @@ def scheduler_cli(argv, factories, *, default_layer):
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');ct=cancel.add_mutually_exclusive_group(required=True);ct.add_argument('--actor',type=int);ct.add_argument('--cohort',type=int)
     resume=s.add_parser('resume-autonomy');rt=resume.add_mutually_exclusive_group(required=True);rt.add_argument('--actor',type=int);rt.add_argument('--cohort',type=int)
-    outcomes=s.add_parser('outcomes');outcomes.add_argument('--actor',type=int,required=True);outcomes.add_argument('--since',type=int,default=0)
+    outcomes=s.add_parser('outcomes');ot=outcomes.add_mutually_exclusive_group(required=True)
+    ot.add_argument('--actor',type=int);ot.add_argument('--group',nargs=2,type=int,metavar=('COHORT','UID'))
+    ot.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));outcomes.add_argument('--since',type=int,default=0)
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
     nv=s.add_parser('native-view');nv.add_argument('--actor',type=int,required=True)
     account=s.add_parser('bind-account');account.add_argument('--actor',type=int,required=True);account.add_argument('--enterprise',type=int,required=True);account.add_argument('--food-good',type=int,required=True)
@@ -2558,7 +2616,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     member=s.add_parser('resolve-group-member');member.add_argument('cohort',type=int);member.add_argument('ordinal',type=int)
     dv=s.add_parser('detail-view');dv.add_argument('--actor',type=int,required=True)
     detail=s.add_parser('set-detail');detail.add_argument('policy',choices=('aggregate','detailed','auto'))
-    dt=detail.add_mutually_exclusive_group(required=True);dt.add_argument('--actor',type=int)
+    dt=detail.add_mutually_exclusive_group(required=True);dt.add_argument('--actor',type=int);dt.add_argument('--cohort',type=int)
     dt.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));dt.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'))
     s.add_parser('verify')
     s.add_parser('checkpoint')
@@ -2634,7 +2692,7 @@ def scheduler_cli(argv, factories, *, default_layer):
             elif a.group is not None:
                 w=factories[layer](a.sources)
                 result=w.set_group_detail(c,*a.group,a.policy)
-            else:result=w.set_detail(c,a.actor,a.policy)
+            else:result=w.set_detail(c,{'cohort':a.cohort} if a.cohort is not None else a.actor,a.policy)
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='collective-outcomes':
@@ -2686,7 +2744,9 @@ def scheduler_cli(argv, factories, *, default_layer):
             c.execute('pragma query_only=on')
             c.execute('begin')
             state=digest(c)
-            result=InstructionOperations().outcomes(c,a.actor,a.since)
+            target=({'cohort':a.group[0],'uid':a.group[1]} if a.group is not None else
+                {'partition':a.background[0],'uid':a.background[1]} if a.background is not None else a.actor)
+            result=InstructionOperations().outcomes(c,target,a.since)
             if digest(c)!=state:raise ValueError('Outcome discovery modified world state')
             print(dump(result))
         return
