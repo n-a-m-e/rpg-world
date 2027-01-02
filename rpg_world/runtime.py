@@ -2146,6 +2146,8 @@ class Scheduler(Loop,InstructionOperations):
         native decision profiles or map evidence. Colocated native cohort members
         and grant owners may participate only with qualified basic capabilities.
         Joint admission of anonymous peers is decided before any cohort changes.
+        None rejects the local effect environment; an empty opening plan
+        means all members need native execution but their effects are basic.
         """
         from .population import load_identified_group_execution,group_mortality
         cohort,model,scale,threshold=participant
@@ -2182,6 +2184,8 @@ class Scheduler(Loop,InstructionOperations):
         if not states or frontier!=tick:raise ValueError('Compressed execution requires current identity frontier')
         plan=[]
         for intervals,state in states:
+            activity=state.get('activity')
+            if activity is not None and not basic_frontier_activity(activity['kind']):return None
             if intervals[0][0]<=cutoff:
                 if running_only:return None
                 intervals=[(max(lo,cutoff+1),hi) for lo,hi in intervals if hi>cutoff]
@@ -2194,7 +2198,7 @@ class Scheduler(Loop,InstructionOperations):
                 if running_only:return None
                 continue
             plan.append((intervals,updated))
-        return plan or None
+        return plan if plan or not running_only else None
 
     def compressed_basic_state(self,c,cohort,state,tick,model,scale,threshold,requests,*,running_only):
         """Admit one exact equivalent state, independent of other cohort members."""
@@ -2251,18 +2255,16 @@ class Scheduler(Loop,InstructionOperations):
                 join cohorts x on x.id=g.cohort join sched_group_identities i on i.cohort=g.cohort
                 where x.status='active' and i.retired=0 and i.actor is null
                 group by g.cohort,x.location_id""")}
-            plans={};peer_counts={};unqualified_locations=set()
+            plans={};unqualified_locations=set()
             for participant in participants:
                 cohort=participant[0]
                 location,total=opening[cohort]
-                peer_counts[location]=peer_counts.get(location,0)+1
                 plan=self.compressed_basic_plan(c,tick,participant)
-                count=sum(hi-lo+1 for intervals,_ in plan for lo,hi in intervals) if plan else 0
-                if count!=total:unqualified_locations.add(location)
-                if plan:plans[cohort]=(plan,count)
+                if plan is None:unqualified_locations.add(location)
+                elif plan:plans[cohort]=(plan,sum(hi-lo+1 for intervals,_ in plan for lo,hi in intervals))
             for cohort,(plan,count) in plans.items():
                 location,total=opening[cohort]
-                if peer_counts[location]>1 and location in unqualified_locations:continue
+                if location in unqualified_locations:continue
                 if count<total:self.expand_population_execution(c,cohort,retain_plan=plan)
                 else:store_identified_group_execution(c,cohort,plan,tick)
                 retained.add(cohort)

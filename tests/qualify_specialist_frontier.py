@@ -417,7 +417,7 @@ def logical_frontier_digest(c):
     return h.hexdigest()
 
 
-def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
+def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False,selective=False):
     """Continuous native scheduler qualification with real grants and scarce food."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,resolve_group_member)
     from rpg_world.characters import new_activity_mind
@@ -441,7 +441,12 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
         size=2 if shared else 4
         groups=[create_group(c,f'Compressed feeding qualification {i}',location,'qualification-compressed-diner',size,
             cadence_ticks=48,birth_ppm=0,death_ppm=0) for i in range(2 if shared else 1)]
-        portions=6 if instructed else 3 if shared else 2
+        portions=6 if instructed else 2 if selective else 3 if shared else 2
+        if selective:
+            # The first group's lowest UID dies at meal settlement; the
+            # second group has an uncaptured running basic activity.
+            assert shared and not instructed
+            c.execute('update sched_population_groups set next_tick=?,death_ppm=500000 where cohort=?',(tick+duration,groups[0]))
         item=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
             values(?,?,?,'food',?,'held',?)""",(owner,owner,'Compressed feeding ration',portions,tick//48)).lastrowid
         kind=f'eat:{item}'
@@ -455,7 +460,10 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
             for uid,actor in c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)):
                 identities[group,uid]=actor
         ordered=sorted(identities)
-        rank={address:i+1 for i,address in enumerate(ordered)}
+        victim=ordered[0] if selective else None
+        successful=set([address for address in ordered if address!=victim][:portions])
+        if selective:
+            scheduler.schedule_subset_activities(c,groups[1],tick,'qualification-compressed-diner',1,10,interval=(1,1))
         baseline=digest(c)
         if shared:
             # An unqualified colocated peer must invalidate joint admission,
@@ -474,7 +482,8 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
             try:
                 if mode=='singleton':
                     for group in groups:scheduler.expand_population_execution(c,group)
-                extracted=set();snapshots=[]
+                extracted={ordered[2]} if selective else set()
+                snapshots=[]
                 for offset in range(length):
                     if mode=='mixed':
                         # Compare mid-meal transfer if the native duration
@@ -484,9 +493,15 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
                             assert resolve_group_member(scheduler,c,*address)==identities[address]
                             extracted.add(address)
                     scheduler.simulate_tick(c)
+                    if selective and offset==duration-1:extracted.add(victim)
                     for group in groups:
                         expected=0 if mode=='singleton' else size-sum(g==group for g,_ in extracted)
-                        assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
+                        view=group_view(c,group)
+                        assert view['anonymous']==expected,(mode,offset,view)
+                        assert view['population_estimate']==size-int(selective and victim in extracted and group==groups[0])
+                        if selective and mode!='singleton':
+                            linked={uid for uid, in c.execute('select uid from sched_group_identities where cohort=? and actor is not null',(group,))}
+                            assert linked=={uid for g,uid in extracted if g==group}
                         assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
                             where i.cohort=?""",(group,))==size-expected
                         if expected and offset==duration-1:
@@ -497,7 +512,8 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
                                 assert receipt['activity']['kind']==kind
                                 for first,last in intervals:
                                     for uid in range(first,last+1):
-                                        assert receipt['outcome']['status']==('completed' if rank[group,uid]<=portions else 'invalidated')
+                                        assert (group,uid)!=victim
+                                        assert receipt['outcome']['status']==('completed' if (group,uid) in successful else 'invalidated')
                                 if receipt['outcome']['status']=='completed':
                                     assert state['memory']['sha256']==receipt['learning']['sha256']
                     snapshots.append(digest(c))
@@ -515,8 +531,12 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
                         assert prior['consumed_action']==closing['consumed_action'],(mode,uid,prior,closing)
                     receipt=tuple(row(c,"""select kind,started_tick,due_tick,finished_tick,status from sched_activities
                         where actor=? order by started_tick limit 1""",(actor,)))
-                    assert receipt==(kind,tick,tick+duration,tick+duration,
-                        'completed' if rank[group,uid]<=portions else 'invalidated'),(mode,group,uid,receipt)
+                    status='interrupted' if (group,uid)==victim else 'completed' if (group,uid) in successful else 'invalidated'
+                    assert receipt==(kind,tick,tick+duration,tick+duration,status),(mode,group,uid,receipt)
+                    if (group,uid)==victim:
+                        assert val(c,'select status from actors where id=?',(actor,))=='deceased'
+                        assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(actor,))==1
+                        assert val(c,'select membership_status from cohort_memberships where cohort_id=? and actor_id=?',(group,actor))=='former'
                     if instructed:
                         assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
                             on m.execution=i.id where i.actor=? and m.instruction=?""",(actor,requests[group]))==f'frontier:{tick}:{actor}'
@@ -537,7 +557,7 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
     finally:
         c.rollback()
         assert digest(c)==opening
-    print('PASS qualified actual compressed feeding '+('shared cross-cohort scarcity' if shared else 'collective instruction' if instructed else 'scarce autonomous portions')+
+    print('PASS qualified actual compressed feeding '+('shared scarcity with selective native fallback and mortality' if selective else 'shared cross-cohort scarcity' if shared else 'collective instruction' if instructed else 'scarce autonomous portions')+
         ', singleton and mixed extraction parity, exact replay',flush=True)
 
 
@@ -933,6 +953,7 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_feeding(c,scheduler)
         qualify_compressed_feeding(c,scheduler,instructed=True)
         qualify_compressed_feeding(c,scheduler,shared=True)
+        qualify_compressed_feeding(c,scheduler,shared=True,selective=True)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay
@@ -1554,9 +1575,9 @@ def qualify(sources,opening,destination):
                                 assert persist.call_count==0,'Native mortality rewrote surviving execution spans'
                             assert [uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and retired=1 order by uid",(mixed,))]==[1,2,3,4]
                             assert val(c,'select status from actors where id=?',(survivor,))=='active'
-                            for actor in victims:
-                                assert val(c,'select status from actors where id=?',(actor,))=='deceased'
-                                assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(actor,))==1
+                            for victim_actor in victims:
+                                assert val(c,'select status from actors where id=?',(victim_actor,))=='deceased'
+                                assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(victim_actor,))==1
                             assert (group_view(c,mixed)['population_estimate'],group_view(c,mixed)['anonymous'])==(3,2)
                             remaining,frontier=load_identified_group_execution(c,mixed)
                             assert frontier==tick and sorted(interval for intervals,_ in remaining for interval in intervals)==[(5,5),(7,7)]
@@ -1569,6 +1590,7 @@ def qualify(sources,opening,destination):
                         c.execute('rollback to mixed_mortality')
                         c.execute('release mixed_mortality')
                         assert digest(c)==before_death
+                        assert actor==reserved[1],'Mortality fixture changed the selected protagonist handle'
                 scheduler.instruct(c,f'sleep:{model}',actor,'sleep',48,priority=50)
                 creatures[model]=actor
                 # The human is enrolled at the opening frontier, not when its

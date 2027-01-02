@@ -2365,7 +2365,6 @@ class SchedulerMigrationTest(unittest.TestCase):
             for change in (
                 "insert into actors values(1,'character','active',5)",
                 "update sched_population_groups set next_tick=40 where cohort=7",
-                "update sched_population_groups set next_tick=41,death_ppm=1000000 where cohort=7",
                 "insert into sched_biology_capabilities values('fixture','family')",
                 "insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick) values('other',7,'family','once',0,40,40)",
             ):
@@ -2387,6 +2386,11 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.execute("update sched_population_groups set next_tick=41,death_ppm=250000,death_carry=500000 where cohort=7")
             before=digest(c)
             self.assertEqual(scheduler.compressed_basic_plan(c,40,participant),[([(2,2)],plan[0][1])])
+            self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant,running_only=True))
+            self.assertEqual(digest(c),before)
+            c.execute('update sched_population_groups set death_ppm=1000000,death_carry=0 where cohort=7')
+            before=digest(c)
+            self.assertEqual(scheduler.compressed_basic_plan(c,40,participant),[])
             self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant,running_only=True))
             self.assertEqual(digest(c),before)
             c.execute('rollback to lethal_review')
@@ -2425,9 +2429,10 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(meal[0][1]['activity']['decision']['interruption'],'urgent feasible food action')
             urgent=dict(plan[0][1],needs={'fatigue':80,'hunger':100})
             store_identified_group_execution(c,7,[([(1,2)],urgent)],40)
-            # Same-tick restart must still fail closed; a later frontier can
-            # retain exactly the elapsed receipt and restart on the same UID.
-            self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant))
+            # Same-tick restart requires native execution, not local rejection:
+            # an empty plan retains no member; the closing guard still rejects it.
+            self.assertEqual(scheduler.compressed_basic_plan(c,40,participant),[])
+            self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant,running_only=True))
             c.execute('update explore_clock set tick=41')
             store_identified_group_execution(c,7,[([(1,2)],urgent)],41)
             before=digest(c)
@@ -2548,6 +2553,13 @@ class SchedulerMigrationTest(unittest.TestCase):
             partial=scheduler.compressed_basic_plan(c,41,participant)
             self.assertEqual(partial,[([(1,1)],by_uid[1])])
             self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
+            self.assertEqual(digest(c),before)
+            # An ongoing specialist effect invalidates the location even if
+            # another state can use the shared kernel.
+            specialist=dict(legacy,activity=dict(legacy['activity'],kind='family'))
+            store_identified_group_execution(c,7,[([(1,1)],by_uid[1]), ([(2,2)],specialist)],41)
+            before=digest(c)
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant))
             self.assertEqual(digest(c),before)
             # A completed one-shot no longer wakes an equivalent waiter.
             done={'needs':{'fatigue':80,'hunger':20},'reconsider_due_tick':49}
