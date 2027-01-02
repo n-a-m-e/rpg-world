@@ -959,6 +959,24 @@ def qualify(sources,opening,destination):
             group=scheduler.instruct(c,'team-stay',{'cohort':team},ticks=336,kind='stay',location=location)
             assert group['scope']=='known_native_members' and group['known_members']==len(actors)
             assert [m['actor'] for m in scheduler.collective_outcomes(c,team)['members']]==sorted(actors)
+            # Real native membership changes suspend/reinstate the existing
+            # request. Roll back the calibration before the seven-day run.
+            before_membership=digest(c)
+            c.execute('savepoint native_membership_rejoin')
+            add_cohort_member(c,team,actors[0],joined_day=day,left_day=day,membership_status='former')
+            scheduler.refresh_collective_instructions(c)
+            member=next(m for m in scheduler.collective_outcomes(c,team)['members'] if m['actor']==actors[0])
+            assert member['interruption_reason']==runtime.MEMBERSHIP_SUSPENDED and member['cancelled_tick'] is None
+            add_cohort_member(c,team,actors[0],joined_day=day,membership_status='member')
+            scheduler.refresh_collective_instructions(c)
+            restored=next(m for m in scheduler.collective_outcomes(c,team)['members'] if m['actor']==actors[0])
+            assert restored['execution']==member['execution'] and restored['interrupted_tick'] is None
+            scheduler.cancel_instruction(c,'team-stay',actors[0])
+            assert val(c,"select cancelled_tick from sched_instructions where id=?",(member['execution'],))==tick
+            assert val(c,"select cancelled_tick from sched_instructions where id='team-stay'") is None
+            c.execute('rollback to native_membership_rejoin')
+            c.execute('release native_membership_rejoin')
+            assert digest(c)==before_membership
             # Eight hours sleeping concurrently with ordinary autonomous
             # choices of the other actor (who has no activity instruction).
             scheduler.instruct(c,'sleep-once',actors[0],'sleep',16,priority=99)

@@ -179,6 +179,53 @@ class SharedCLITests(unittest.TestCase):
             self.assertEqual(self.invoke('scheduler',['outcomes','--background','3','8'],factories=factory),[{'activities':[]}])
             self.assertEqual(observe.call_args.args[1:],({'partition':3,'uid':8},0))
 
+    def test_stable_identity_cancellation_and_counted_noop_do_not_load_engines(self):
+        with connect(self.db) as c:
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active');
+                create table cohorts(id integer primary key);
+                insert into cohorts values(7);
+                create table decisions(id integer primary key);
+                create table goals(id integer primary key);
+                create table locations(id integer primary key);
+                create table explore_clock(tick integer);insert into explore_clock values(40);
+                insert into sched_native_identities values(1,'background',8,1),(2,'cohort',7,1);
+                insert into sched_biology values('fixture',1,1,1,70);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm)
+                    values(7,'fixture',48,88,0,0);
+                insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,2,2),(7,2,3,null);
+                insert into sched_group_execution_membership values(7,'{"needs":{}}',2,2,40);
+            """)
+            before=digest(c)
+        def unavailable(_):raise AssertionError('An existing identity or counted no-op must not load simulation engines')
+        factory={'scheduler':unavailable}
+        result=self.invoke('scheduler',['resume-autonomy','--group','7','2'],factories=factory)[0]
+        self.assertEqual(result,{'actor':None,'cancelled_tick':40,'cancelled':[],'target':{'cohort':7,'uid':2}})
+        with connect(self.db) as c:self.assertEqual(digest(c),before)
+        for id,actor in [('background-order',1),('group-member-order',2)]:
+            self.invoke('scheduler',['instruct',id,'--actor',str(actor),'--choice','sleep'],factories=factory)
+        result=self.invoke('scheduler',['cancel-instruction','background-order','--background','8','1'],factories=factory)[0]
+        self.assertEqual((result['actor'],result['target']),(1,{'partition':8,'uid':1}))
+        result=self.invoke('scheduler',['resume-autonomy','--group','7','1'],factories=factory)[0]
+        self.assertEqual((result['actor'],result['cancelled'],result['target']),(2,['group-member-order'],{'cohort':7,'uid':1}))
+        with connect(self.db) as c:
+            self.assertEqual(val(c,'select count(*) from actors'),2)
+            self.assertEqual(val(c,'select count(*) from sched_instructions where cancelled_tick=40'),2)
+            c.execute("""insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick)
+                values('collective-order',7,'sleep','prefer',4,40,40)""")
+        with connect(self.db) as c:before=digest(c)
+        # A pending inherited order requires the existing causal singleton
+        # fallback; unknown request cancellation must not call that fallback.
+        failure=Mock(side_effect=ValueError('native fallback unavailable'))
+        with self.assertRaisesRegex(ValueError,'No active collective request'):
+            self.invoke('scheduler',['cancel-instruction','unknown','--group','7','2'],factories={'scheduler':failure})
+        failure.assert_not_called()
+        with self.assertRaisesRegex(ValueError,'native fallback unavailable'):
+            self.invoke('scheduler',['cancel-instruction','collective-order','--group','7','2'],factories={'scheduler':failure})
+        failure.assert_called_once_with('not-native')
+        with connect(self.db) as c:self.assertEqual(digest(c),before)
+
     def test_choices_are_read_only_and_return_state(self):
         with connect(self.db) as c:
             c.execute('create table sched_roster(actor integer)')
@@ -1553,6 +1600,8 @@ class SchedulerMigrationTest(unittest.TestCase):
                 insert into cohort_memberships values(7,1,'member',0,null),(7,2,'member',0,null),
                     (7,3,'member',2,null),(7,4,'member',0,null),(8,1,'member',0,null);
                 insert into sched_native_identities values(1,'background',1,2),(2,'native',0,2),(3,'native',0,3),(4,'native',0,4);
+                create table goals(id integer primary key,actor_id integer,description text,priority integer,created_day integer,
+                    target_day integer,progress real default 0,status text default 'active');
             """)
             c.execute('begin')
             opening=digest(c)
@@ -1582,10 +1631,61 @@ class SchedulerMigrationTest(unittest.TestCase):
                 report=scheduler.collective_outcomes(c,7)
                 self.assertEqual(report['known_members'],2)
                 self.assertEqual([m['actor'] for m in report['members']],[1,2,3])
-                self.assertEqual(report['members'][1]['cancelled_tick'],96)
+                self.assertIsNone(report['members'][1]['cancelled_tick'])
+                self.assertEqual(report['members'][1]['interrupted_tick'],96)
+                self.assertEqual(report['members'][1]['interruption_reason'],runtime.MEMBERSHIP_SUSPENDED)
+                # A rejoin restores the same unexpired request, not a new one.
+                c.execute("update cohort_memberships set membership_status='member',joined_day=2,left_day=null where cohort_id=7 and actor_id=2")
+                scheduler.refresh_collective_instructions(c)
+                inherited=runtime.instruction_selection(c,2,96,choices)[1][0]
+                self.assertEqual(inherited,'collective:["team",2]')
+                self.assertEqual(tuple(c.execute("select issued_tick,activates_tick,expires_tick from sched_instructions where id=?",(inherited,)).fetchone()),(48,48,148))
+                # Settle a once request through the shared receipt writer.
+                action='frontier:96:2'
+                c.execute('insert into sched_actions values(?,?,?,?,null)',(action,2,96,dump({'instruction':inherited})))
+                runtime.Scheduler.__new__(runtime.Scheduler).complete_action(c,action,{'tick_after':96,'outcome':{'status':'completed'}})
+                scheduler.instruct(c,'team-goal',group,'Maintain supplies',kind='goal',priority=50)
+                scheduler.instruct(c,'already-paused',group,'Independent goal',kind='goal',priority=40)
+                scheduler.instruct(c,'team-preference',group,'native:work',kind='prefer',priority=1)
+                scheduler.instruct(c,'short-preference',group,'native:work',ticks=2,kind='prefer',priority=2)
+                goal=val(c,"select native_goal from sched_instructions where id=?",('collective:["team-goal",2]',))
+                paused=val(c,"select native_goal from sched_instructions where id=?",('collective:["already-paused",2]',))
+                c.execute("update goals set progress=37 where id=?",(goal,))
+                c.execute("update goals set status='paused' where id=?",(paused,))
+                c.execute('update explore_clock set tick=97')
+                c.execute("update cohort_memberships set membership_status='former',left_day=2 where cohort_id=7 and actor_id=2")
+                scheduler.refresh_collective_instructions(c)
+                self.assertEqual(val(c,'select status from goals where id=?',(goal,)),'paused')
+                self.assertTrue(runtime.instruction_cancelled(c,'collective:["team-preference",2]',97))
+                cancel=scheduler.cancel_instruction(c,'team-preference',2)
+                self.assertEqual(cancel['id'],'collective:["team-preference",2]')
+                self.assertIsNone(val(c,"select cancelled_tick from sched_instructions where id='team-preference'"))
+                c.execute('update explore_clock set tick=98')
+                c.execute("update cohort_memberships set membership_status='member',joined_day=2,left_day=null where cohort_id=7 and actor_id=2")
+                scheduler.refresh_collective_instructions(c)
+                self.assertEqual(tuple(c.execute('select status,progress from goals where id=?',(goal,)).fetchone()),('active',37))
+                self.assertEqual(val(c,'select status from goals where id=?',(paused,)),'paused')
+                self.assertEqual(val(c,'select consumed_action from sched_instructions where id=?',(inherited,)),action)
+                self.assertEqual(val(c,'select interrupted_tick from sched_instructions where id=?',('collective:["short-preference",2]',)),97)
+                self.assertIsNone(runtime.instruction_selection(c,2,98,choices)[1])
+                # Resume autonomy while temporarily absent must be terminal.
+                c.execute('update explore_clock set tick=99')
+                c.execute("update cohort_memberships set membership_status='former',left_day=2 where cohort_id=7 and actor_id=2")
+                scheduler.refresh_collective_instructions(c)
+                result=scheduler.resume_autonomy(c,2)
+                self.assertIn('collective:["team-goal",2]',result['cancelled'])
+                self.assertNotIn(inherited,result['cancelled'])
+                c.execute('update explore_clock set tick=100')
+                c.execute("update cohort_memberships set membership_status='member',joined_day=2,left_day=null where cohort_id=7 and actor_id=2")
+                scheduler.refresh_collective_instructions(c)
+                self.assertEqual(val(c,'select status from goals where id=?',(goal,)),'paused')
+                self.assertIsNone(runtime.instruction_selection(c,2,100,choices)[1])
+                c.execute("update actors set status='deceased' where id=3")
+                scheduler.refresh_collective_instructions(c)
+                self.assertEqual(val(c,'select cancelled_tick from sched_instructions where id=?',('collective:["team",3]',)),100)
                 scheduler.resume_autonomy(c,group)
-                self.assertIsNone(runtime.instruction_selection(c,3,96,choices)[1])
-                self.assertEqual(runtime.instruction_selection(c,1,96,choices)[1][0],'collective:["other-team",1]')
+                self.assertIsNone(runtime.instruction_selection(c,3,100,choices)[1])
+                self.assertEqual(runtime.instruction_selection(c,1,100,choices)[1][0],'collective:["other-team",1]')
                 self.assertEqual(val(c,'select count(*) from sched_group_identities'),0)
                 return digest(c)
             closing=execute()

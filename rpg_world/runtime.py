@@ -272,7 +272,11 @@ def activity_interruption(kind,*,alive=True,cancelled=False,travel=False,hunger=
 # This is the same tie-break for directly addressed and collective requests.
 INSTRUCTION_ORDER = """priority desc,issued_tick,
     coalesce((select m.instruction from sched_collective_members m
-              where m.execution=sched_instructions.id),sched_instructions.id),sched_instructions.id"""
+              where m.execution=sched_instructions.id),sched_instructions.id"""
+# Existing interruption state distinguishes reversible social eligibility from
+# terminal user cancellation, mortality and an interrupted native action.
+MEMBERSHIP_SUSPENDED='native social membership suspended'
+MEMBERSHIP_GOAL_PAUSED='native social membership suspended; active goal paused'
 
 
 def validate_instruction_terms(id,choice,ticks,*,kind,priority,delay,location,window):
@@ -358,7 +362,12 @@ def synchronize_native_goals(c,tick):
                 values(?,?,?,?,?)""",(actor,description,priority,day,None if expiry is None else (expiry+47)//48)).lastrowid
             c.execute('update sched_instructions set native_goal=? where id=?',(goal,id))
         elif not active and goal is not None:
-            c.execute("update goals set status='paused' where id=? and status='active'",(goal,))
+            paused=c.execute("update goals set status='paused' where id=? and status='active'",(goal,))
+            if paused.rowcount:
+                # Only resume a goal that this suspension actually paused,
+                # never one independently paused/finished by Caerness.
+                c.execute("""update sched_instructions set interruption_reason=? where id=?
+                    and interruption_reason=? and cancelled_tick is null""",(MEMBERSHIP_GOAL_PAUSED,id,MEMBERSHIP_SUSPENDED))
 
 
 def enforce_stay_constraints(c,tick):
@@ -1136,23 +1145,47 @@ class InstructionOperations:
         return execution
 
     def refresh_collective_instructions(self,c):
-        """Project requests onto identified members without resolving anonymous ones."""
+        """Reconcile request eligibility at the authoritative membership frontier."""
         if not schema_installed(c,'sched_instructions') or not row(c,'select 1 from sched_instructions where cohort is not null limit 1'):return
         tick=val(c,'select tick from explore_clock')
-        # Retiring a permanent population identity ends inherited execution.
-        # Social membership is a separate native relationship, not a census.
-        c.execute(f"""update sched_instructions set cancelled_tick=? where cancelled_tick is null
-            and id in (select x.execution from sched_collective_members x
-                join sched_instructions i on i.id=x.instruction
-                where not exists(select 1 from ({_COLLECTIVE_MEMBERS}) m
-                    where m.cohort=i.cohort and m.actor=x.actor))""",(tick,))
-        for id,actor in c.execute(f"""select i.id,m.actor from sched_instructions i
-            join ({_COLLECTIVE_MEMBERS}) m on m.cohort=i.cohort
+        # Permanent ecological retirement or death is terminal. A living
+        # social member's departure suspends only the inherited request.
+        for execution,terminal in c.execute(f"""select x.execution,
+                (p.cohort is not null or coalesce(a.actor_type,'')<>'character'
+                 or coalesce(a.status,'historical') in ('dead','deceased','historical')) terminal
+            from sched_collective_members x join sched_instructions parent on parent.id=x.instruction
+            join sched_instructions child on child.id=x.execution
+            left join sched_population_groups p on p.cohort=parent.cohort
+            left join actors a on a.id=x.actor
+            left join sched_native_identities origin on origin.actor=x.actor
+            where child.cancelled_tick is null
+            and not exists(select 1 from ({_COLLECTIVE_MEMBERS}) m
+                where m.cohort=parent.cohort and m.actor=x.actor)
+            and (p.cohort is not null or coalesce(a.actor_type,'')<>'character'
+                 or coalesce(a.status,'historical') in ('dead','deceased','historical')
+                 or (child.interrupted_tick is null and child.consumed_action is null and child.consumed_decision is null
+                     and parent.cancelled_tick is null and parent.interrupted_tick is null
+                     and (parent.expires_tick is null or parent.expires_tick>?)))
+            order by parent.issued_tick,parent.id,coalesce(origin.origin,'native'),
+                coalesce(origin.partition_id,0),coalesce(origin.uid,x.actor),x.actor""",(tick,)).fetchall():
+            if terminal:c.execute('update sched_instructions set cancelled_tick=? where id=?',(tick,execution))
+            else:c.execute('update sched_instructions set interrupted_tick=?,interruption_reason=? where id=?',
+                (tick,MEMBERSHIP_SUSPENDED,execution))
+        for id,actor,execution,reason,goal in c.execute(f"""select i.id,m.actor,x.execution,child.interruption_reason,child.native_goal
+            from sched_instructions i join ({_COLLECTIVE_MEMBERS}) m on m.cohort=i.cohort
             left join sched_native_identities p on p.actor=m.actor
+            left join sched_collective_members x on x.instruction=i.id and x.actor=m.actor
+            left join sched_instructions child on child.id=x.execution
             where i.cancelled_tick is null and i.interrupted_tick is null and (i.expires_tick is null or i.expires_tick>?)
-            and not exists(select 1 from sched_collective_members x where x.instruction=i.id and x.actor=m.actor)
-            order by i.issued_tick,i.id,coalesce(p.origin,'native'),coalesce(p.partition_id,0),coalesce(p.uid,m.actor),m.actor""",(tick,)).fetchall():
-            self.project_collective_instruction(c,id,actor)
+            and (x.execution is null or (child.cancelled_tick is null and child.interruption_reason in (?,?)
+                and child.consumed_action is null and child.consumed_decision is null))
+            order by i.issued_tick,i.id,coalesce(p.origin,'native'),coalesce(p.partition_id,0),coalesce(p.uid,m.actor),m.actor""",
+            (tick,MEMBERSHIP_SUSPENDED,MEMBERSHIP_GOAL_PAUSED)).fetchall():
+            if execution is None:self.project_collective_instruction(c,id,actor)
+            else:
+                if reason==MEMBERSHIP_GOAL_PAUSED:
+                    c.execute("update goals set status='active' where id=? and status='paused'",(goal,))
+                c.execute('update sched_instructions set interrupted_tick=null,interruption_reason=null where id=?',(execution,))
         synchronize_native_goals(c,tick)
 
     def collective_outcomes(self,c,cohort):
@@ -1164,7 +1197,7 @@ class InstructionOperations:
                 join sched_instructions i on i.id=o.instruction
                 where i.cohort=? order by o.tick,o.instruction""",(cohort,))],
             members=[dict(r) for r in c.execute("""select x.instruction,x.actor,x.execution,i.cancelled_tick,
-                i.interrupted_tick,i.consumed_action,i.consumed_decision,i.native_goal
+                i.interrupted_tick,i.interruption_reason,i.consumed_action,i.consumed_decision,i.native_goal
                 from sched_collective_members x join sched_instructions i on i.id=x.execution
                 join sched_instructions parent on parent.id=x.instruction
                 where parent.cohort=? order by parent.issued_tick,parent.id,x.actor""",(cohort,))])
@@ -1219,6 +1252,13 @@ class InstructionOperations:
             elif set(actor)=={'cohort'}:cohort=actor['cohort'];actor=None
             else:raise ValueError('Unknown instruction target')
         instruction=row(c,'select actor,cohort,cancelled_tick from sched_instructions where id=?',(id,))
+        # An individual may cancel an inherited request using its original
+        # collective ID; never cancel the parent or another member's request.
+        if instruction is not None and actor is not None and instruction[1] is not None:
+            link=row(c,'select execution from sched_collective_members where instruction=? and actor=?',(id,actor))
+            if link is not None:
+                id=link[0]
+                instruction=row(c,'select actor,cohort,cancelled_tick from sched_instructions where id=?',(id,))
         if instruction is None or (instruction[0],instruction[1])!=(actor,cohort):
             raise ValueError('Unknown instruction for target')
         now=val(c,'select tick from explore_clock')
@@ -1242,9 +1282,11 @@ class InstructionOperations:
             raise ValueError('Unknown or inactive character')
         tick=val(c,'select tick from explore_clock')
         ids=[r[0] for r in c.execute("""select id from sched_instructions
-            where actor is ? and cohort is ? and cancelled_tick is null and interrupted_tick is null
+            where actor is ? and cohort is ? and cancelled_tick is null
+            and (interrupted_tick is null or interruption_reason in (?,?))
             and consumed_action is null and consumed_decision is null
-            and (expires_tick is null or expires_tick>?) order by id""",(actor,cohort,tick))]
+            and (expires_tick is null or expires_tick>?) order by id""",
+            (actor,cohort,MEMBERSHIP_SUSPENDED,MEMBERSHIP_GOAL_PAUSED,tick))]
         for id in ids:
             self.cancel_instruction(c,id,{'cohort':cohort} if cohort is not None else actor,synchronize=False)
         synchronize_native_goals(c,tick)
@@ -2597,8 +2639,13 @@ def scheduler_cli(argv, factories, *, default_layer):
     ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--cohort',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
     ins.add_argument('--expected-tick',type=int);ins.add_argument('--expected-state')
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
-    cancel=s.add_parser('cancel-instruction');cancel.add_argument('id');ct=cancel.add_mutually_exclusive_group(required=True);ct.add_argument('--actor',type=int);ct.add_argument('--cohort',type=int)
-    resume=s.add_parser('resume-autonomy');rt=resume.add_mutually_exclusive_group(required=True);rt.add_argument('--actor',type=int);rt.add_argument('--cohort',type=int)
+    cancel=s.add_parser('cancel-instruction');cancel.add_argument('id')
+    resume=s.add_parser('resume-autonomy')
+    for command in (cancel,resume):
+        target=command.add_mutually_exclusive_group(required=True)
+        target.add_argument('--actor',type=int);target.add_argument('--cohort',type=int)
+        target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','UID'))
+        target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'))
     outcomes=s.add_parser('outcomes');ot=outcomes.add_mutually_exclusive_group(required=True)
     ot.add_argument('--actor',type=int);ot.add_argument('--group',nargs=2,type=int,metavar=('COHORT','UID'))
     ot.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));outcomes.add_argument('--since',type=int,default=0)
@@ -2673,8 +2720,37 @@ def scheduler_cli(argv, factories, *, default_layer):
                     w=factories[layer](a.sources)
                     result=w.instruct_group(c,a.id,*a.group,a.choice,a.ticks,**terms)
                 else:result=w.instruct(c,a.id,{'cohort':a.cohort} if a.cohort is not None else a.actor,a.choice,a.ticks,**terms)
-            elif a.cmd=='resume-autonomy':result=w.resume_autonomy(c,{'cohort':a.cohort} if a.cohort is not None else a.actor)
-            else:result=w.cancel_instruction(c,a.id,{'cohort':a.cohort} if a.cohort is not None else a.actor)
+            else:
+                actor={'cohort':a.cohort} if a.cohort is not None else a.actor
+                identity=None
+                if a.background is not None:
+                    identity={'partition':a.background[0],'uid':a.background[1]}
+                    linked=row(c,"""select actor from sched_native_identities where origin='background'
+                        and partition_id=? and uid=?""",tuple(a.background))
+                    if linked is None:raise ValueError('Background identity has no resolved instruction execution')
+                    actor=linked[0]
+                elif a.group is not None:
+                    identity={'cohort':a.group[0],'uid':a.group[1]}
+                    linked=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',tuple(a.group))
+                    if linked is None or linked[0] is None and linked[1]:raise ValueError('Unknown or retired group identity')
+                    actor=linked[0]
+                    if actor is None:
+                        # A no-op autonomy request must not allocate a native
+                        # actor. Resolve only when an individual override is
+                        # required for a currently applicable collective order.
+                        observed=w.outcomes(c,identity)
+                        pending=[i for i in observed['instructions'] if i['cancelled_tick'] is None
+                            and i['interrupted_tick'] is None and i['consumed_action'] is None
+                            and i['consumed_decision'] is None and (i['expires_tick'] is None or i['expires_tick']>observed['tick'])]
+                        if a.cmd=='cancel-instruction' and not any(i['id']==a.id for i in pending):
+                            raise ValueError('No active collective request for this counted identity')
+                        if pending:
+                            w=factories[layer](a.sources)
+                            actor=w.resolve_instruction_member(c,*a.group)
+                if actor is None:result=dict(actor=None,cancelled_tick=val(c,'select tick from explore_clock'),cancelled=[])
+                elif a.cmd=='resume-autonomy':result=w.resume_autonomy(c,actor)
+                else:result=w.cancel_instruction(c,a.id,actor)
+                if identity is not None:result['target']=identity
             if a.checkpoint_actions:result['checkpoint']=commit_world_tick(c)
         print(dump(result));return
     if a.cmd=='detail-view':
