@@ -2143,9 +2143,9 @@ class Scheduler(Loop,InstructionOperations):
         """Admit equivalent basic intervals; all other work uses native execution.
 
         Newly reserved identities have no independent kin, accounts, possessions,
-        native decision profiles or map evidence. A colocated external character
-        is admitted only as an explicit food owner; no other cohort or ecological
-        review can participate before this interval closes.
+        native decision profiles or map evidence. Colocated native cohort members
+        and grant owners may participate only with qualified basic capabilities.
+        Joint admission of anonymous peers is decided before any cohort changes.
         """
         from .population import load_identified_group_execution
         cohort,model,scale,threshold=participant
@@ -2154,17 +2154,20 @@ class Scheduler(Loop,InstructionOperations):
         if location is None or due<=tick+1:return None
         caps={name for name, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
         if not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
-        if row(c,"""select 1 from actors a where a.actor_type='character'
+        travel_clear="""and not exists(select 1 from travel_plans t where t.subject_kind='actor'
+            and t.subject_id=a.id and t.status in ('active','stalled'))""" if schema_installed(c,'travel_plans') else ''
+        if row(c,f"""select 1 from actors a where a.actor_type='character'
             and a.status not in ('dead','deceased','historical') and a.current_location_id=?
-            and not exists(select 1 from sched_group_identities i where i.cohort=? and i.actor=a.id and i.retired=0)
-            and not exists(select 1 from sched_collective_food_access g
-                join sched_actor_biology ab on ab.actor=g.owner
-                where g.cohort=? and g.owner=a.id and not exists(
-                    select 1 from sched_biology_capabilities cap where cap.model=ab.model
-                    and cap.activity not in ('sleep','idle','eat','eat-stock'))) limit 1""",
-            (location,cohort,cohort)):return None
-        if row(c,"""select 1 from sched_population_groups g join cohorts x on x.id=g.cohort
-            where g.cohort<>? and x.location_id=? and x.status='active' limit 1""",(cohort,location)):return None
+            and not exists(select 1 from sched_actor_biology ab where ab.actor=a.id
+                and not exists(select 1 from sched_biology_capabilities cap where cap.model=ab.model
+                    and cap.activity not in ('sleep','idle','eat','eat-stock'))
+                and (exists(select 1 from sched_group_identities i join cohorts x on x.id=i.cohort
+                    where i.actor=a.id and i.retired=0 and x.status='active')
+                    or exists(select 1 from sched_collective_food_access g join cohorts x on x.id=g.cohort
+                        where g.owner=a.id and x.status='active' and x.location_id=a.current_location_id))
+                and not exists(select 1 from sched_activities x where x.actor=a.id and x.status='running'
+                    and x.kind not in ('sleep','idle') and x.kind not like 'eat:%' and x.kind not like 'eat-stock:%')
+                {travel_clear}) limit 1""",(location,)):return None
         if row(c,"""select 1 from sched_instructions where cohort=?
             and cancelled_tick is null and interrupted_tick is null
             and (expires_tick is null or expires_tick>?)
@@ -2234,15 +2237,28 @@ class Scheduler(Loop,InstructionOperations):
         retained=set()
         participants=self.collective_activity_participants(c)
         if participants and self.compressed_basic_environment(c,tick):
+            # Qualify every anonymous peer at the location against the same
+            # opening world, before extracting or writing any member state.
+            opening={cohort:(location,total) for cohort,location,total in c.execute("""
+                select g.cohort,x.location_id,count(*) from sched_population_groups g
+                join cohorts x on x.id=g.cohort join sched_group_identities i on i.cohort=g.cohort
+                where x.status='active' and i.retired=0 and i.actor is null
+                group by g.cohort,x.location_id""")}
+            plans={};peer_counts={};unqualified_locations=set()
             for participant in participants:
+                cohort=participant[0]
+                location,total=opening[cohort]
+                peer_counts[location]=peer_counts.get(location,0)+1
                 plan=self.compressed_basic_plan(c,tick,participant)
-                if plan is not None:
-                    cohort=participant[0]
-                    count=sum(hi-lo+1 for intervals,_ in plan for lo,hi in intervals)
-                    if count<val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null",(cohort,)):
-                        self.expand_population_execution(c,cohort,retain_plan=plan)
-                    else:store_identified_group_execution(c,cohort,plan,tick)
-                    retained.add(cohort)
+                count=sum(hi-lo+1 for intervals,_ in plan for lo,hi in intervals) if plan else 0
+                if count!=total:unqualified_locations.add(location)
+                if plan:plans[cohort]=(plan,count)
+            for cohort,(plan,count) in plans.items():
+                location,total=opening[cohort]
+                if peer_counts[location]>1 and location in unqualified_locations:continue
+                if count<total:self.expand_population_execution(c,cohort,retain_plan=plan)
+                else:store_identified_group_execution(c,cohort,plan,tick)
+                retained.add(cohort)
         self.expand_native_populations(c,retain=retained)
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' and cancelled_tick is null and interrupted_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?) limit 1",(tick,tick)):

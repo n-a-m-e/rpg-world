@@ -416,7 +416,7 @@ def logical_frontier_digest(c):
     return h.hexdigest()
 
 
-def qualify_compressed_feeding(c,scheduler,*,instructed=False):
+def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
     """Continuous native scheduler qualification with real grants and scarce food."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,resolve_group_member)
     from rpg_world.characters import new_activity_mind
@@ -437,65 +437,90 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False):
         owner=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
             values('Compressed food owner','character','qualification-compressed-food-owner',?,?,'active')""",(location,location)).lastrowid
         scheduler.bind_biology(c,owner,'qualification-compressed-food-owner',initial_needs={'hunger':0,'fatigue':0})
-        group=create_group(c,'Compressed feeding qualification',location,'qualification-compressed-diner',4,
-            cadence_ticks=48,birth_ppm=0,death_ppm=0)
+        size=2 if shared else 4
+        groups=[create_group(c,f'Compressed feeding qualification {i}',location,'qualification-compressed-diner',size,
+            cadence_ticks=48,birth_ppm=0,death_ppm=0) for i in range(2 if shared else 1)]
+        portions=6 if instructed else 3 if shared else 2
         item=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
-            values(?,?,?,'food',?,'held',?)""",(owner,owner,'Compressed feeding ration',6 if instructed else 2,tick//48)).lastrowid
+            values(?,?,?,'food',?,'held',?)""",(owner,owner,'Compressed feeding ration',portions,tick//48)).lastrowid
         kind=f'eat:{item}'
-        scheduler.authorize_collective_food(c,group,item,owner)
-        if instructed:scheduler.instruct(c,'compressed-eat-request',{'cohort':group},kind,24,priority=99)
-        identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
+        requests={}
+        identities={}
+        for group in groups:
+            scheduler.authorize_collective_food(c,group,item,owner)
+            if instructed:
+                requests[group]=f'compressed-eat-request:{group}'
+                scheduler.instruct(c,requests[group],{'cohort':group},kind,24,priority=99)
+            for uid,actor in c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)):
+                identities[group,uid]=actor
+        ordered=sorted(identities)
+        rank={address:i+1 for i,address in enumerate(ordered)}
         baseline=digest(c)
+        if shared:
+            # An unqualified colocated peer must invalidate joint admission,
+            # not leave one cohort running against an unproven population.
+            c.execute('savepoint unqualified_colocated_peer')
+            try:
+                scheduler.instruct(c,'unqualified-peer',{'cohort':groups[1]},'family',kind='once')
+                scheduler.schedule_activity_frontier(c,tick)
+                assert all(group_view(c,g)['anonymous']==0 for g in groups)
+            finally:
+                c.execute('rollback to unqualified_colocated_peer')
+                c.execute('release unqualified_colocated_peer')
+            assert digest(c)==baseline
         def run(mode):
             c.execute('savepoint compressed_feed_reference')
             try:
-                if mode=='singleton':scheduler.expand_population_execution(c,group)
+                if mode=='singleton':
+                    for group in groups:scheduler.expand_population_execution(c,group)
                 extracted=set();snapshots=[]
                 for offset in range(length):
                     if mode=='mixed':
                         # Compare mid-meal transfer if the native duration
                         # permits it, and transfer learned memory after closing.
-                        uid=2 if offset==min(1,duration-1) else 4 if offset==duration+1 else None
-                        if uid is not None:
-                            assert resolve_group_member(scheduler,c,group,uid)==identities[uid]
-                            extracted.add(uid)
+                        address=ordered[1] if offset==min(1,duration-1) else ordered[3] if offset==duration+1 else None
+                        if address is not None:
+                            assert resolve_group_member(scheduler,c,*address)==identities[address]
+                            extracted.add(address)
                     scheduler.simulate_tick(c)
-                    expected=0 if mode=='singleton' else 4-len(extracted)
-                    assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
-                    assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
-                        where i.cohort=?""",(group,))==4-expected
-                    if expected and offset==duration-1:
-                        subsets,frontier=load_identified_group_execution(c,group)
-                        assert frontier==tick+duration
-                        for intervals,state in subsets:
-                            receipt=state['activity_receipts'][-1]
-                            assert receipt['activity']['kind']==kind
-                            for first,last in intervals:
-                                for uid in range(first,last+1):
-                                    assert receipt['outcome']['status']==('completed' if instructed or uid<=2 else 'invalidated')
-                            if receipt['outcome']['status']=='completed':
-                                assert state['memory']['sha256']==receipt['learning']['sha256']
+                    for group in groups:
+                        expected=0 if mode=='singleton' else size-sum(g==group for g,_ in extracted)
+                        assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
+                        assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
+                            where i.cohort=?""",(group,))==size-expected
+                        if expected and offset==duration-1:
+                            subsets,frontier=load_identified_group_execution(c,group)
+                            assert frontier==tick+duration
+                            for intervals,state in subsets:
+                                receipt=state['activity_receipts'][-1]
+                                assert receipt['activity']['kind']==kind
+                                for first,last in intervals:
+                                    for uid in range(first,last+1):
+                                        assert receipt['outcome']['status']==('completed' if rank[group,uid]<=portions else 'invalidated')
+                                if receipt['outcome']['status']=='completed':
+                                    assert state['memory']['sha256']==receipt['learning']['sha256']
                     snapshots.append(digest(c))
                 observed=digest(c)
-                reports={uid:scheduler.outcomes(c,{'cohort':group,'uid':uid},tick) for uid in identities}
+                reports={(g,uid):scheduler.outcomes(c,{'cohort':g,'uid':uid},tick) for g,uid in identities}
                 assert digest(c)==observed,'Outcome projection expanded or mutated the population'
-                scheduler.expand_population_execution(c,group)
-                for uid,actor in identities.items():
+                for group in groups:scheduler.expand_population_execution(c,group)
+                for (group,uid),actor in identities.items():
                     actual=scheduler.outcomes(c,{'cohort':group,'uid':uid},tick)
-                    assert actual['activities']==reports[uid]['activities'],(mode,uid,actual,reports[uid])
+                    report=reports[group,uid]
+                    assert actual['activities']==report['activities'],(mode,group,uid,actual,report)
                     if instructed:
-                        prior=next(i for i in reports[uid]['instructions'] if i['origin_instruction']=='compressed-eat-request')
-                        closing=next(i for i in actual['instructions'] if i['origin_instruction']=='compressed-eat-request')
+                        prior=next(i for i in report['instructions'] if i['origin_instruction']==requests[group])
+                        closing=next(i for i in actual['instructions'] if i['origin_instruction']==requests[group])
                         assert prior['consumed_action']==closing['consumed_action'],(mode,uid,prior,closing)
                     receipt=tuple(row(c,"""select kind,started_tick,due_tick,finished_tick,status from sched_activities
                         where actor=? order by started_tick limit 1""",(actor,)))
                     assert receipt==(kind,tick,tick+duration,tick+duration,
-                        'completed' if instructed or uid<=2 else 'invalidated'),(mode,uid,receipt)
+                        'completed' if rank[group,uid]<=portions else 'invalidated'),(mode,group,uid,receipt)
                     if instructed:
                         assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
-                            on m.execution=i.id where i.actor=? and m.instruction='compressed-eat-request'""",(actor,))==f'frontier:{tick}:{actor}'
+                            on m.execution=i.id where i.actor=? and m.instruction=?""",(actor,requests[group]))==f'frontier:{tick}:{actor}'
                 assert val(c,'select quantity from possessions where id=?',(item,))==(0 if not instructed else
-                    6-val(c,"select count(*) from sched_activities where kind=? and status='completed'",(kind,)))
+                    portions-val(c,"select count(*) from sched_activities where kind=? and status='completed'",(kind,)))
                 assert_database_integrity(c)
                 return logical_frontier_digest(c),snapshots
             finally:
@@ -511,7 +536,7 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False):
     finally:
         c.rollback()
         assert digest(c)==opening
-    print('PASS qualified actual compressed feeding '+('collective instruction' if instructed else 'scarce autonomous portions')+
+    print('PASS qualified actual compressed feeding '+('shared cross-cohort scarcity' if shared else 'collective instruction' if instructed else 'scarce autonomous portions')+
         ', singleton and mixed extraction parity, exact replay',flush=True)
 
 
@@ -810,6 +835,7 @@ def qualify_universal(sources,opening,destination):
         qualify_counted_food_receipt(c,scheduler)
         qualify_compressed_feeding(c,scheduler)
         qualify_compressed_feeding(c,scheduler,instructed=True)
+        qualify_compressed_feeding(c,scheduler,shared=True)
         start=commit_world_tick(c)
         initial=digest(c)
         # Preserve the exact SQL-dump contract while localizing a replay
