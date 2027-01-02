@@ -76,10 +76,18 @@ def qualify_native_singleton_latent(c,scheduler,day):
             assert attribution['count']==1 and attribution['location']==location
             assert attribution['cohort'] is None and not attribution['background_links']
             assert digest(c)==before_attribution
-            record=c.execute('select * from latent_entities where id=?',(latent,)).fetchone()
-            actor=_materialize_latent_person(c,record,day,100.0,{})
+            assert scheduler.set_background_detail(c,0,latent,'aggregate')==dict(partition=0,uid=latent,mode='aggregate',actor=None)
+            assert digest(c)==before_attribution
+            # Causal control uses the same permanent address and native
+            # materialiser as background resolution; inspection never resolves.
+            request='latent-qualification'
+            try:scheduler.instruct_background(c,request,0,latent,kind='stay')
+            except ValueError:pass
+            else:raise AssertionError('Invalid stay unexpectedly resolved latent identity')
+            assert digest(c)==before_attribution,'Failed instruction left a materialized latent actor'
+            result=scheduler.instruct_background(c,request,0,latent,'native:hold:current_commitments',ticks=96,kind='prefer')
+            actor=result['actor']
             assert actor is not None
-            reconcile_native_identities(c)
             scheduler.refresh_roster(c)
             assert tuple(c.execute('select origin,partition_id,uid from sched_native_identities where actor=?',
                 (actor,)).fetchone())==('latent',0,latent)
@@ -90,6 +98,20 @@ def qualify_native_singleton_latent(c,scheduler,day):
             assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
             verify_native_identity_links(c)
             settled=digest(c)
+            c.execute('savepoint latent_origin_corruption')
+            try:
+                c.execute("update sched_native_identities set origin='native',uid=actor where actor=?",(actor,))
+                try:verify_native_identity_links(c)
+                except ValueError as exc:assert 'latent identity link changed' in str(exc)
+                else:raise AssertionError('Standalone native latent lost its permanent identity undetected')
+            finally:
+                c.execute('rollback to latent_origin_corruption')
+                c.execute('release latent_origin_corruption')
+            assert digest(c)==settled
+            outcomes=scheduler.outcomes(c,{'partition':0,'uid':latent})
+            assert outcomes['actor']==actor and outcomes['representation']=='actor'
+            assert [i['id'] for i in outcomes['instructions']]==[request]
+            assert digest(c)==settled
             actor_count=val(c,'select count(*) from actors')
             for _ in range(3):
                 # Reload native state: a stale pre-crystallization row is not a
@@ -97,11 +119,15 @@ def qualify_native_singleton_latent(c,scheduler,day):
                 record=c.execute('select * from latent_entities where id=?',(latent,)).fetchone()
                 assert _materialize_latent_person(c,record,day,100.0,{})==actor
                 reconcile_native_identities(c)
+                assert scheduler.instruct_background(c,request,0,latent,'native:hold:current_commitments',ticks=96,kind='prefer')==result
                 assert val(c,'select count(*) from actors')==actor_count
                 assert val(c,'select count(*) from sched_roster where actor=?',(actor,))==1
                 assert identity not in native_singleton_latent_participants(c)
                 assert digest(c)==settled,'Repeated native singleton resolution changed state'
-            result=(latent,actor,settled)
+            cancelled=scheduler.cancel_instruction(c,request,actor)
+            assert cancelled['cancelled_tick']==scheduler.clock(c)
+            assert scheduler.outcomes(c,{'partition':0,'uid':latent})['instructions'][0]['cancelled_tick']==scheduler.clock(c)
+            result=(latent,actor,settled,digest(c))
         finally:
             c.execute('rollback to native_singleton_qualification')
             c.execute('release native_singleton_qualification')
@@ -109,7 +135,7 @@ def qualify_native_singleton_latent(c,scheduler,day):
         return result
     first=run()
     assert run()==first,'Native singleton materialisation replay diverged'
-    print('PASS native singleton latent materialisation identity continuity and replay',flush=True)
+    print('PASS native singleton latent causal instruction, identity continuity, outcomes, cancellation and replay',flush=True)
 
 
 def qualify_implicit_identities(c,scheduler,day):

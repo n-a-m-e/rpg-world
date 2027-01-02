@@ -85,18 +85,23 @@ def reconcile_population(c,day,*,initial=False):
     for partition, in partitions:reconcile_partition(c,partition,day,advance_due=not initial)
 
 
-def native_singleton_latent_origin(c,actor):
-    """Recognise resolution-controller lineage, not generic cohort crystallization."""
-    if not all(schema_installed(c,t) for t in ('latent_entities','actor_life_profiles')):return None
-    matches=c.execute("""select e.id from latent_entities e join actor_life_profiles p
-        on p.actor_id=e.crystallized_entity_id
-        where e.crystallized_entity_kind='actor' and e.crystallized_entity_id=?
-        and e.latent_kind='person' and e.count_estimate=1 and e.status='crystallized'
-        and json_extract(p.metadata_json,'$.latent_entity_id')=e.id
-        and json_extract(p.metadata_json,'$.generated_from_existing_population')=1
-        order by e.id""",(actor,)).fetchall()
-    if len(matches)>1:raise ValueError('Actor has multiple singleton latent origins')
-    return matches[0][0] if matches else None
+def native_singleton_latent_origin(c,actor=None):
+    """Recognise native standalone latent lineage, individually or in one inventory."""
+    matches={}
+    if all(schema_installed(c,t) for t in ('latent_entities','actor_life_profiles')):
+        background_exclusion=""" and not exists(select 1 from background_population_identity_links l
+            where l.latent_entity_id=e.id)""" if schema_installed(c,'background_population_identity_links') else ''
+        for owner,latent in c.execute("""select e.crystallized_entity_id,e.id
+            from latent_entities e join actor_life_profiles p on p.actor_id=e.crystallized_entity_id
+            where e.crystallized_entity_kind='actor'
+            and e.latent_kind='person' and e.count_estimate=1 and e.status='crystallized'
+            and json_extract(p.metadata_json,'$.latent_entity_id')=e.id
+            and json_extract(p.metadata_json,'$.generated_from_existing_population')=1"""
+            +background_exclusion+(' and e.crystallized_entity_id=?' if actor is not None else '')
+            +' order by e.crystallized_entity_id,e.id',() if actor is None else (actor,)):
+            if owner in matches:raise ValueError('Actor has multiple singleton latent origins')
+            matches[owner]=latent
+    return matches if actor is None else matches.get(actor)
 
 
 def reconcile_native_identities(c):
@@ -120,13 +125,15 @@ def reconcile_native_identities(c):
     c.execute('savepoint native_identity_reconciliation')
     try:
         seen=set()
+        latent_origins=native_singleton_latent_origin(c) if pending else {}
         for actor,partition,uid,cohort,member in pending:
             if actor in seen or (partition is not None and cohort is not None):raise ValueError('Actor has multiple permanent origins')
             seen.add(actor)
             origin,partition,uid=('background',partition,uid) if partition is not None else (('cohort',cohort,member) if cohort is not None else ('native',0,actor))
-            if origin=='native':
-                latent=native_singleton_latent_origin(c,actor)
-                if latent is not None:origin,partition,uid='latent',0,latent
+            latent=latent_origins.get(actor)
+            if latent is not None:
+                if origin!='native':raise ValueError('Actor has multiple permanent origins')
+                origin,partition,uid='latent',0,latent
             c.execute('insert into sched_native_identities values(?,?,?,?)',(actor,origin,partition,uid))
         if receipts:
             if cursor is None:
@@ -488,7 +495,7 @@ def apply_background_identity_demography(c,partition,births,deaths):
     if births:reserve_background_uids(c,partition,births,origin='birth')
 
 
-def native_singleton_latent_participants(c):
+def native_singleton_latent_participants(c,*,uid=None):
     """Inventory unlinked singleton latent people without materialising them.
 
     Population overlap with background reservoirs is not yet reconciled.
@@ -501,8 +508,8 @@ def native_singleton_latent_participants(c):
             where e.latent_kind='person' and e.count_estimate=1 and e.status='latent'
             and e.crystallized_entity_id is null
             and not exists(select 1 from background_population_identity_links l
-                where l.latent_entity_id=e.id)
-            order by e.id""")]
+                where l.latent_entity_id=e.id)"""+(' and e.id=?' if uid is not None else '')+
+            ' order by e.id',() if uid is None else (uid,))]
 
 
 def latent_background_participants(c):
@@ -635,9 +642,11 @@ def verify_native_identity_links(c):
         from background_population_identity_links l join sched_native_identities i on i.actor=l.actor_id
         where i.origin<>'background' or i.partition_id<>l.partition_id or i.uid<>l.local_uid limit 1"""):
         raise ValueError('Background actor registered under a different permanent identity')
-    for actor,uid in c.execute("select actor,uid from sched_native_identities where origin='latent'"):
-        if native_singleton_latent_origin(c,actor)!=uid:
-            raise ValueError('Native singleton latent identity link changed')
+    latent_origins=native_singleton_latent_origin(c)
+    registered_latents={actor:uid for actor,uid in c.execute(
+        "select actor,uid from sched_native_identities where origin='latent' and partition_id=0")}
+    if latent_origins!=registered_latents or row(c,"select 1 from sched_native_identities where origin='latent' and partition_id<>0 limit 1"):
+        raise ValueError('Native singleton latent identity link changed')
     if row(c,"""select g.actor from sched_group_identities g join sched_native_identities i on i.actor=g.actor
         where i.origin<>'cohort' or i.partition_id<>g.cohort or i.uid<>g.uid limit 1"""):
         raise ValueError('Cohort actor registered under a different permanent identity')
@@ -688,7 +697,7 @@ def _implicit_background_profile(c,record,uid):
 
 
 def resolve_background(c,partition,uid,*,reason):
-    """Materialise one permanent identity atomically through native resolution."""
+    """Materialise one permanent background or unlinked singleton latent identity atomically."""
     if not c.in_transaction:raise ValueError('Background resolution requires a transaction')
     c.execute('savepoint resolve_background_identity')
     try:actor=_resolve_background(c,partition,uid,reason=reason)
@@ -707,10 +716,33 @@ def _resolve_background(c,partition,uid,*,reason):
     background person. It is never invoked by read-only inspection.
     """
     if not c.in_transaction:raise ValueError('Background resolution requires a transaction')
-    if type(partition) is not int or type(uid) is not int or partition<1 or uid<1 or not reason:
-        raise ValueError('Stable background partition, UID and reason required')
+    if type(partition) is not int or type(uid) is not int or partition<0 or uid<1 or not reason:
+        raise ValueError('Stable population partition, UID and reason required')
     from engine import background_population as native, person_ecology, resolution_controller
     day=val(c,'select current_day from world_state where id=1')
+    # Partition zero is the existing unlinked native latent namespace.
+    # Resolve exactly the addressed singleton, not an interchangeable
+    # background sample or another person from a multi-person latent record.
+    if partition==0:
+        reconcile_native_identities(c)
+        registered=row(c,"select actor from sched_native_identities where origin='latent' and partition_id=0 and uid=?",(uid,))
+        if registered is not None:
+            actor=registered[0]
+            if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
+                raise ValueError('Latent identity is deceased')
+        else:
+            if not native_singleton_latent_participants(c,uid=uid):
+                raise ValueError('Unknown or unavailable native singleton latent identity')
+            latent=row(c,'select * from latent_entities where id=?',(uid,))
+            if latent['cohort_id'] is not None and row(c,'select 1 from sched_population_groups where cohort=?',(latent['cohort_id'],)):
+                raise ValueError('Native latent identity overlaps ecological census')
+            actor=resolution_controller._materialize_latent_person(c,latent,day,0.0,{'causal_resolution':1.0})
+            if actor is None:raise ValueError('Native latent identity is not an individual')
+            reconcile_native_identities(c)
+        if not row(c,"select 1 from sched_native_identities where actor=? and origin='latent' and partition_id=0 and uid=?",(actor,uid)):
+            raise ValueError('Native materialisation did not preserve permanent latent identity')
+        verify_native_identity_links(c)
+        return actor
     profile=row(c,'select * from background_person_profiles where partition_id=? and local_uid=?',(partition,uid))
     link=row(c,'select status,actor_id,latent_entity_id from background_population_identity_links where partition_id=? and local_uid=?',(partition,uid))
     if link is not None and link['actor_id'] is not None:

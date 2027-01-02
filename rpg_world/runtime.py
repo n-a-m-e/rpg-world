@@ -1042,13 +1042,14 @@ class InstructionOperations:
         return result
 
     def set_background_detail(self,c,partition,uid,policy):
-        from .population import resolve_background,unresolved_background_participants
+        from .population import resolve_background,unresolved_background_participants,native_singleton_latent_participants
         if policy=='aggregate':
             if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
-            if type(partition) is not int or type(uid) is not int or partition<1 or uid<1:
-                raise ValueError('Stable background partition and UID required')
-            if any(p==partition and any(lo<=uid<=hi for lo,hi in intervals)
-                   for _,p,intervals,_ in unresolved_background_participants(c)):
+            if type(partition) is not int or type(uid) is not int or partition<0 or uid<1:
+                raise ValueError('Stable population partition and UID required')
+            if (native_singleton_latent_participants(c,uid=uid) if partition==0 else
+                any(p==partition and any(lo<=uid<=hi for lo,hi in intervals)
+                    for _,p,intervals,_ in unresolved_background_participants(c))):
                 return dict(partition=partition,uid=uid,mode='aggregate',actor=None)
         return self._set_resolved_detail(c,lambda:resolve_background(c,partition,uid,reason='causal detail resolution'),policy)
 
@@ -1317,7 +1318,7 @@ class InstructionOperations:
             if set(actor)=={'actor'}:actor=actor['actor']
             elif set(actor) in ({'cohort','uid'},{'partition','uid'}):
                 target=dict(actor)
-                if any(type(v) is not int or v<1 for v in target.values()):raise ValueError('Positive permanent identity required')
+                if any(type(v) is not int or v<(0 if k=='partition' else 1) for k,v in target.items()):raise ValueError('Positive permanent identity required')
                 if 'cohort' in target:
                     identity=row(c,"""select actor,reserved_actor_id,retired from sched_group_identities
                         where cohort=? and uid=?""",(target['cohort'],target['uid']))
@@ -1331,8 +1332,8 @@ class InstructionOperations:
                         if len(states)!=1 or states[0][1]!=tick:raise ValueError('Counted member outcome frontier mismatch')
                         counted=json.loads(states[0][0])
                 else:
-                    registered=row(c,"""select actor from sched_native_identities where origin='background'
-                        and partition_id=? and uid=?""",(target['partition'],target['uid']))
+                    registered=row(c,"""select actor from sched_native_identities where origin=?
+                        and partition_id=? and uid=?""",('latent' if target['partition']==0 else 'background',target['partition'],target['uid']))
                     if registered is None:raise ValueError('Background identity has no resolved actor execution history')
                     actor=registered[0]
             else:raise ValueError('Unknown outcome target')
@@ -2651,7 +2652,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     if default_layer in ('story','supply','news'):
         v=s.add_parser('view');v.add_argument('--actor',type=int,required=True)
     choices=s.add_parser('choices');choices.add_argument('--actor',type=int,required=True);choices.add_argument('--scene',action='store_true')
-    ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--cohort',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
+    ins=s.add_parser('instruct');ins.add_argument('id');target=ins.add_mutually_exclusive_group(required=True);target.add_argument('--actor',type=int);target.add_argument('--cohort',type=int);target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));target.add_argument('--latent',type=int,metavar='UID');target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'));ins.add_argument('--choice');ins.add_argument('--ticks',type=int);ins.add_argument('--location',type=int)
     ins.add_argument('--expected-tick',type=int);ins.add_argument('--expected-state')
     ins.add_argument('--kind',choices=('once','prefer','avoid','stay','goal'),default='once');ins.add_argument('--priority',type=int,default=0);ins.add_argument('--delay',type=int,default=0);ins.add_argument('--window',nargs=2,type=int,metavar=('START','END'))
     cancel=s.add_parser('cancel-instruction');cancel.add_argument('id')
@@ -2660,10 +2661,10 @@ def scheduler_cli(argv, factories, *, default_layer):
         target=command.add_mutually_exclusive_group(required=True)
         target.add_argument('--actor',type=int);target.add_argument('--cohort',type=int)
         target.add_argument('--group',nargs=2,type=int,metavar=('COHORT','UID'))
-        target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'))
+        target.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));target.add_argument('--latent',type=int,metavar='UID')
     outcomes=s.add_parser('outcomes');ot=outcomes.add_mutually_exclusive_group(required=True)
     ot.add_argument('--actor',type=int);ot.add_argument('--group',nargs=2,type=int,metavar=('COHORT','UID'))
-    ot.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));outcomes.add_argument('--since',type=int,default=0)
+    ot.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));ot.add_argument('--latent',type=int,metavar='UID');outcomes.add_argument('--since',type=int,default=0)
     native=s.add_parser('native-choices');native.add_argument('--actor',type=int,required=True)
     nv=s.add_parser('native-view');nv.add_argument('--actor',type=int,required=True)
     account=s.add_parser('bind-account');account.add_argument('--actor',type=int,required=True);account.add_argument('--enterprise',type=int,required=True);account.add_argument('--food-good',type=int,required=True)
@@ -2679,7 +2680,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     dv=s.add_parser('detail-view');dv.add_argument('--actor',type=int,required=True)
     detail=s.add_parser('set-detail');detail.add_argument('policy',choices=('aggregate','detailed','auto'))
     dt=detail.add_mutually_exclusive_group(required=True);dt.add_argument('--actor',type=int);dt.add_argument('--cohort',type=int)
-    dt.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));dt.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'))
+    dt.add_argument('--background',nargs=2,type=int,metavar=('PARTITION','UID'));dt.add_argument('--latent',type=int,metavar='UID');dt.add_argument('--group',nargs=2,type=int,metavar=('COHORT','ORDINAL'))
     s.add_parser('verify')
     s.add_parser('checkpoint')
     s.add_parser('history')
@@ -2687,6 +2688,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     rb=s.add_parser('rollback');rb.add_argument('tick',type=int);rb.add_argument('--branch',required=True)
     fork=s.add_parser('fork');fork.add_argument('commit');fork.add_argument('--branch',required=True)
     a=p.parse_args(argv)
+    if getattr(a,'latent',None) is not None:a.background=(0,a.latent)
     def open_campaign():
         c=connect(a.db)
         if a.timeline:
@@ -2740,10 +2742,15 @@ def scheduler_cli(argv, factories, *, default_layer):
                 identity=None
                 if a.background is not None:
                     identity={'partition':a.background[0],'uid':a.background[1]}
-                    linked=row(c,"""select actor from sched_native_identities where origin='background'
-                        and partition_id=? and uid=?""",tuple(a.background))
-                    if linked is None:raise ValueError('Background identity has no resolved instruction execution')
-                    actor=linked[0]
+                    linked=row(c,"""select actor from sched_native_identities where origin=?
+                        and partition_id=? and uid=?""",('latent' if a.background[0]==0 else 'background',*a.background))
+                    if linked is None:
+                        from .population import native_singleton_latent_participants
+                        if not (a.background[0]==0 and a.cmd=='resume-autonomy' and a.background[1]>0
+                                and native_singleton_latent_participants(c,uid=a.background[1])):
+                            raise ValueError('Background identity has no resolved instruction execution')
+                        actor=None
+                    else:actor=linked[0]
                 elif a.group is not None:
                     identity={'cohort':a.group[0],'uid':a.group[1]}
                     linked=row(c,'select actor,retired from sched_group_identities where cohort=? and uid=?',tuple(a.group))
