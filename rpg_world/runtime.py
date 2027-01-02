@@ -1476,12 +1476,12 @@ class Scheduler(Loop,InstructionOperations):
         result=self.set_detail(c,identity['actor'],'aggregate')
         return dict(result)|{'cohort':cohort,'uid':ordinal,'actor':identity['actor']}
 
-    def expand_population_execution(self,c,cohort,*,retain_intervals=()):
+    def expand_population_execution(self,c,cohort,*,retain_plan=()):
         """Expand only the unqualified permanent identity spans.
 
-        Each retained span is an exact opening execution interval. Reuse native
-        actor creation, physiology and activity inheritance for the complement.
-        Never enumerate retained identities merely to skip their extraction.
+        Each retained span is an exact opening execution interval. Persist its
+        qualified next state in the same savepoint as native extraction of the
+        complement; never write a temporary copy of the old retained state.
         """
         if not c.in_transaction:raise ValueError('Population expansion requires a transaction')
         c.execute('savepoint expand_population_execution')
@@ -1490,22 +1490,23 @@ class Scheduler(Loop,InstructionOperations):
             reconcile_group_deaths(c,self.clock(c)//48)
             actors=[];inheritance=[]
             # Validate the immutable opening frontier once, before native extraction.
-            from .population import load_identified_group_execution,store_identified_group_execution
+            from .population import load_identified_group_execution,store_identified_group_execution,verify_group_identities
+            view=verify_group_identities(c,cohort)
             states,frontier=load_identified_group_execution(c,cohort)
             if states and frontier!=self.clock(c):raise ValueError('Population expansion requires current execution frontier')
             opening=sorted((lo,hi,state) for intervals,state in states for lo,hi in intervals)
-            requested=list(retain_intervals)
+            survivors=list(retain_plan)
+            requested=[interval for intervals,_ in survivors for interval in intervals]
             retained=set(requested)
             if len(retained)!=len(requested) or retained-{(lo,hi) for lo,hi,_ in opening}:
                 raise ValueError('Retention requires exact disjoint opening identity intervals')
-            survivors=[]
             for lo,hi,state in opening:
-                if (lo,hi) in retained:
-                    survivors.append(([(lo,hi)],state))
-                    continue
+                if (lo,hi) in retained:continue
                 for uid in range(lo,hi+1):
-                    actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,opening_state=state)
+                    actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,
+                        opening_state=state,opening_view=view)
                     actors.append(actor)
+            if actors:verify_group_identities(c,cohort)
             store_identified_group_execution(c,cohort,survivors,self.clock(c))
             self.refresh_roster(c)
             self.refresh_collective_instructions(c)
@@ -2230,21 +2231,19 @@ class Scheduler(Loop,InstructionOperations):
         # Qualify a bounded compressed interval before the ordinary native
         # frontier. Unproven candidates use the existing singleton fallback.
         from .population import store_identified_group_execution
-        plans={}
+        retained=set()
         participants=self.collective_activity_participants(c)
         if participants and self.compressed_basic_environment(c,tick):
             for participant in participants:
                 plan=self.compressed_basic_plan(c,tick,participant)
                 if plan is not None:
                     cohort=participant[0]
-                    plans[cohort]=plan
-                    intervals=[interval for members,_ in plan for interval in members]
-                    retained=sum(hi-lo+1 for lo,hi in intervals)
-                    if retained<val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null",(cohort,)):
-                        self.expand_population_execution(c,cohort,retain_intervals=intervals)
-        self.expand_native_populations(c,retain=plans)
-        for cohort,plan in plans.items():
-            store_identified_group_execution(c,cohort,plan,tick)
+                    count=sum(hi-lo+1 for intervals,_ in plan for lo,hi in intervals)
+                    if count<val(c,"select count(*) from sched_group_identities where cohort=? and retired=0 and actor is null",(cohort,)):
+                        self.expand_population_execution(c,cohort,retain_plan=plan)
+                    else:store_identified_group_execution(c,cohort,plan,tick)
+                    retained.add(cohort)
+        self.expand_native_populations(c,retain=retained)
         synchronize_detail(c,tick)
         if row(c,"select 1 from sched_instructions where kind='stay' and cancelled_tick is null and interrupted_tick is null and activates_tick<=? and (expires_tick is null or expires_tick>?) limit 1",(tick,tick)):
             enforce_stay_constraints(c,tick)

@@ -1019,6 +1019,7 @@ def verify_group_identities(c,cohort):
     view=group_view(c,cohort)
     if view['resolved']+view['anonymous']!=view['population_estimate']:
         raise ValueError('Permanent identity census mismatch')
+    return view
 
 
 # Ecological cohorts own permanent execution membership; other native cohorts
@@ -1503,8 +1504,9 @@ def advance_group_needs(c,before,after,awake,sleep):
     if not schema_installed(c,'sched_group_execution_membership'):return
     for cohort,model,scale,sleep_scale,threshold in c.execute("""select g.cohort,g.model,b.awake_scale,b.sleep_scale,b.sleep_threshold
         from sched_population_groups g join sched_biology b on b.id=g.model
-        join cohorts x on x.id=g.cohort where x.status='active' order by g.cohort""").fetchall():
-        if not group_view(c,cohort)['anonymous']:continue
+        join cohorts x on x.id=g.cohort where x.status='active'
+        and exists(select 1 from sched_group_identities i where i.cohort=g.cohort and i.retired=0 and i.actor is null)
+        order by g.cohort""").fetchall():
         identified,frontier=load_identified_group_execution(c,cohort)
         if frontier!=before:raise ValueError('Subset physiology frontier mismatch')
         transformed=transform_identified_execution_subsets(identified,
@@ -1512,20 +1514,20 @@ def advance_group_needs(c,before,after,awake,sleep):
         store_identified_group_execution(c,cohort,transformed,after)
 
 
-def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,opening_state=None):
+def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,opening_state=None,opening_view=None):
     """Link an unregistered permanent identity to its native actor atomically.
 
     Batch enrolment owns the outer savepoint and immutable opening membership.
     A direct request must not leave a partial actor if inheritance fails.
     """
     if not c.in_transaction:raise ValueError('Group resolution requires a transaction')
-    if (deferred_inheritance is None)!=(opening_state is None):
-        raise ValueError('Batch resolution requires opening state and deferred inheritance')
+    if (deferred_inheritance is None)!=(opening_state is None) or (opening_state is None)!=(opening_view is None):
+        raise ValueError('Batch resolution requires opening state, census and deferred inheritance')
     if deferred_inheritance is not None:
-        return _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state)
+        return _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state,opening_view)
     c.execute('savepoint resolve_group_member')
     try:
-        actor=_resolve_group_member(scheduler,c,cohort,ordinal,None,None)
+        actor=_resolve_group_member(scheduler,c,cohort,ordinal,None,None,None)
     except BaseException:
         c.execute('rollback to resolve_group_member')
         c.execute('release resolve_group_member')
@@ -1534,11 +1536,12 @@ def resolve_group_member(scheduler,c,cohort,ordinal,*,deferred_inheritance=None,
     return actor
 
 
-def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state):
+def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,opening_state,opening_view):
     if type(ordinal) is not int or ordinal<1:raise ValueError('Positive member ordinal required')
     identity=row(c,'select actor,retired,reserved_actor_id from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
     if identity is None or identity['retired']:raise ValueError('Unknown or retired group identity')
     if identity['actor'] is not None:
+        if deferred_inheritance is not None:raise ValueError('Batch opening identity already has native execution ownership')
         # Permanent native identity, not the mutable social cohort role, is
         # the execution handle. Repeated observation must not allocate again.
         if not row(c,"select 1 from actors where id=? and status not in ('dead','deceased','historical')",(identity['actor'],)):
@@ -1547,8 +1550,8 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
         return identity['actor']
     tick=val(c,'select tick from explore_clock')
     if opening_state is None:reconcile_group_deaths(c,tick//48)
-    view=group_view(c,cohort)
-    if view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
+    view=verify_group_identities(c,cohort) if opening_view is None else opening_view
+    if view['id']!=cohort or view['status']!='active' or view['anonymous']<1:raise ValueError('No remaining anonymous member')
     if opening_state is not None:
         selected,survivors=json.loads(dump(opening_state)),None
     else:
@@ -1570,7 +1573,7 @@ def _resolve_group_member(scheduler,c,cohort,ordinal,deferred_inheritance,openin
     linked=row(c,'select actor from sched_group_identities where cohort=? and uid=?',(cohort,ordinal))
     if linked is None or linked[0]!=actor:
         raise ValueError('Native execution fallback did not preserve identity link')
-    verify_group_identities(c,cohort)
+    if opening_view is None:verify_group_identities(c,cohort)
     # Direct and batch resolution register permanent origins during roster refresh.
     if survivors is not None:store_identified_group_execution(c,cohort,survivors,tick)
     scheduler.bind_biology(c,actor,model,initial_needs=selected['needs'],

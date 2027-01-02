@@ -2426,7 +2426,7 @@ class SchedulerMigrationTest(unittest.TestCase):
 
     def test_compressed_idle_reconsideration_matches_native_deadline_and_wake_rules(self):
         from rpg_world.population import (store_identified_group_execution,load_identified_group_execution,
-            advance_execution_subsets)
+            advance_execution_subsets,merge_identified_execution_subsets)
         scheduler=runtime.Scheduler.__new__(runtime.Scheduler)
         scheduler.score_action=lambda mind,world,action:10
         scheduler.activity_duration=lambda c,mind,kind,scale=1:4
@@ -2500,7 +2500,9 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
             self.assertEqual(digest(c),before)
             store_identified_group_execution(c,7,retained,41)
-            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant,running_only=True),retained)
+            canonical=merge_identified_execution_subsets(retained)
+            self.assertEqual(load_identified_group_execution(c,7),(canonical,41))
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant,running_only=True),canonical)
             # An uncaptured legacy activity still requires selective native
             # extraction; the independently qualified member is retained.
             legacy={'needs':{'fatigue':80,'hunger':20},'activity':runtime.frontier_activity(

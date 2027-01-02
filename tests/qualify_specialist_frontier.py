@@ -515,7 +515,7 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False):
         ', singleton and mixed extraction parity, exact replay',flush=True)
 
 
-def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None,windowed=False):
+def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None,windowed=False,legacy=False):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
@@ -573,13 +573,41 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                     ([(1,1),(3,3)],{'needs':{'hunger':20,'fatigue':80}}),
                     ([(2,2),(4,4)],{'needs':resting}),
                 ],tick)
+        if legacy:
+            # Restore a genuine earlier subset opening without the complete
+            # captured basic decision. Only its two UIDs need native fallback.
+            for uid in (2,4):
+                scheduler.schedule_subset_activities(c,group,tick,'qualification-compressed-sleep',.25,45,
+                    interval=(uid,uid))
         identities=dict(c.execute('select uid,reserved_actor_id from sched_group_identities where cohort=? order by uid',(group,)))
         baseline=digest(c)
-        if partial:
-            try:scheduler.expand_population_execution(c,group,retain_intervals=[(1,4)])
+        if partial or legacy:
+            try:scheduler.expand_population_execution(c,group,retain_plan=[([(1,4)],{'needs':{'hunger':20,'fatigue':80}})])
             except ValueError as exc:assert 'exact disjoint opening identity intervals' in str(exc)
             else:raise AssertionError('Invalid retention span was accepted')
             assert digest(c)==baseline,'Rejected selective extraction mutated the frontier'
+        if legacy:
+            from rpg_world import population
+            participant=next(p for p in scheduler.collective_activity_participants(c) if p[0]==group)
+            plan=scheduler.compressed_basic_plan(c,tick,participant)
+            assert [interval for intervals,_ in plan for interval in intervals]==[(1,1),(3,3)]
+            with patch.object(scheduler,'inherit_subset_execution',side_effect=ValueError('injected native inheritance failure')):
+                try:scheduler.expand_population_execution(c,group,retain_plan=plan)
+                except ValueError as exc:assert str(exc)=='injected native inheritance failure'
+                else:raise AssertionError('Failed inheritance accepted')
+            assert digest(c)==baseline,'Failed inheritance left owners or retained decisions changed'
+            c.execute('savepoint atomic_retained_plan')
+            try:
+                with patch.object(population,'store_identified_group_execution',wraps=population.store_identified_group_execution) as persist, \
+                     patch.object(population,'verify_group_identities',wraps=population.verify_group_identities) as census:
+                    assert scheduler.expand_population_execution(c,group,retain_plan=plan)==[identities[2],identities[4]]
+                    assert persist.call_count==1,'Retained decision plan written more than once'
+                    assert census.call_count==2,'Batch extraction repeated the permanent census per member'
+                assert load_identified_group_execution(c,group)==(population.merge_identified_execution_subsets(plan),tick)
+            finally:
+                c.execute('rollback to atomic_retained_plan')
+                c.execute('release atomic_retained_plan')
+            assert digest(c)==baseline
         def run(mode):
             c.execute('savepoint compressed_sleep_reference')
             try:
@@ -597,11 +625,12 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                             waiting=row(c,'select due_tick from sched_reconsider where actor=?',(identities[3],))
                             assert waiting is not None and waiting[0] is None
                     scheduler.simulate_tick(c)
-                    expected=0 if mode=='singleton' else 4-(mode=='mixed' and offset>=2)
+                    expected=0 if mode=='singleton' else (2 if legacy else 4)-(mode=='mixed' and offset>=2)
                     assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
-                    if (partial or windowed) and mode!='singleton':
+                    if (partial or windowed or legacy) and mode!='singleton':
                         linked={uid for uid,actor in c.execute('select uid,actor from sched_group_identities where cohort=? and actor is not null',(group,))}
-                        assert linked==({3} if mode=='mixed' and offset>=2 else set()),(offset,linked)
+                        expected_linked=({2,4} if legacy else set())|({3} if mode=='mixed' and offset>=2 else set())
+                        assert linked==expected_linked,(offset,linked)
                     assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
                         where i.cohort=?""",(group,))==4-expected
                     if expected:
@@ -695,7 +724,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
         assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
         mixed,_=run('mixed')
         assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
-        print('PASS qualified actual compressed '+(interruption+' interruption' if interruption else 'windowed request wake' if windowed else 'infeasible request waiting' if partial else 'idle and need wake' if idle else 'sleep')+
+        print('PASS qualified actual compressed '+(interruption+' interruption' if interruption else 'atomic selective fallback' if legacy else 'windowed request wake' if windowed else 'infeasible request waiting' if partial else 'idle and need wake' if idle else 'sleep')+
             ', singleton and mixed extraction parity, exact replay',flush=True)
     finally:
         c.rollback()
@@ -774,6 +803,7 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_basic(c,scheduler)
         qualify_compressed_basic(c,scheduler,idle=True)
         qualify_compressed_basic(c,scheduler,partial=True)
+        qualify_compressed_basic(c,scheduler,legacy=True)
         qualify_compressed_basic(c,scheduler,windowed=True)
         qualify_compressed_basic(c,scheduler,interruption='cancelled')
         qualify_compressed_basic(c,scheduler,interruption='urgent')
