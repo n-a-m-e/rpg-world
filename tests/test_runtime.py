@@ -2364,7 +2364,8 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(scheduler.compressed_basic_plan(c,40,participant,running_only=True),plan)
             for change in (
                 "insert into actors values(1,'character','active',5)",
-                "update sched_population_groups set next_tick=41 where cohort=7",
+                "update sched_population_groups set next_tick=40 where cohort=7",
+                "update sched_population_groups set next_tick=41,death_ppm=250000,death_carry=500000 where cohort=7",
                 "insert into sched_biology_capabilities values('fixture','family')",
                 "insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick) values('other',7,'family','once',0,40,40)",
             ):
@@ -2373,6 +2374,15 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant),change)
                 c.execute('rollback to denied')
                 c.execute('release denied')
+            # An upcoming review that accrues fractional mortality without
+            # killing a member may retain the exact opening activity.
+            c.execute('savepoint nonlethal_review')
+            c.execute("update sched_population_groups set next_tick=41,birth_ppm=500000,death_ppm=250000,death_carry=499999 where cohort=7")
+            before=digest(c)
+            self.assertEqual(scheduler.compressed_basic_plan(c,40,participant,running_only=True),plan)
+            self.assertEqual(digest(c),before)
+            c.execute('rollback to nonlethal_review')
+            c.execute('release nonlethal_review')
             # A genuine owner grant is a qualified external resource, not
             # a reason to expand the entire cohort. An already-started
             # sleep may now interrupt and restart without allocating actors.

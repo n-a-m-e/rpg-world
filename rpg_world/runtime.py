@@ -2149,9 +2149,12 @@ class Scheduler(Loop,InstructionOperations):
         """
         from .population import load_identified_group_execution
         cohort,model,scale,threshold=participant
-        location,due=row(c,"""select x.location_id,g.next_tick from cohorts x
+        location,due,n,death_ppm,death_carry=row(c,"""select x.location_id,g.next_tick,x.population_estimate,g.death_ppm,g.death_carry from cohorts x
             join sched_population_groups g on g.cohort=x.id where x.id=?""",(cohort,))
-        if location is None or due<=tick+1:return None
+        # Nonlethal demographic reviews allocate newborns at the closing
+        # frontier, after elapsed physiology. Native mortality still needs
+        # the singleton lifecycle and its historical consequences.
+        if location is None or due<=tick or (due==tick+1 and n*death_ppm+death_carry>=1000000):return None
         caps={name for name, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
         if not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
         travel_clear="""and not exists(select 1 from travel_plans t where t.subject_kind='actor'
@@ -2361,7 +2364,7 @@ class Scheduler(Loop,InstructionOperations):
             # The two storage partitions are disjoint and use the same cached
             # physiological kernel. No member receives both integrations.
             if retained or not settle_actors:advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
-            advance_groups(c,new)
+            advance_groups(c,new,retained=retained)
             self.settle_activity_frontier(c,new,include_actors=settle_actors)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at
