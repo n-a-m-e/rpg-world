@@ -937,7 +937,13 @@ def qualify(sources,opening,destination):
         def run():
             native_before=val(c,'select count(*) from decisions where actor_id=?',(independent,))
             c.execute('begin immediate')
-            for actor in actors:scheduler.instruct(c,f'stay:{actor}',actor,ticks=336,kind='stay',location=location)
+            from engine.continuity import create_cohort,add_cohort_member
+            team=create_cohort(c,'Qualification native team','qualification',location_id=location,
+                start_day=day,population_estimate=len(actors),status='active')
+            for actor in actors:add_cohort_member(c,team,actor,joined_day=day)
+            group=scheduler.instruct(c,'team-stay',{'cohort':team},ticks=336,kind='stay',location=location)
+            assert group['scope']=='known_native_members' and group['known_members']==len(actors)
+            assert [m['actor'] for m in scheduler.collective_outcomes(c,team)['members']]==sorted(actors)
             # Eight hours sleeping concurrently with ordinary autonomous
             # choices of the other actor (who has no activity instruction).
             scheduler.instruct(c,'sleep-once',actors[0],'sleep',16,priority=99)

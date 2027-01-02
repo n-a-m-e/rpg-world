@@ -1443,8 +1443,10 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active');
                 create table explore_clock(tick integer);insert into explore_clock values(10);
-                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
-                insert into cohort_memberships values(7,1,'member'),(7,3,'member');
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text,joined_day integer,left_day integer);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,48,0,0);
+                insert into cohort_memberships values(7,1,'member',null,null),(7,3,'member',null,null);
                 insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,1,1),(7,2,2,null);
             """)
             c.execute('begin immediate')
@@ -1482,6 +1484,9 @@ class SchedulerMigrationTest(unittest.TestCase):
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active');
                 create table explore_clock(tick integer);insert into explore_clock values(10);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text,joined_day integer,left_day integer);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,48,0,0);
                 insert into sched_group_identities(cohort,uid,reserved_actor_id) values(7,1,1),(7,2,2);
             """)
             c.execute('begin immediate')
@@ -1525,13 +1530,69 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertEqual(digest(c),before)
                 self.assertEqual(promote(),expected)
 
+    def test_native_social_cohort_requests_share_individual_execution(self):
+        scheduler=runtime.InstructionOperations()
+        with sqlite3.connect(':memory:') as c:
+            c.row_factory=sqlite3.Row
+            c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
+                create table actors(id integer primary key,actor_type text,status text);
+                insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active'),(4,'character','deceased');
+                create table explore_clock(tick integer);insert into explore_clock values(48);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                insert into cohorts values(7,'Native cohort',5,8,'active'),(8,'Other cohort',5,1,'active');
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text,joined_day integer,left_day integer);
+                insert into cohort_memberships values(7,1,'member',0,null),(7,2,'member',0,null),
+                    (7,3,'member',2,null),(7,4,'member',0,null),(8,1,'member',0,null);
+                insert into sched_native_identities values(1,'background',1,2),(2,'native',0,2),(3,'native',0,3),(4,'native',0,4);
+            """)
+            c.execute('begin')
+            opening=digest(c)
+            c.execute('savepoint social_replay')
+            def execute():
+                group={'cohort':7}
+                before=digest(c)
+                with patch.object(scheduler,'project_collective_instruction',side_effect=ValueError('projection failed')):
+                    with self.assertRaisesRegex(ValueError,'projection failed'):
+                        scheduler.instruct(c,'failed',group,'native:work',100,priority=5)
+                self.assertEqual(digest(c),before)
+                result=scheduler.instruct(c,'team',group,'native:work',100,priority=5)
+                self.assertEqual((result['scope'],result['known_members'],result['population_estimate']),('known_native_members',2,8))
+                self.assertEqual([r[0] for r in c.execute('select actor from sched_collective_members order by actor')],[1,2])
+                scheduler.instruct(c,'personal',1,'native:hold:current_commitments',priority=5)
+                scheduler.instruct(c,'other-team',{'cohort':8},'native:work',100,priority=5)
+                choices={'native:work','native:hold:current_commitments'}
+                self.assertEqual(runtime.instruction_selection(c,1,48,choices)[1][0],'collective:["other-team",1]')
+                self.assertEqual(runtime.instruction_selection(c,2,48,choices)[1][1],'native:work')
+                self.assertIsNone(runtime.instruction_selection(c,3,48,choices)[1])
+                c.execute('update explore_clock set tick=96')
+                c.execute("update cohort_memberships set membership_status='former',left_day=2 where cohort_id=7 and actor_id=2")
+                scheduler.refresh_collective_instructions(c)
+                self.assertIsNone(runtime.instruction_selection(c,2,96,choices)[1])
+                self.assertEqual(runtime.instruction_selection(c,3,96,choices)[1][1],'native:work')
+                self.assertEqual(val(c,"select issued_tick from sched_instructions where id='collective:[\"team\",3]'"),48)
+                report=scheduler.collective_outcomes(c,7)
+                self.assertEqual(report['known_members'],2)
+                self.assertEqual([m['actor'] for m in report['members']],[1,2,3])
+                self.assertEqual(report['members'][1]['cancelled_tick'],96)
+                scheduler.resume_autonomy(c,group)
+                self.assertIsNone(runtime.instruction_selection(c,3,96,choices)[1])
+                self.assertEqual(runtime.instruction_selection(c,1,96,choices)[1][0],'collective:["other-team",1]')
+                self.assertEqual(val(c,'select count(*) from sched_group_identities'),0)
+                return digest(c)
+            closing=execute()
+            c.execute('rollback to social_replay')
+            self.assertEqual(digest(c),opening)
+            self.assertEqual(execute(),closing)
+
     def test_collective_stay_retry_preserves_original_area(self):
         scheduler=runtime.InstructionOperations()
         with sqlite3.connect(':memory:') as c:
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 create table explore_clock(tick integer);insert into explore_clock values(10);
-                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text,joined_day integer,left_day integer);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,48,0,0);
             """)
             c.execute('begin')
             group={'cohort':7}
@@ -1927,8 +1988,10 @@ class SchedulerMigrationTest(unittest.TestCase):
             c.executescript(runtime.SCHEMA+runtime.GROUP_SCHEMA+"""
                 create table actors(id integer primary key,actor_type text,status text);
                 insert into actors values(1,'character','active'),(2,'character','active'),(3,'character','active');
-                create table cohorts(id integer primary key);
-                insert into cohorts values(7);
+                create table cohorts(id integer primary key,name text,location_id integer,population_estimate integer,status text);
+                create table cohort_memberships(cohort_id integer,actor_id integer,membership_status text,joined_day integer,left_day integer);
+                insert into sched_population_groups(cohort,model,cadence_ticks,next_tick,birth_ppm,death_ppm) values(7,'fixture',48,48,0,0);
+                insert into cohorts values(7,'fixture',5,3,'active');
                 insert into sched_group_identities(cohort,uid,reserved_actor_id,actor) values(7,1,1,1),(7,2,2,2),(7,3,3,3);
                 create table explore_clock(tick integer);
                 insert into explore_clock values(12);

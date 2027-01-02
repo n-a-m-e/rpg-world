@@ -989,11 +989,31 @@ def verify_group_identities(c,cohort):
         raise ValueError('Permanent identity census mismatch')
 
 
-def group_view(c,cohort):
+# Ecological cohorts own permanent execution membership; other native cohorts
+# address social members without adopting their biological execution ownership.
+_COLLECTIVE_MEMBERS = """select m.cohort,m.actor from sched_group_identities m
+    join actors a on a.id=m.actor where m.retired=0
+    and a.actor_type='character' and a.status not in ('dead','deceased','historical')
+    union all
+    select m.cohort_id,m.actor_id from cohort_memberships m
+    join cohorts g on g.id=m.cohort_id join actors a on a.id=m.actor_id
+    where g.status in ('forming','active') and m.membership_status='member'
+    and a.actor_type='character' and a.status not in ('dead','deceased','historical')
+    and (m.joined_day is null or m.joined_day<=cast((select tick from explore_clock)/48 as integer))
+    and (m.left_day is null or m.left_day>cast((select tick from explore_clock)/48 as integer))
+    and not exists(select 1 from sched_population_groups p where p.cohort=m.cohort_id)"""
+
+
+def group_view(c,cohort,*,include_social=False):
     """Read-only administrative census; promoted actors own their own locations."""
     group=row(c,"""select c.id,c.name,c.location_id,c.population_estimate,c.status,g.model,g.next_tick
         from cohorts c join sched_population_groups g on g.cohort=c.id where c.id=?""",(cohort,))
-    if group is None:raise ValueError('Unknown ecological cohort')
+    if group is None:
+        if not include_social:raise ValueError('Unknown ecological cohort')
+        group=row(c,"""select id,name,location_id,population_estimate,status from cohorts where id=?""",(cohort,))
+        if group is None:raise ValueError('Unknown cohort')
+        members=val(c,f"select count(*) from ({_COLLECTIVE_MEMBERS}) m where m.cohort=?",(cohort,))
+        return dict(group)|{'resolved':members,'anonymous':None,'scope':'known_native_members'}
     members,anonymous=c.execute("""select count(actor),count(*)-count(actor)
         from sched_group_identities where cohort=? and retired=0""",(cohort,)).fetchone()
     if members>group['population_estimate']:raise ValueError('Resolved members exceed native population')

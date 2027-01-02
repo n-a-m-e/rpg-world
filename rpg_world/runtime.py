@@ -12,7 +12,7 @@ from .characters import (CharacterOperations, advance_actor_minds, read_actor_me
                          FOOD_NEED_GATE,FAMILY_NEED_GATE,SOCIAL_NEED_GATE,MIN_SLEEP_NEED_GATE,sleep_need_gate)
 from .environment import Loop, SCHEMA as ENVIRONMENT_SCHEMA, note_local_actor
 from .upstream import source
-from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs
+from .population import GROUP_SCHEMA,create_group,group_view,resolve_group_member,advance_groups,advance_group_needs,_COLLECTIVE_MEMBERS
 from .state import release_native_camera, branch_world_tick,rollback_world_tick,commit_world_tick,checkpointed_tick,install_world_clock,advance_native_day,backup,connect,digest,dump,integrity,row,sha,val, actor_location, actor_mind, actor_mind_payload, persist_actor_mind, schema_installed, begin_layer_install, DETAIL_SCHEMA, actor_detail, transition_detail, detail_record, validate_detail_storage, intern_needs, wake_subday_reviews
 
 SCHEMA="""
@@ -1004,14 +1004,15 @@ class InstructionOperations:
         """Change identified members' detail without allocating anonymous identities."""
         if not c.in_transaction:raise ValueError('Resolution transition requires a transaction')
         if policy not in ('aggregate','detailed','auto'):raise ValueError('Unknown detail policy')
-        view=group_view(c,cohort)
+        view=group_view(c,cohort,include_social=True)
         c.execute('savepoint collective_detail')
         try:
-            members=[a for a, in c.execute("""select m.actor from sched_group_identities m
-                join actors a on a.id=m.actor where m.cohort=? and m.retired=0
-                and a.status not in ('dead','deceased','historical') order by m.uid""",(cohort,))]
+            members=[a for a, in c.execute(f"""select m.actor from ({_COLLECTIVE_MEMBERS}) m
+                left join sched_native_identities p on p.actor=m.actor where m.cohort=?
+                order by coalesce(p.origin,'native'),coalesce(p.partition_id,0),coalesce(p.uid,m.actor),m.actor""",(cohort,))]
             results=[self.set_detail(c,actor,policy) for actor in members]
             result=dict(target={'cohort':cohort},policy=policy,anonymous=view['anonymous'],members=results)
+            if view.get('scope')=='known_native_members':result.update(scope=view['scope'],population_estimate=view['population_estimate'])
         except BaseException:
             c.execute('rollback to collective_detail')
             c.execute('release collective_detail')
@@ -1055,32 +1056,52 @@ class InstructionOperations:
         choice,bounds=validate_instruction_terms(id,choice,ticks,kind=kind,priority=priority,
             delay=delay,location=location,window=window)
         old=row(c,'select actor,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end from sched_instructions where id=?',(id,))
+        group=None
         if old:
             lifetime=None if old[7] is None else old[7]-old[6]
             requested_location=old[8] if kind=='stay' and location is None else location
             if (old[0],old[1],old[2],old[3],old[4],old[6]-old[5],lifetime,old[8],old[9],old[10])!=(actor,cohort,choice,kind,priority,delay,ticks,requested_location,*bounds):
                 raise ValueError('Conflicting instruction ID')
             activation,expiry,location=old[6],old[7],old[8]
+            if cohort is not None:group=group_view(c,cohort,include_social=True)
         else:
             if cohort is not None:
-                current=group_view(c,cohort)['location_id']
+                group=group_view(c,cohort,include_social=True)
+                if group.get('scope')=='known_native_members' and (group['status'] not in ('forming','active') or not group['resolved']):
+                    raise ValueError('Native cohort has no living addressable members')
+                current=group['location_id']
             else:
                 if not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
                     raise ValueError('Unknown or inactive character')
                 current=actor_location(c,actor) if kind=='stay' else None
             if kind=='stay':
                 if location is None:location=current
-                if type(location) is not int or not within_location(c,current,location):
-                    raise ValueError('Stay area must contain the current native location')
+                if group is not None and group.get('scope')=='known_native_members':
+                    # A social cohort's anchor is not proof of member presence.
+                    eligible=type(location) is int and any(within_location(c,actor_location(c,member),location)
+                        for member, in c.execute(f"select actor from ({_COLLECTIVE_MEMBERS}) where cohort=?",(cohort,)))
+                else:eligible=type(location) is int and within_location(c,current,location)
+                if not eligible:raise ValueError('Stay area must contain the current native location')
             if cohort is None:self.ensure_enrolled(c,actor)
             tick=val(c,'select tick from explore_clock');activation=tick+delay;expiry=None if ticks is None else activation+ticks
-            c.execute("""insert into sched_instructions
-                (id,actor,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end)
-                values(?,?,?,?,?,?,?,?,?,?,?,?)""",(id,actor,cohort,choice,kind,priority,tick,activation,expiry,location,*bounds))
-            if cohort is None and kind=='goal':synchronize_native_goals(c,tick)
+        if cohort is not None:c.execute('savepoint submit_collective_instruction')
+        try:
+            if not old:
+                c.execute("""insert into sched_instructions
+                    (id,actor,cohort,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,window_start,window_end)
+                    values(?,?,?,?,?,?,?,?,?,?,?,?)""",(id,actor,cohort,choice,kind,priority,tick,activation,expiry,location,*bounds))
+                if cohort is None and kind=='goal':synchronize_native_goals(c,tick)
+            if cohort is not None:self.refresh_collective_instructions(c)
+        except BaseException:
+            if cohort is not None:c.execute('rollback to submit_collective_instruction')
+            raise
+        finally:
+            if cohort is not None:c.execute('release submit_collective_instruction')
         if cohort is not None:
-            self.refresh_collective_instructions(c)
-            return dict(id=id,target={'cohort':cohort},choice=choice,kind=kind)
+            result=dict(id=id,target={'cohort':cohort},choice=choice,kind=kind)
+            if group.get('scope')=='known_native_members':
+                result.update(scope=group['scope'],known_members=group['resolved'],population_estimate=group['population_estimate'])
+            return result
         return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
 
     def project_collective_instruction(self,c,id,actor,*,cohort=None,historical=False):
@@ -1097,9 +1118,7 @@ class InstructionOperations:
         tick=val(c,'select tick from explore_clock')
         if not historical and (cancelled is not None or interrupted is not None or (expiry is not None and expiry<=tick)):
             return None
-        if not row(c,"""select 1 from sched_group_identities m join actors a on a.id=m.actor
-            where m.cohort=? and m.actor=? and m.retired=0
-            and a.actor_type='character' and a.status not in ('dead','deceased','historical')""",(group,actor)):
+        if not row(c,f"""select 1 from ({_COLLECTIVE_MEMBERS}) m where m.cohort=? and m.actor=?""",(group,actor)):
             raise ValueError('Instruction projection requires a living collective member')
         if kind=='stay' and not within_location(c,actor_location(c,actor),location):return None
         self.ensure_enrolled(c,actor)
@@ -1122,29 +1141,36 @@ class InstructionOperations:
         tick=val(c,'select tick from explore_clock')
         # Retiring a permanent population identity ends inherited execution.
         # Social membership is a separate native relationship, not a census.
-        c.execute("""update sched_instructions set cancelled_tick=? where cancelled_tick is null
+        c.execute(f"""update sched_instructions set cancelled_tick=? where cancelled_tick is null
             and id in (select x.execution from sched_collective_members x
                 join sched_instructions i on i.id=x.instruction
-                where not exists(select 1 from sched_group_identities m join actors a on a.id=m.actor
-                    where m.cohort=i.cohort and m.actor=x.actor and m.retired=0
-                    and a.status not in ('dead','deceased','historical')))""",(tick,))
-        for id,actor in c.execute("""select i.id,m.actor from sched_instructions i
-            join sched_group_identities m on m.cohort=i.cohort join actors a on a.id=m.actor
+                where not exists(select 1 from ({_COLLECTIVE_MEMBERS}) m
+                    where m.cohort=i.cohort and m.actor=x.actor))""",(tick,))
+        for id,actor in c.execute(f"""select i.id,m.actor from sched_instructions i
+            join ({_COLLECTIVE_MEMBERS}) m on m.cohort=i.cohort
+            left join sched_native_identities p on p.actor=m.actor
             where i.cancelled_tick is null and i.interrupted_tick is null and (i.expires_tick is null or i.expires_tick>?)
-            and m.retired=0 and a.actor_type='character' and a.status not in ('dead','deceased','historical')
             and not exists(select 1 from sched_collective_members x where x.instruction=i.id and x.actor=m.actor)
-            order by i.issued_tick,i.id,m.uid""",(tick,)).fetchall():
+            order by i.issued_tick,i.id,coalesce(p.origin,'native'),coalesce(p.partition_id,0),coalesce(p.uid,m.actor),m.actor""",(tick,)).fetchall():
             self.project_collective_instruction(c,id,actor)
         synchronize_native_goals(c,tick)
 
     def collective_outcomes(self,c,cohort):
         """Read collective requests and actual anonymous frontier observations."""
-        group_view(c,cohort)
-        return dict(target={'cohort':cohort},instructions=[dict(r) for r in c.execute(
+        group=group_view(c,cohort,include_social=True)
+        result=dict(target={'cohort':cohort},instructions=[dict(r) for r in c.execute(
             'select * from sched_instructions where cohort=? order by issued_tick,id',(cohort,))],
             outcomes=[dict(r) for r in c.execute("""select o.* from sched_collective_outcomes o
                 join sched_instructions i on i.id=o.instruction
-                where i.cohort=? order by o.tick,o.instruction""",(cohort,))])
+                where i.cohort=? order by o.tick,o.instruction""",(cohort,))],
+            members=[dict(r) for r in c.execute("""select x.instruction,x.actor,x.execution,i.cancelled_tick,
+                i.interrupted_tick,i.consumed_action,i.consumed_decision,i.native_goal
+                from sched_collective_members x join sched_instructions i on i.id=x.execution
+                join sched_instructions parent on parent.id=x.instruction
+                where parent.cohort=? order by parent.issued_tick,parent.id,x.actor""",(cohort,))])
+        if group.get('scope')=='known_native_members':
+            result.update(scope=group['scope'],known_members=group['resolved'],population_estimate=group['population_estimate'])
+        return result
 
     def observe_collective_frontier(self,c,before,after):
         """Record actual anonymous stay compliance; unsupported actions remain pending.
@@ -1155,7 +1181,7 @@ class InstructionOperations:
         if not schema_installed(c,'sched_instructions'):return
         seen=set()
         for id,cohort,location in c.execute("""select id,cohort,target_location from sched_instructions
-            where cohort is not null and kind='stay' and cancelled_tick is null and interrupted_tick is null
+            where cohort in (select cohort from sched_population_groups) and kind='stay' and cancelled_tick is null and interrupted_tick is null
             and activates_tick<=? and (expires_tick is null or expires_tick>?)
             order by cohort,priority desc,issued_tick,id""",(before,before)).fetchall():
             if cohort in seen:continue
@@ -1211,7 +1237,7 @@ class InstructionOperations:
             if set(actor)=={'actor'}:actor=actor['actor']
             elif set(actor)=={'cohort'}:cohort=actor['cohort'];actor=None
             else:raise ValueError('Unknown instruction target')
-        if cohort is not None:group_view(c,cohort)
+        if cohort is not None:group_view(c,cohort,include_social=True)
         elif not row(c,"select 1 from actors where id=? and actor_type='character' and status not in ('dead','deceased','historical')",(actor,)):
             raise ValueError('Unknown or inactive character')
         tick=val(c,'select tick from explore_clock')
@@ -2632,7 +2658,7 @@ def scheduler_cli(argv, factories, *, default_layer):
     if a.cmd=='group-view':
         with contextlib.closing(open_campaign()) as c:
             c.execute('pragma query_only=on')
-            print(dump(group_view(c,a.cohort)))
+            print(dump(group_view(c,a.cohort,include_social=True)))
         return
     if a.cmd in ('define-biology','create-group','resolve-group-member'):
         w=factories[layer](a.sources)
