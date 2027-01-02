@@ -272,7 +272,7 @@ def activity_interruption(kind,*,alive=True,cancelled=False,travel=False,hunger=
 # This is the same tie-break for directly addressed and collective requests.
 INSTRUCTION_ORDER = """priority desc,issued_tick,
     coalesce((select m.instruction from sched_collective_members m
-              where m.execution=sched_instructions.id),sched_instructions.id"""
+              where m.execution=sched_instructions.id),sched_instructions.id),sched_instructions.id"""
 # Existing interruption state distinguishes reversible social eligibility from
 # terminal user cancellation, mortality and an interrupted native action.
 MEMBERSHIP_SUSPENDED='native social membership suspended'
@@ -1113,7 +1113,7 @@ class InstructionOperations:
             return result
         return dict(id=id,actor=actor,choice=choice,kind=kind,priority=priority,activates_tick=activation,expires_tick=expiry,location=location,**({'window':list(bounds)} if window is not None else {}))
 
-    def project_collective_instruction(self,c,id,actor,*,cohort=None,historical=False):
+    def project_collective_instruction(self,c,id,actor,*,cohort=None,historical=False,cancelled_member=False):
         """Use the original request and lifecycle for both live and inherited members."""
         parent=row(c,"""select cohort,kind,target_location,expires_tick,cancelled_tick,interrupted_tick
             from sched_instructions where id=? and cohort is not null""",(id,))
@@ -1128,9 +1128,14 @@ class InstructionOperations:
         if not historical and (cancelled is not None or interrupted is not None or (expiry is not None and expiry<=tick)):
             return None
         if not row(c,f"""select 1 from ({_COLLECTIVE_MEMBERS}) m where m.cohort=? and m.actor=?""",(group,actor)):
+            if cancelled_member:return None
             raise ValueError('Instruction projection requires a living collective member')
-        if kind=='stay' and not within_location(c,actor_location(c,actor),location):return None
-        self.ensure_enrolled(c,actor)
+        # A member can decline an unprojected request, including a stay
+        # whose area they have not entered. Record the cancelled lifecycle
+        # without activating the request or enrolling another actor.
+        if not cancelled_member:
+            if kind=='stay' and not within_location(c,actor_location(c,actor),location):return None
+            self.ensure_enrolled(c,actor)
         execution='collective:'+json.dumps([id,actor],separators=(',',':'))
         # The parent already passed admission. Copy its original timing and
         # cancellation data, even after expiry, rather than resubmitting it
@@ -1139,8 +1144,8 @@ class InstructionOperations:
             (id,actor,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,
                 window_start,window_end,cancelled_tick,interrupted_tick,interruption_reason)
             select ?,?,choice,kind,priority,issued_tick,activates_tick,expires_tick,target_location,
-                window_start,window_end,cancelled_tick,interrupted_tick,interruption_reason
-            from sched_instructions where id=?""",(execution,actor,id))
+                window_start,window_end,coalesce(?,cancelled_tick),interrupted_tick,interruption_reason
+            from sched_instructions where id=?""",(execution,actor,tick if cancelled_member else None,id))
         c.execute('insert into sched_collective_members values(?,?,?)',(id,actor,execution))
         return execution
 
@@ -1255,9 +1260,9 @@ class InstructionOperations:
         # An individual may cancel an inherited request using its original
         # collective ID; never cancel the parent or another member's request.
         if instruction is not None and actor is not None and instruction[1] is not None:
-            link=row(c,'select execution from sched_collective_members where instruction=? and actor=?',(id,actor))
-            if link is not None:
-                id=link[0]
+            execution=self.project_collective_instruction(c,id,actor,cancelled_member=True)
+            if execution is not None:
+                id=execution
                 instruction=row(c,'select actor,cohort,cancelled_tick from sched_instructions where id=?',(id,))
         if instruction is None or (instruction[0],instruction[1])!=(actor,cohort):
             raise ValueError('Unknown instruction for target')
@@ -1289,8 +1294,18 @@ class InstructionOperations:
             (actor,cohort,MEMBERSHIP_SUSPENDED,MEMBERSHIP_GOAL_PAUSED,tick))]
         for id in ids:
             self.cancel_instruction(c,id,{'cohort':cohort} if cohort is not None else actor,synchronize=False)
+        # Current members may not yet have a projected request (for example,
+        # a stay outside their location or a join before the next frontier).
+        if actor is not None and row(c,'select 1 from sched_instructions where cohort is not null limit 1'):
+            for id, in c.execute(f"""select i.id from sched_instructions i
+                join ({_COLLECTIVE_MEMBERS}) m on m.cohort=i.cohort and m.actor=?
+                where i.cancelled_tick is null and i.interrupted_tick is null
+                and (i.expires_tick is null or i.expires_tick>?)
+                and not exists(select 1 from sched_collective_members x where x.instruction=i.id and x.actor=m.actor)
+                order by i.id""",(actor,tick)).fetchall():
+                ids.append(self.cancel_instruction(c,id,actor,synchronize=False)['id'])
         synchronize_native_goals(c,tick)
-        return dict(cancelled_tick=tick,cancelled=ids,**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
+        return dict(cancelled_tick=tick,cancelled=sorted(ids),**({'target':{'cohort':cohort}} if cohort is not None else {'actor':actor}))
 
     def outcomes(self,c,actor,since=0):
         """Read the addressed permanent identity's actual receipts without resolving it."""

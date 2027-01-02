@@ -1687,6 +1687,30 @@ class SchedulerMigrationTest(unittest.TestCase):
                 self.assertIsNone(runtime.instruction_selection(c,3,100,choices)[1])
                 self.assertEqual(runtime.instruction_selection(c,1,100,choices)[1][0],'collective:["other-team",1]')
                 self.assertEqual(val(c,'select count(*) from sched_group_identities'),0)
+                # A stay outside a member's area has no execution yet. Explicit
+                # cancellation and autonomy resumption must survive later entry.
+                locations={1:5,2:6}
+                with patch.object(runtime,'actor_location',side_effect=lambda c,actor:locations[actor]), \
+                     patch.object(runtime,'within_location',side_effect=lambda c,current,area:current==area):
+                    scheduler.instruct(c,'stay-entry',group,ticks=20,kind='stay',location=5)
+                    scheduler.instruct(c,'stay-autonomy',group,ticks=30,kind='stay',location=5,delay=3)
+                    self.assertEqual(val(c,"select count(*) from sched_collective_members where actor=2 and instruction like 'stay-%'"),0)
+                    with self.assertRaisesRegex(ValueError,'Unknown instruction for target'):
+                        scheduler.cancel_instruction(c,'stay-entry',4)
+                    cancelled=scheduler.cancel_instruction(c,'stay-entry',2)
+                    execution='collective:["stay-entry",2]'
+                    self.assertEqual(cancelled['id'],execution)
+                    self.assertEqual(scheduler.cancel_instruction(c,'stay-entry',2),cancelled)
+                    self.assertEqual(tuple(c.execute("select issued_tick,activates_tick,expires_tick,cancelled_tick from sched_instructions where id=?",(execution,)).fetchone()),(100,100,120,100))
+                    result=scheduler.resume_autonomy(c,2)
+                    self.assertIn('collective:["stay-autonomy",2]',result['cancelled'])
+                    self.assertEqual(tuple(c.execute("select activates_tick,expires_tick,cancelled_tick from sched_instructions where id=?",('collective:["stay-autonomy",2]',)).fetchone()),(103,133,100))
+                    locations[2]=5
+                    c.execute('update explore_clock set tick=104')
+                    scheduler.refresh_collective_instructions(c)
+                    self.assertEqual(val(c,"select count(*) from sched_instructions where actor=2 and kind='stay' and cancelled_tick=100"),2)
+                    self.assertEqual(val(c,"select count(*) from sched_instructions where actor=1 and kind='stay' and cancelled_tick is null"),2)
+                    self.assertEqual(val(c,"select count(*) from sched_instructions where cohort=7 and kind='stay' and cancelled_tick is null"),2)
                 return digest(c)
             closing=execute()
             c.execute('rollback to social_replay')
