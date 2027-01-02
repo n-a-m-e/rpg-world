@@ -2472,21 +2472,51 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(scheduler.compressed_basic_plan(c,41,participant,running_only=True),bounded)
             c.execute("""insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick)
                 values('wake',7,'sleep','once',10,41,42)""")
-            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant))
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant),bounded)
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant,running_only=True),bounded)
             self.assertEqual(load_identified_group_execution(c,7)[0],bounded)
-            # An unqualified waiting member must not force a distinct,
-            # independently sleeping member out of compression.
-            c.execute("update sched_instructions set activates_tick=41 where id='wake'")
+            c.execute("update sched_instructions set activates_tick=41,window_start=44,window_end=2 where id='wake'")
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant),bounded)
+            c.execute("""insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,window_start,window_end)
+                values('specialist',7,'family','once',10,41,42,44,2)""")
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant),bounded)
+            c.execute("update sched_instructions set activates_tick=41,window_start=40 where id='specialist'")
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant))
+            c.execute("delete from sched_instructions where id='specialist'")
+            # The same active wrapping window wakes both identities. Only
+            # the tired member executes; the other stays compressed, idle.
+            c.execute("update sched_instructions set window_start=40 where id='wake'")
             scheduler.score_action=lambda *args:10
-            mixed=[([(1,1)],{'needs':{'fatigue':80,'hunger':20}}), ([(2,2)],bounded[0][1])]
+            resting={'needs':{'fatigue':0,'hunger':20},'reconsider_due_tick':45}
+            mixed=[([(1,1)],{'needs':{'fatigue':80,'hunger':20}}), ([(2,2)],resting)]
             store_identified_group_execution(c,7,mixed,41)
             before=digest(c)
-            partial=scheduler.compressed_basic_plan(c,41,participant)
-            self.assertEqual(len(partial),1)
-            self.assertEqual(partial[0][0],[(1,1)])
-            self.assertEqual(partial[0][1]['activity']['instruction'],'wake')
+            retained=scheduler.compressed_basic_plan(c,41,participant)
+            self.assertEqual(len(retained),2)
+            by_uid={intervals[0][0]:state for intervals,state in retained}
+            self.assertEqual(by_uid[1]['activity']['instruction'],'wake')
+            self.assertIsNone(by_uid[2]['reconsider_due_tick'])
+            self.assertNotIn('activity',by_uid[2])
             self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
             self.assertEqual(digest(c),before)
+            store_identified_group_execution(c,7,retained,41)
+            self.assertEqual(scheduler.compressed_basic_plan(c,41,participant,running_only=True),retained)
+            # An uncaptured legacy activity still requires selective native
+            # extraction; the independently qualified member is retained.
+            legacy={'needs':{'fatigue':80,'hunger':20},'activity':runtime.frontier_activity(
+                'sleep',40,4,start_location=5)}
+            store_identified_group_execution(c,7,[([(1,1)],by_uid[1]), ([(2,2)],legacy)],41)
+            before=digest(c)
+            partial=scheduler.compressed_basic_plan(c,41,participant)
+            self.assertEqual(partial,[([(1,1)],by_uid[1])])
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
+            self.assertEqual(digest(c),before)
+            # A completed one-shot no longer wakes an equivalent waiter.
+            done={'needs':{'fatigue':80,'hunger':20},'reconsider_due_tick':49}
+            runtime.record_subset_receipt(done,by_uid[1]['activity'],45,{'status':'completed'})
+            c.execute('update explore_clock set tick=45')
+            store_identified_group_execution(c,7,[([(1,2)],done)],45)
+            self.assertEqual(scheduler.compressed_basic_plan(c,45,participant),[([(1,2)],done)])
             scheduler.score_action=lambda *args:-200
             c.execute('delete from sched_instructions')
             store_identified_group_execution(c,7,bounded,45)

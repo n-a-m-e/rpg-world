@@ -515,7 +515,7 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False):
         ', singleton and mixed extraction parity, exact replay',flush=True)
 
 
-def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None):
+def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None,windowed=False):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
@@ -530,8 +530,8 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
     c.execute('begin immediate')
     try:
         scheduler.define_biology(c,'qualification-compressed-sleep',sleep_duration_scale=.25,
-            awake_scale=.25 if partial else 1,sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
-            initial_needs={'hunger':100 if interruption=='urgent' else 20,'fatigue':80})
+            awake_scale=.25 if partial or windowed else 1,sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
+            initial_needs={'hunger':100 if interruption=='urgent' else 20,'fatigue':0 if windowed else 80})
         group=create_group(c,'Compressed sleep qualification',location,'qualification-compressed-sleep',
             4,cadence_ticks=48,birth_ppm=0,death_ppm=0)
         if interruption=='urgent':
@@ -556,11 +556,14 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                 ([(1,1),(3,3)],{'needs':resting}),
                 ([(2,2),(4,4)],{'needs':near_gate}),
             ],tick)
+        elif windowed:
+            scheduler.instruct(c,'compressed-window-request',{'cohort':group},'idle',24,priority=99,
+                delay=1,window=(tick%48+2,tick%48+4))
         else:
             scheduler.instruct(c,'compressed-sleep-request',{'cohort':group},'sleep',24,priority=99)
             if partial:
                 # Only the tired noncontiguous identities can execute the
-                # instruction. The others must enter native reconsideration.
+                # request. The others reconsider in the same compressed owner.
                 resting={'hunger':20,'fatigue':0}
                 projected=resting
                 for _ in range(length):
@@ -594,11 +597,11 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                             waiting=row(c,'select due_tick from sched_reconsider where actor=?',(identities[3],))
                             assert waiting is not None and waiting[0] is None
                     scheduler.simulate_tick(c)
-                    expected=0 if mode=='singleton' else (2 if partial else 4)-(mode=='mixed' and offset>=2)
+                    expected=0 if mode=='singleton' else 4-(mode=='mixed' and offset>=2)
                     assert group_view(c,group)['anonymous']==expected,(mode,offset,group_view(c,group))
-                    if partial and mode!='singleton':
+                    if (partial or windowed) and mode!='singleton':
                         linked={uid for uid,actor in c.execute('select uid,actor from sched_group_identities where cohort=? and actor is not null',(group,))}
-                        assert linked==({2,3,4} if mode=='mixed' and offset>=2 else {2,4}),(offset,linked)
+                        assert linked==({3} if mode=='mixed' and offset>=2 else set()),(offset,linked)
                     assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
                         where i.cohort=?""",(group,))==4-expected
                     if expected:
@@ -613,6 +616,25 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                                 if members.intersection({2,4}):
                                     if offset==0:assert 'reconsider_due_tick' not in state and not state.get('activity')
                                     elif offset<4:assert state['activity']['kind']=='sleep'
+                                    else:assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
+                            elif windowed:
+                                assert not state.get('activity')
+                                if offset<2:
+                                    assert state['reconsider_due_tick'] is None and not state.get('activity_receipts')
+                                else:
+                                    assert len(state['activity_receipts'])==1
+                                    receipt=state['activity_receipts'][0]
+                                    assert receipt['activity']['instruction']=='compressed-window-request'
+                                    assert receipt['activity']['started_tick']==tick+2 and receipt['finished_tick']==tick+3
+                                    assert receipt['outcome']=={'status':'completed','duration':1}
+                                    if offset==3:assert state['reconsider_due_tick'] is None
+                            elif partial:
+                                members={uid for first,last in intervals for uid in range(first,last+1)}
+                                if members.intersection({2,4}):
+                                    assert not state.get('activity') and not state.get('activity_receipts')
+                                    assert state['reconsider_due_tick'] is None
+                                else:
+                                    if offset<3:assert state['activity']['kind']=='sleep'
                                     else:assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
                             elif interruption:
                                 if offset==0:assert state['activity']['kind']=='sleep'
@@ -641,6 +663,13 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                             assert instruction is not None and instruction[0] is None
                     elif idle:
                         assert tuple(receipt)==('sleep',tick+1,tick+5,tick+5,'completed'),(mode,uid,tuple(receipt))
+                    elif windowed:
+                        assert tuple(receipt)==('idle',tick+2,tick+3,tick+3,'completed'),(mode,uid,tuple(receipt))
+                        assert val(c,'select count(*) from sched_activities where actor=?',(actor,))==1
+                        waiting=row(c,'select due_tick from sched_reconsider where actor=?',(actor,))
+                        assert waiting is not None and waiting[0] is None
+                        assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
+                            on m.execution=i.id where i.actor=? and m.instruction='compressed-window-request'""",(actor,))==f'frontier:{tick+2}:{actor}'
                     elif interruption:
                         assert tuple(receipt)==('sleep',tick,tick+4,tick+1,'interrupted'),(mode,uid,tuple(receipt))
                         history=scheduler.outcomes(c,{'cohort':group,'uid':uid},tick)
@@ -666,7 +695,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
         assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
         mixed,_=run('mixed')
         assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
-        print('PASS qualified actual compressed '+(interruption+' interruption' if interruption else 'selective fallback' if partial else 'idle and need wake' if idle else 'sleep')+
+        print('PASS qualified actual compressed '+(interruption+' interruption' if interruption else 'windowed request wake' if windowed else 'infeasible request waiting' if partial else 'idle and need wake' if idle else 'sleep')+
             ', singleton and mixed extraction parity, exact replay',flush=True)
     finally:
         c.rollback()
@@ -745,6 +774,7 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_basic(c,scheduler)
         qualify_compressed_basic(c,scheduler,idle=True)
         qualify_compressed_basic(c,scheduler,partial=True)
+        qualify_compressed_basic(c,scheduler,windowed=True)
         qualify_compressed_basic(c,scheduler,interruption='cancelled')
         qualify_compressed_basic(c,scheduler,interruption='urgent')
         qualify_counted_food_receipt(c,scheduler)

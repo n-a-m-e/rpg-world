@@ -273,6 +273,13 @@ def activity_interruption(kind,*,alive=True,cancelled=False,travel=False,hunger=
 INSTRUCTION_ORDER = """priority desc,issued_tick,
     coalesce((select m.instruction from sched_collective_members m
               where m.execution=sched_instructions.id),sched_instructions.id),sched_instructions.id"""
+# One active action-request predicate for selection and idle reconsideration.
+ACTIVE_ACTION_REQUEST = """kind in ('once','prefer','avoid')
+    and activates_tick<=? and (expires_tick is null or expires_tick>?)
+    and cancelled_tick is null and interrupted_tick is null
+    and consumed_action is null and consumed_decision is null
+    and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
+         or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))"""
 # Existing interruption state distinguishes reversible social eligibility from
 # terminal user cancellation, mortality and an interrupted native action.
 MEMBERSHIP_SUSPENDED='native social membership suspended'
@@ -321,14 +328,10 @@ def instruction_selection(c, actor, tick, candidates, *, subset_receipts=None):
         else:raise ValueError('Unknown instruction target')
     requests=c.execute(f"""select id,choice,kind from sched_instructions
             where ((actor=? and cohort is null) or (cohort=? and actor is null))
-            and activates_tick<=? and (expires_tick is null or expires_tick>?)
-            and cancelled_tick is null and interrupted_tick is null
-            and consumed_action is null and consumed_decision is null and kind in ('once','prefer','avoid')
+            and {ACTIVE_ACTION_REQUEST}
             and not exists(select 1 from sched_actions pending where pending.actor=sched_instructions.actor
                 and pending.result is null and json_extract(pending.decision,'$.instruction')=sched_instructions.id)
-            and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
-                 or (window_start>window_end and (?%48>=window_start or ?%48<window_end)))
-            order by {INSTRUCTION_ORDER}""",(actor,cohort,tick,tick,tick,tick,tick,tick)).fetchall()
+            order by {INSTRUCTION_ORDER}""",(actor,cohort)+(tick,)*6).fetchall()
     if cohort is not None:
         if subset_receipts is None:raise ValueError('Counted instruction selection requires subset receipts')
         requests=[(id,choice,kind) for id,choice,kind in requests if kind!='once' or id not in subset_receipts]
@@ -731,13 +734,8 @@ def advance_native_with_instructions(simulation,c,day):
     return events
 
 def pending_detail_instructions(c,tick):
-    return {a for a, in c.execute("""select distinct actor from sched_instructions where actor is not null and kind='once'
-        and activates_tick<=? and (expires_tick is null or expires_tick>?)
-        and cancelled_tick is null and interrupted_tick is null
-        and consumed_action is null and consumed_decision is null
-        and (window_start is null or (window_start<window_end and ?%48>=window_start and ?%48<window_end)
-             or (window_start>window_end and (?%48>=window_start or ?%48<window_end))) order by actor""",
-        (tick,tick,tick,tick,tick,tick))}
+    return {a for a, in c.execute(f"""select distinct actor from sched_instructions where actor is not null and kind='once'
+        and {ACTIVE_ACTION_REQUEST} order by actor""",(tick,)*6)}
 
 
 def urgent_food_access(c):
@@ -2169,12 +2167,12 @@ class Scheduler(Loop,InstructionOperations):
         if row(c,"""select 1 from sched_instructions where cohort=?
             and cancelled_tick is null and interrupted_tick is null
             and (expires_tick is null or expires_tick>?)
-            and (kind not in ('once','prefer','avoid') or (choice not in ('sleep','idle') and choice not like 'eat:%')) limit 1""",(cohort,tick)):return None
+            and kind not in ('once','prefer','avoid') limit 1""",(cohort,tick)):return None
+        requests=c.execute(f"""select id,kind,choice from sched_instructions where cohort=?
+            and {ACTIVE_ACTION_REQUEST}""",(cohort,)+(tick,)*6).fetchall()
+        if any(not basic_frontier_activity(choice) for _,_,choice in requests):return None
         states,frontier=load_identified_group_execution(c,cohort)
         if not states or frontier!=tick:raise ValueError('Compressed execution requires current identity frontier')
-        requests=c.execute("""select id,kind from sched_instructions where cohort=?
-            and cancelled_tick is null and interrupted_tick is null
-            and (expires_tick is null or expires_tick>?)""",(cohort,tick)).fetchall()
         plan=[]
         for intervals,state in states:
             updated=self.compressed_basic_state(c,cohort,state,tick,model,scale,threshold,requests,running_only=running_only)
@@ -2191,22 +2189,25 @@ class Scheduler(Loop,InstructionOperations):
         """Admit one exact equivalent state, independent of other cohort members."""
         if set(state)-{'needs','mind','activity','activity_receipts','reconsider_due_tick','memory'}:return None
         if any(not captured_basic_activity(receipt['activity']) for receipt in state.get('activity_receipts',[])):return None
-        # Waiting identities with unconsumed collective requests use native
-        # reconsideration until the entire request lifecycle is qualified.
-        completed=completed_subset_instructions(state)
-        unresolved=any(kind!='once' or instruction not in completed for instruction,kind in requests)
         if 'reconsider_due_tick' in state:
             due=state['reconsider_due_tick']
-            if (state.get('activity') is not None or unresolved
+            if (state.get('activity') is not None
                 or (due is not None and (type(due) is not int or due<0))):return None
-            # An indefinite native waiter is woken by a grant signal once
-            # the food gate opens; a bounded deadline remains unchanged.
+            # Active, unconsumed action requests bypass both native idle
+            # delays. Future or closed-window requests do not wake members.
+            completed=completed_subset_instructions(state)
+            request_wake=any(kind!='once' or instruction not in completed for instruction,kind,_ in requests)
             food_wake=(due is None and state['needs'].get('hunger',0)>=FOOD_NEED_GATE
                        and self.collective_food_access_signal(c,cohort))
-            if not food_wake and (due is None or due>tick):return state
-            if running_only:return None
-            state=dict(state)
-            state.pop('reconsider_due_tick')
+            if not request_wake and not food_wake and (due is None or due>tick):return state
+            waiting=dict(state)
+            waiting.pop('reconsider_due_tick')
+            if running_only:
+                # Verify that opening reconsideration already produced this
+                # exact deferred state; never commit a new closing decision.
+                return state if self.select_subset_activity(c,cohort,waiting,tick,model,scale,threshold,
+                    capture_basic_decision=True)==state else None
+            state=waiting
         activity=state.get('activity')
         if activity is not None and (not captured_basic_activity(activity)
             or activity['started_tick']>tick or self.subset_activity_phase(c,cohort,tick,activity)!='running'):
@@ -2214,7 +2215,7 @@ class Scheduler(Loop,InstructionOperations):
         state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,
             capture_basic_decision=True,running_only=running_only)
         if state is None:return None
-        if 'reconsider_due_tick' in state:return None if unresolved else state
+        if 'reconsider_due_tick' in state:return state
         activity=state.get('activity')
         return state if activity and captured_basic_activity(activity) else None
 
@@ -2266,16 +2267,13 @@ class Scheduler(Loop,InstructionOperations):
         universal=row(c,"select 1 from sched_biology where id='native/unknown'") is not None
         # An idle decision waits for a known event when eligibility is closed,
         # otherwise uses bounded attention. Instructions bypass either delay.
-        free=c.execute("""select r.actor from sched_roster r join actors a on a.id=r.actor
+        free=c.execute(f"""select r.actor from sched_roster r join actors a on a.id=r.actor
                 left join sched_reconsider q on q.actor=r.actor
                 where a.status not in ('dead','deceased','historical') and (q.actor is null or q.due_tick<=? or exists(
-                    select 1 from sched_instructions i where i.actor=r.actor and i.kind in ('once','prefer','avoid')
-                    and i.choice not like 'native:%' and i.activates_tick<=? and (i.expires_tick is null or i.expires_tick>?)
-                    and i.cancelled_tick is null and i.interrupted_tick is null and i.consumed_action is null and i.consumed_decision is null
-                    and (i.window_start is null or (i.window_start<i.window_end and ?%48>=i.window_start and ?%48<i.window_end)
-                         or (i.window_start>i.window_end and (?%48>=i.window_start or ?%48<i.window_end))))) and not exists
+                    select 1 from sched_instructions i where i.actor=r.actor and i.choice not like 'native:%'
+                    and {ACTIVE_ACTION_REQUEST})) and not exists
                 (select 1 from sched_activities x where x.actor=r.actor and x.status='running')
-                order by r.actor""",(tick,tick,tick,tick,tick,tick,tick)).fetchall()
+                order by r.actor""",(tick,)*7).fetchall()
         for actor, in sorted(free,key=lambda entry:key(entry[0])):
             self.schedule_frontier_actor(c,tick,actor,universal,urgent_food)
 
