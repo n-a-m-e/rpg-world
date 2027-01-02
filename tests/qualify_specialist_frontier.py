@@ -515,7 +515,7 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False):
         ', singleton and mixed extraction parity, exact replay',flush=True)
 
 
-def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
+def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
@@ -531,9 +531,19 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
     try:
         scheduler.define_biology(c,'qualification-compressed-sleep',sleep_duration_scale=.25,
             awake_scale=.25 if partial else 1,sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
-            initial_needs={'hunger':20,'fatigue':80})
+            initial_needs={'hunger':100 if interruption=='urgent' else 20,'fatigue':80})
         group=create_group(c,'Compressed sleep qualification',location,'qualification-compressed-sleep',
             4,cadence_ticks=48,birth_ppm=0,death_ppm=0)
+        if interruption=='urgent':
+            scheduler.define_biology(c,'qualification-compressed-interrupt-owner',capabilities=(),
+                needs=('hunger','fatigue'),initial_needs={'hunger':0,'fatigue':0})
+            owner=c.execute("""insert into actors(name,actor_type,subtype,home_location_id,current_location_id,status)
+                values('Interrupt food owner','character','qualification-compressed-interrupt-owner',?,?,'active')""",(location,location)).lastrowid
+            scheduler.bind_biology(c,owner,'qualification-compressed-interrupt-owner',initial_needs={'hunger':0,'fatigue':0})
+            item=c.execute("""insert into possessions(holder_actor_id,legal_owner_actor_id,name,item_type,quantity,status,acquired_day)
+                values(?,?,'Interrupt ration','food',6,'held',?)""",(owner,owner,tick//48)).lastrowid
+            scheduler.authorize_collective_food(c,group,item,owner)
+            c.execute("update possessions set quantity=0,status='consumed' where id=?",(item,))
         if idle:
             # Two identities remain event-waiting; two reach the sleep gate
             # after the first actual awake integration and must wake together.
@@ -573,6 +583,11 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
                 if mode=='singleton':scheduler.expand_population_execution(c,group)
                 snapshots=[]
                 for offset in range(length):
+                    if offset==1:
+                        if interruption=='cancelled':
+                            scheduler.cancel_instruction(c,'compressed-sleep-request',{'cohort':group})
+                        elif interruption=='urgent':
+                            c.execute("update possessions set quantity=6,status='held' where id=?",(item,))
                     if mode=='mixed' and offset==2:
                         assert resolve_group_member(scheduler,c,group,3)==identities[3]
                         if idle:
@@ -599,6 +614,15 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
                                     if offset==0:assert 'reconsider_due_tick' not in state and not state.get('activity')
                                     elif offset<4:assert state['activity']['kind']=='sleep'
                                     else:assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
+                            elif interruption:
+                                if offset==0:assert state['activity']['kind']=='sleep'
+                                else:
+                                    receipt=state['activity_receipts'][0]
+                                    reason='originating instruction cancelled' if interruption=='cancelled' else 'urgent feasible food action'
+                                    assert receipt['outcome']=={'status':'interrupted','reason':reason,'duration':1},(mode,offset,state)
+                                    assert receipt['finished_tick']==tick+1
+                                    assert receipt['activity']['instruction']=='compressed-sleep-request'
+                                    if offset==1 and interruption=='urgent':assert state['activity']['kind']==f'eat:{item}'
                             elif offset<3:assert state['activity']['kind']=='sleep'
                             else:
                                 assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
@@ -617,6 +641,15 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
                             assert instruction is not None and instruction[0] is None
                     elif idle:
                         assert tuple(receipt)==('sleep',tick+1,tick+5,tick+5,'completed'),(mode,uid,tuple(receipt))
+                    elif interruption:
+                        assert tuple(receipt)==('sleep',tick,tick+4,tick+1,'interrupted'),(mode,uid,tuple(receipt))
+                        history=scheduler.outcomes(c,{'cohort':group,'uid':uid},tick)
+                        reason='originating instruction cancelled' if interruption=='cancelled' else 'urgent feasible food action'
+                        assert history['activities'][0]['outcome']=={'status':'interrupted','reason':reason,'duration':1}
+                        request=next(i for i in history['instructions'] if i['origin_instruction']=='compressed-sleep-request')
+                        assert request['consumed_action']!=f'frontier:{tick}:{actor}'
+                        if interruption=='cancelled':
+                            assert request['cancelled_tick']==tick+1 and request['consumed_action'] is None
                     else:
                         assert tuple(receipt)==('sleep',tick,tick+4,tick+4,'completed'),(mode,actor,tuple(receipt))
                         assert val(c,"""select i.consumed_action from sched_instructions i join sched_collective_members m
@@ -633,7 +666,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False):
         assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
         mixed,_=run('mixed')
         assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
-        print('PASS qualified actual compressed '+('selective fallback' if partial else 'idle and need wake' if idle else 'sleep')+
+        print('PASS qualified actual compressed '+(interruption+' interruption' if interruption else 'selective fallback' if partial else 'idle and need wake' if idle else 'sleep')+
             ', singleton and mixed extraction parity, exact replay',flush=True)
     finally:
         c.rollback()
@@ -712,6 +745,8 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_basic(c,scheduler)
         qualify_compressed_basic(c,scheduler,idle=True)
         qualify_compressed_basic(c,scheduler,partial=True)
+        qualify_compressed_basic(c,scheduler,interruption='cancelled')
+        qualify_compressed_basic(c,scheduler,interruption='urgent')
         qualify_counted_food_receipt(c,scheduler)
         qualify_compressed_feeding(c,scheduler)
         qualify_compressed_feeding(c,scheduler,instructed=True)

@@ -2374,8 +2374,8 @@ class SchedulerMigrationTest(unittest.TestCase):
                 c.execute('rollback to denied')
                 c.execute('release denied')
             # A genuine owner grant is a qualified external resource, not
-            # a reason to expand the entire cohort. Urgent interruption still
-            # falls back to the native scheduler.
+            # a reason to expand the entire cohort. An already-started
+            # sleep may now interrupt and restart without allocating actors.
             scheduler.recovery={'consume':('eat',40)}
             c.execute("insert into actors values(1,'character','active',5)")
             c.execute("insert into sched_actor_biology values(1,'fixture')")
@@ -2389,7 +2389,35 @@ class SchedulerMigrationTest(unittest.TestCase):
             self.assertEqual(meal[0][1]['activity']['decision']['interruption'],'urgent feasible food action')
             urgent=dict(plan[0][1],needs={'fatigue':80,'hunger':100})
             store_identified_group_execution(c,7,[([(1,2)],urgent)],40)
+            # Same-tick restart must still fail closed; a later frontier can
+            # retain exactly the elapsed receipt and restart on the same UID.
             self.assertIsNone(scheduler.compressed_basic_plan(c,40,participant))
+            c.execute('update explore_clock set tick=41')
+            store_identified_group_execution(c,7,[([(1,2)],urgent)],41)
+            before=digest(c)
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
+            restarted=scheduler.compressed_basic_plan(c,41,participant)[0][1]
+            self.assertEqual(restarted['activity']['kind'],'eat:10')
+            self.assertEqual(restarted['activity']['started_tick'],41)
+            receipt=restarted['activity_receipts'][0]
+            self.assertEqual(receipt['outcome'],{'status':'interrupted','reason':'urgent feasible food action','duration':1})
+            self.assertEqual(receipt['needs'],urgent['needs'])
+            self.assertEqual(val(c,'select quantity from possessions where id=10'),2)
+            self.assertEqual(digest(c),before)
+            c.execute("""insert into sched_instructions(id,cohort,choice,kind,priority,issued_tick,activates_tick,cancelled_tick)
+                values('cancelled',7,'sleep','once',0,40,40,41)""")
+            cancelled=dict(plan[0][1],activity=dict(activity,instruction='cancelled',instruction_kind='once'))
+            store_identified_group_execution(c,7,[([(1,2)],cancelled)],41)
+            before=digest(c)
+            self.assertIsNone(scheduler.compressed_basic_plan(c,41,participant,running_only=True))
+            restarted=scheduler.compressed_basic_plan(c,41,participant)[0][1]
+            self.assertEqual(restarted['activity']['kind'],'sleep')
+            self.assertIsNone(restarted['activity']['instruction'])
+            self.assertEqual(restarted['activity_receipts'][0]['outcome'],
+                {'status':'interrupted','reason':'originating instruction cancelled','duration':1})
+            self.assertEqual(runtime.completed_subset_instructions(restarted),set())
+            self.assertEqual(digest(c),before)
+            c.execute('update explore_clock set tick=40')
             store_identified_group_execution(c,7,plan,40)
             c.execute('create table explore_visits(actor integer)')
             c.execute('insert into explore_visits values(1)')

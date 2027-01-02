@@ -1811,9 +1811,22 @@ class Scheduler(Loop,InstructionOperations):
         elif request:decision['instruction']=request[0]
         return selected,request,urgent
 
-    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold,*,capture_basic_decision=False):
-        """Use the common activity scoring and instruction selection for a subset."""
-        if state.get('activity') is not None:return state
+    def select_subset_activity(self,c,cohort,state,tick,model,scale,threshold,*,capture_basic_decision=False,running_only=False):
+        """Use common interruption, activity scoring and selection for a subset."""
+        activity=state.get('activity')
+        if activity is not None:
+            reason=activity_interruption(activity['kind'],
+                cancelled=instruction_cancelled(c,activity.get('instruction'),tick),
+                hunger=state['needs'].get('hunger',0),
+                food_feasible=lambda:any(model_allows_activity(c,model,f"eat:{f['item']}") for f in self.collective_food_candidates(c,cohort)))
+            if not reason:return state
+            # Closing validation cannot make a new decision. A same-tick
+            # restart would collide with the permanent action identity.
+            if running_only or (capture_basic_decision and activity['started_tick']>=tick):return None
+            state=copy.deepcopy(state)
+            state.pop('activity')
+            record_subset_receipt(state,activity,tick,{'status':'interrupted','reason':reason})
+        elif running_only:return None
         needs=state['needs']
         mind=new_activity_mind(needs,state.get('mind'))
         actions=self.basic_activity_candidates(needs)
@@ -1945,21 +1958,7 @@ class Scheduler(Loop,InstructionOperations):
         states,frontier=load_identified_group_execution(c,cohort)
         if frontier!=tick:raise ValueError('Subset scheduling frontier mismatch')
         def transition(count,state):
-            updated=[]
-            activity=state.get('activity')
-            if activity:
-                instruction=activity.get('instruction')
-                cancelled=instruction_cancelled(c,instruction,tick)
-                reason=activity_interruption(activity['kind'],cancelled=bool(cancelled),
-                    hunger=state['needs'].get('hunger',0),
-                    food_feasible=lambda:any(model_allows_activity(c,model,f"eat:{f['item']}") for f in self.collective_food_candidates(c,cohort)))
-                if reason:
-                    # Elapsed physiology is already persisted. No completion
-                    # success or meal debit is earned by an interrupted action.
-                    state.pop('activity')
-                    record_subset_receipt(state,activity,tick,{'status':'interrupted','reason':reason})
-            updated.append((count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold)))
-            return updated
+            return [(count,self.select_subset_activity(c,cohort,state,tick,model,scale,threshold))]
         if interval is None:
             updated=transform_identified_execution_subsets(states,transition)
         else:
@@ -2208,21 +2207,16 @@ class Scheduler(Loop,InstructionOperations):
             if running_only:return None
             state=dict(state)
             state.pop('reconsider_due_tick')
-        if state.get('activity') is None:
-            if running_only:return None
-            state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,capture_basic_decision=True)
+        activity=state.get('activity')
+        if activity is not None and (not captured_basic_activity(activity)
+            or activity['started_tick']>tick or self.subset_activity_phase(c,cohort,tick,activity)!='running'):
+            return None
+        state=self.select_subset_activity(c,cohort,state,tick,model,scale,threshold,
+            capture_basic_decision=True,running_only=running_only)
+        if state is None:return None
         if 'reconsider_due_tick' in state:return None if unresolved else state
         activity=state.get('activity')
-        if (not activity or not captured_basic_activity(activity)
-            or activity['started_tick']>tick
-            or self.subset_activity_phase(c,cohort,tick,activity)!='running'
-            or instruction_cancelled(c,activity.get('instruction'),tick)):
-            return None
-        # Urgent interruption of an existing sleep transfers to native
-        # execution until the interruption/restart lifecycle is qualified.
-        if activity_interruption(activity['kind'],hunger=state['needs'].get('hunger',0),
-            food_feasible=lambda:any(model_allows_activity(c,model,f"eat:{f['item']}") for f in self.collective_food_candidates(c,cohort))):return None
-        return state
+        return state if activity and captured_basic_activity(activity) else None
 
     def expand_native_populations(self,c,*,retain=()):
         retain=set(retain)
