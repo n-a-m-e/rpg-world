@@ -5,6 +5,7 @@ mind/account calibration is test data: decisions, sleep, transaction handlers,
 learning, time advancement and instruction enforcement use production methods.
 """
 import doltlite
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -540,7 +541,7 @@ def qualify_compressed_feeding(c,scheduler,*,instructed=False,shared=False):
         ', singleton and mixed extraction parity, exact replay',flush=True)
 
 
-def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None,windowed=False,legacy=False,births=False):
+def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption=None,windowed=False,legacy=False,births=False,mortality=False):
     """Compare real native campaign frontiers with and without actor expansion."""
     from rpg_world.population import (create_group,group_view,load_identified_group_execution,
         resolve_group_member,store_identified_group_execution)
@@ -558,7 +559,9 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
             awake_scale=.25 if partial or windowed else 1,sleep_threshold=45,capabilities=('sleep','eat'),needs=('hunger','fatigue'),
             initial_needs={'hunger':100 if interruption=='urgent' else 20,'fatigue':0 if windowed else 80})
         group=create_group(c,'Compressed sleep qualification',location,'qualification-compressed-sleep',
-            4,cadence_ticks=2 if births else 48,birth_ppm=500000 if births else 0,death_ppm=50000 if births else 0)
+            4,cadence_ticks=2 if births or mortality else 48,
+            birth_ppm=250000 if mortality else 500000 if births else 0,
+            death_ppm=500000 if mortality else 50000 if births else 0)
         if interruption=='urgent':
             scheduler.define_biology(c,'qualification-compressed-interrupt-owner',capabilities=(),
                 needs=('hunger','fatigue'),initial_needs={'hunger':0,'fatigue':0})
@@ -613,7 +616,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                 c.execute('update sched_population_groups set next_tick=?,birth_ppm=0 where cohort=?',(tick,group))
                 opening_membership=load_identified_group_execution(c,group)
                 with patch.object(population,'store_identified_group_execution',wraps=population.store_identified_group_execution) as persist:
-                    population.advance_groups(c,tick,retained={group})
+                    population.advance_groups(c,tick)
                     assert persist.call_count==0,'Zero-change review rewrote execution membership'
                 assert load_identified_group_execution(c,group)==opening_membership
                 assert val(c,'select death_carry from sched_population_groups where cohort=?',(group,))==200000
@@ -623,7 +626,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
             assert digest(c)==baseline
         if partial or legacy:
             try:scheduler.expand_population_execution(c,group,retain_plan=[([(1,4)],{'needs':{'hunger':20,'fatigue':80}})])
-            except ValueError as exc:assert 'exact disjoint opening identity intervals' in str(exc)
+            except ValueError as exc:assert 'disjoint opening identity interval suffixes' in str(exc)
             else:raise AssertionError('Invalid retention span was accepted')
             assert digest(c)==baseline,'Rejected selective extraction mutated the frontier'
         if legacy:
@@ -655,6 +658,16 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                 snapshots=[]
                 for offset in range(length):
                     if offset==1:
+                        if mortality and mode=='counted':
+                            participant=next(p for p in scheduler.collective_activity_participants(c) if p[0]==group)
+                            plan=scheduler.compressed_basic_plan(c,tick+offset,participant)
+                            assert [interval for intervals,_ in plan for interval in intervals]==[(3,4)]
+                            before=digest(c)
+                            with patch.object(scheduler,'inherit_subset_execution',side_effect=ValueError('victim inheritance failed')):
+                                try:scheduler.expand_population_execution(c,group,retain_plan=plan)
+                                except ValueError as exc:assert str(exc)=='victim inheritance failed'
+                                else:raise AssertionError('Partial mortality extraction accepted failed inheritance')
+                            assert digest(c)==before
                         if interruption=='cancelled':
                             scheduler.cancel_instruction(c,'compressed-sleep-request',{'cohort':group})
                         elif interruption=='urgent':
@@ -665,10 +678,24 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                             waiting=row(c,'select due_tick from sched_reconsider where actor=?',(identities[3],))
                             assert waiting is not None and waiting[0] is None
                     scheduler.simulate_tick(c)
-                    total=(4,6,6,9)[offset] if births else 4
-                    expected=0 if mode=='singleton' else (2 if legacy else total)-(mode=='mixed' and offset>=2)
+                    total=(4,3,3,2)[offset] if mortality else (4,6,6,9)[offset] if births else 4
+                    allocated=(4 if offset==0 else 5) if mortality else total
+                    mixed_living=mode=='mixed' and (offset==2 if mortality else offset>=2)
+                    expected=0 if mode=='singleton' else (2 if legacy else total)-mixed_living
                     view=group_view(c,group)
                     assert (view['population_estimate'],view['anonymous'])==(total,expected),(mode,offset,view)
+                    if mortality:
+                        retired=set(range(1,(1,3,3,4)[offset]))
+                        assert {uid for uid, in c.execute('select uid from sched_group_identities where cohort=? and retired=1',(group,))}==retired
+                        linked={uid for uid, in c.execute('select uid from sched_group_identities where cohort=? and actor is not null',(group,))}
+                        assert linked==(set(range(1,allocated+1)) if mode=='singleton' else retired|({3} if mixed_living else set()))
+                        if offset in (1,3):
+                            review=(4,1,2) if offset==1 else (3,0,1)
+                            assert tuple(row(c,'select anonymous_before,births,deaths from sched_group_reviews where cohort=? and tick=?',(group,tick+offset+1)))==review
+                        if offset==1 and mode=='singleton':
+                            newborn=val(c,'select actor from sched_group_identities where cohort=? and uid=5',(group,))
+                            assert actor_mind(c,newborn)['needs']=={'hunger':20,'fatigue':80}
+                            assert not row(c,'select 1 from sched_activities where actor=?',(newborn,))
                     if births and offset in (1,3):
                         # Births are closing arrivals with reserved identities,
                         # no elapsed needs, no decisions and no inherited action.
@@ -687,12 +714,24 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                         expected_linked=({2,4} if legacy else set())|({3} if mode=='mixed' and offset>=2 else set())
                         assert linked==expected_linked,(offset,linked)
                     assert val(c,"""select count(*) from sched_group_identities i join actors a on a.id=i.reserved_actor_id
-                        where i.cohort=?""",(group,))==total-expected
+                        where i.cohort=?""",(group,))==allocated-expected
                     if expected:
                         subsets,frontier=load_identified_group_execution(c,group)
                         assert frontier==tick+offset+1
                         for intervals,state in subsets:
-                            if births:
+                            if mortality:
+                                members={uid for first,last in intervals for uid in range(first,last+1)}
+                                assert not members.intersection(retired)
+                                for uid in members:
+                                    if uid==5 and offset==1:
+                                        assert state=={'needs':{'hunger':20,'fatigue':80}}
+                                    elif uid==5:
+                                        assert state['activity']['kind']=='sleep' and state['activity']['started_tick']==tick+2
+                                    elif offset<3:
+                                        assert state['activity']['kind']=='sleep' and state['activity']['started_tick']==tick
+                                    else:
+                                        assert state['activity_receipts'][-1]['outcome']=={'status':'completed','duration':4}
+                            elif births:
                                 members={uid for first,last in intervals for uid in range(first,last+1)}
                                 for uid in members:
                                     if (offset==1 and uid>=5) or (offset==3 and uid>=7):
@@ -751,9 +790,17 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
                 assert all(final_identities[uid]==actor for uid,actor in identities.items())
                 for uid,actor in final_identities.items():
                     receipt=row(c,"select kind,started_tick,due_tick,finished_tick,status from sched_activities where actor=? order by started_tick",(actor,))
-                    if births and uid>=7:
+                    if mortality and uid<=3:
+                        finished=tick+(2 if uid<=2 else 4)
+                        assert tuple(receipt)==('sleep',tick,tick+4,finished,'interrupted'),(mode,uid,receipt)
+                        assert val(c,'select status from actors where id=?',(actor,))=='deceased'
+                        assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(actor,))==1
+                        assert val(c,'select membership_status from cohort_memberships where cohort_id=? and actor_id=?',(group,actor))=='former'
+                        result=json.loads(val(c,'select result from sched_actions where id=?',(f'frontier:{tick}:{actor}',)))
+                        assert result['outcome']=={'status':'interrupted','reason':'death, native travel or native location changed','duration':finished-tick}
+                    elif births and uid>=7:
                         assert receipt is None and actor_mind(c,actor)['needs']=={'hunger':20,'fatigue':80}
-                    elif births and uid>=5:
+                    elif (births or mortality) and uid>=5:
                         assert tuple(receipt)==('sleep',tick+2,tick+6,None,'running'),(mode,uid,receipt)
                     elif (idle and uid in (1,3)) or (partial and uid in (2,4)):
                         assert receipt is None,(mode,uid,receipt)
@@ -797,7 +844,7 @@ def qualify_compressed_basic(c,scheduler,*,idle=False,partial=False,interruption
         assert run('counted')==(counted,history),'Compressed sleep rollback/replay diverged'
         mixed,_=run('mixed')
         assert mixed==reference,'Mid-sleep extraction changed authoritative logical outcomes'
-        print('PASS qualified actual compressed '+('nonlethal demographic reviews and births' if births else interruption+' interruption' if interruption else 'atomic selective fallback' if legacy else 'windowed request wake' if windowed else 'infeasible request waiting' if partial else 'idle and need wake' if idle else 'sleep')+
+        print('PASS qualified actual compressed '+('selective native mortality and simultaneous births' if mortality else 'nonlethal demographic reviews and births' if births else interruption+' interruption' if interruption else 'atomic selective fallback' if legacy else 'windowed request wake' if windowed else 'infeasible request waiting' if partial else 'idle and need wake' if idle else 'sleep')+
             ', singleton and mixed extraction parity, exact replay',flush=True)
     finally:
         c.rollback()
@@ -878,6 +925,7 @@ def qualify_universal(sources,opening,destination):
         qualify_compressed_basic(c,scheduler,partial=True)
         qualify_compressed_basic(c,scheduler,legacy=True)
         qualify_compressed_basic(c,scheduler,births=True)
+        qualify_compressed_basic(c,scheduler,mortality=True)
         qualify_compressed_basic(c,scheduler,windowed=True)
         qualify_compressed_basic(c,scheduler,interruption='cancelled')
         qualify_compressed_basic(c,scheduler,interruption='urgent')
@@ -1465,7 +1513,15 @@ def qualify(sources,opening,destination):
                         scheduler.refresh_roster(c)
                         c.execute("insert into simulation_profiles(actor_id,tier,cadence_days,next_review_day) values(?,'ACTIVE',1,?)",(doomed,day+1))
                         c.execute('update sched_population_groups set next_tick=? where cohort=?',(tick,mortality))
+                        unlinked=digest(c)
+                        try:advance_groups(c,tick)
+                        except ValueError as exc:assert str(exc)=='Demographic mortality requires native ownership for every victim'
+                        else:raise AssertionError('Mortality skipped the native lifecycle')
+                        assert digest(c)==unlinked
+                        other=resolve_group_member(scheduler,c,mortality,2)
                         advance_groups(c,tick)
+                        assert val(c,'select status from actors where id=?',(other,))=='deceased'
+                        assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(other,))==1
                         assert val(c,'select status from actors where id=?',(doomed,))=='deceased'
                         assert not row(c,'select 1 from simulation_profiles where actor_id=?',(doomed,))
                         assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(doomed,))==1
@@ -1486,23 +1542,29 @@ def qualify(sources,opening,destination):
                         c.execute('update sched_population_groups set next_tick=? where cohort=?',(tick,mixed))
                         opening=digest(c)
                         c.execute('savepoint replay_mortality')
-                        try:advance_groups(c,tick,retained={mixed})
-                        except ValueError as exc:assert str(exc)=='Unqualified retained population mortality'
+                        try:advance_groups(c,tick)
+                        except ValueError as exc:assert str(exc)=='Demographic mortality requires native ownership for every victim'
                         else:raise AssertionError('Unqualified retained mortality was accepted')
                         assert digest(c)==opening,'Rejected demographic review changed the frontier'
-                        advance_groups(c,tick)
-                        assert [uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and retired=1 order by uid",(mixed,))]==[1,2,3,4]
-                        assert val(c,'select status from actors where id=?',(doomed,))=='deceased'
-                        assert val(c,'select status from actors where id=?',(survivor,))=='active'
-                        assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(doomed,))==1
-                        assert (group_view(c,mixed)['population_estimate'],group_view(c,mixed)['anonymous'])==(3,2)
-                        remaining,frontier=load_identified_group_execution(c,mixed)
-                        assert frontier==tick and sorted(interval for intervals,_ in remaining for interval in intervals)==[(5,5),(7,7)]
-                        closing=digest(c)
-                        c.execute('rollback to replay_mortality')
-                        assert digest(c)==opening
-                        advance_groups(c,tick)
-                        assert digest(c)==closing
+                        for attempt in range(2):
+                            victims=[doomed]+[resolve_group_member(scheduler,c,mixed,uid) for uid in (1,3,4)]
+                            from rpg_world import population
+                            with patch.object(population,'store_identified_group_execution',wraps=population.store_identified_group_execution) as persist:
+                                advance_groups(c,tick)
+                                assert persist.call_count==0,'Native mortality rewrote surviving execution spans'
+                            assert [uid for uid, in c.execute("select uid from sched_group_identities where cohort=? and retired=1 order by uid",(mixed,))]==[1,2,3,4]
+                            assert val(c,'select status from actors where id=?',(survivor,))=='active'
+                            for actor in victims:
+                                assert val(c,'select status from actors where id=?',(actor,))=='deceased'
+                                assert val(c,"select count(*) from life_events where actor_id=? and event_kind='death'",(actor,))==1
+                            assert (group_view(c,mixed)['population_estimate'],group_view(c,mixed)['anonymous'])==(3,2)
+                            remaining,frontier=load_identified_group_execution(c,mixed)
+                            assert frontier==tick and sorted(interval for intervals,_ in remaining for interval in intervals)==[(5,5),(7,7)]
+                            if attempt==0:
+                                closing=digest(c)
+                                c.execute('rollback to replay_mortality')
+                                assert digest(c)==opening
+                            else:assert digest(c)==closing
                         c.execute('release replay_mortality')
                         c.execute('rollback to mixed_mortality')
                         c.execute('release mixed_mortality')

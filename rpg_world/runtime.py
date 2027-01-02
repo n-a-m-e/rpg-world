@@ -1479,7 +1479,7 @@ class Scheduler(Loop,InstructionOperations):
     def expand_population_execution(self,c,cohort,*,retain_plan=()):
         """Expand only the unqualified permanent identity spans.
 
-        Each retained span is an exact opening execution interval. Persist its
+        Retain whole opening intervals or their surviving suffixes. Persist the
         qualified next state in the same savepoint as native extraction of the
         complement; never write a temporary copy of the old retained state.
         """
@@ -1497,12 +1497,12 @@ class Scheduler(Loop,InstructionOperations):
             opening=sorted((lo,hi,state) for intervals,state in states for lo,hi in intervals)
             survivors=list(retain_plan)
             requested=[interval for intervals,_ in survivors for interval in intervals]
-            retained=set(requested)
-            if len(retained)!=len(requested) or retained-{(lo,hi) for lo,hi,_ in opening}:
-                raise ValueError('Retention requires exact disjoint opening identity intervals')
+            retained={hi:lo for lo,hi in requested}
+            starts={hi:lo for lo,hi,_ in opening}
+            if len(retained)!=len(requested) or any(hi not in starts or not starts[hi]<=lo<=hi for hi,lo in retained.items()):
+                raise ValueError('Retention requires disjoint opening identity interval suffixes')
             for lo,hi,state in opening:
-                if (lo,hi) in retained:continue
-                for uid in range(lo,hi+1):
+                for uid in range(lo,retained.get(hi,hi+1)):
                     actor=resolve_group_member(self,c,cohort,uid,deferred_inheritance=inheritance,
                         opening_state=state,opening_view=view)
                     actors.append(actor)
@@ -2147,14 +2147,14 @@ class Scheduler(Loop,InstructionOperations):
         and grant owners may participate only with qualified basic capabilities.
         Joint admission of anonymous peers is decided before any cohort changes.
         """
-        from .population import load_identified_group_execution
+        from .population import load_identified_group_execution,group_mortality
         cohort,model,scale,threshold=participant
         location,due,n,death_ppm,death_carry=row(c,"""select x.location_id,g.next_tick,x.population_estimate,g.death_ppm,g.death_carry from cohorts x
             join sched_population_groups g on g.cohort=x.id where x.id=?""",(cohort,))
-        # Nonlethal demographic reviews allocate newborns at the closing
-        # frontier, after elapsed physiology. Native mortality still needs
-        # the singleton lifecycle and its historical consequences.
-        if location is None or due<=tick or (due==tick+1 and n*death_ppm+death_carry>=1000000):return None
+        if location is None or due<=tick:return None
+        # Only actual mortality victims require native ownership before this
+        # elapsed interval. Keep the exact surviving spans and newborns counted.
+        cutoff=group_mortality(c,cohort,n,death_ppm,death_carry)[2] if due==tick+1 else 0
         caps={name for name, in c.execute('select activity from sched_biology_capabilities where model=?',(model,))}
         if not caps.issubset({'sleep','idle','eat','eat-stock'}):return None
         travel_clear="""and not exists(select 1 from travel_plans t where t.subject_kind='actor'
@@ -2182,6 +2182,10 @@ class Scheduler(Loop,InstructionOperations):
         if not states or frontier!=tick:raise ValueError('Compressed execution requires current identity frontier')
         plan=[]
         for intervals,state in states:
+            if intervals[0][0]<=cutoff:
+                if running_only:return None
+                intervals=[(max(lo,cutoff+1),hi) for lo,hi in intervals if hi>cutoff]
+                if not intervals:continue
             updated=self.compressed_basic_state(c,cohort,state,tick,model,scale,threshold,requests,running_only=running_only)
             if updated is None:
                 # During opening selection only, an ineligible state can
@@ -2307,6 +2311,12 @@ class Scheduler(Loop,InstructionOperations):
         # A caller may have rolled back a prior frontier without closing the
         # connection; SQL timestamps must start from the persisted clock.
         install_world_clock(c,tick)
+        # Reconcile previously observed native deaths before selecting a
+        # subday demographic cutoff, regardless of current representation.
+        if (tick+1)//48==tick//48 and schema_installed(c,'sched_population_groups') and row(c,
+                'select 1 from sched_population_groups where next_tick=? and death_ppm>0 limit 1',(tick+1,)):
+            from .population import reconcile_group_deaths
+            reconcile_group_deaths(c,tick//48)
         self.refresh_roster(c)
         self.refresh_collective_instructions(c)
         self.schedule_activity_frontier(c,tick)
@@ -2364,7 +2374,7 @@ class Scheduler(Loop,InstructionOperations):
             # The two storage partitions are disjoint and use the same cached
             # physiological kernel. No member receives both integrations.
             if retained or not settle_actors:advance_group_needs(c,old,new,awake_kernel,sleep_kernel)
-            advance_groups(c,new,retained=retained)
+            advance_groups(c,new)
             self.settle_activity_frontier(c,new,include_actors=settle_actors)
             self.observe_collective_frontier(c,old,new)
         # Births/materializations created during a native day are enrolled at

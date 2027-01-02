@@ -1084,7 +1084,16 @@ def reconcile_group_deaths(c,day,*,victims=None,adjust_census=True):
             where id=?""",(count,count,cohort))
 
 
-def advance_groups(c,tick,*,retained=()):
+def group_mortality(c,cohort,n,death_ppm,death_carry):
+    """The demographic law and permanent victim cutoff shared by admission and settlement."""
+    deaths,carry=divmod(n*death_ppm+death_carry,1000000)
+    if deaths>n:raise ValueError('Population mortality exceeds living identities')
+    cutoff=val(c,"select uid from sched_group_identities where cohort=? and retired=0 order by uid limit 1 offset ?",(cohort,deaths-1)) if deaths else 0
+    if cutoff is None:raise ValueError('Insufficient living population identities')
+    return deaths,carry,cutoff
+
+
+def advance_groups(c,tick):
     """One aggregate event per due cohort, stable (due, ID) order.
 
     Integer residuals are persisted so splitting a review window or reopening
@@ -1104,25 +1113,15 @@ def advance_groups(c,tick,*,retained=()):
             n=view['resolved']+view['anonymous']
             if n!=view['population_estimate']:raise ValueError('Permanent identity census mismatch')
             births,bc=divmod(n*g['birth_ppm']+g['birth_carry'],1000000)
-            deaths,dc=divmod(n*g['death_ppm']+g['death_carry'],1000000)
-            if deaths>n:raise ValueError('Population mortality exceeds living identities')
-            if deaths and cohort in retained:raise ValueError('Unqualified retained population mortality')
-            # The mortality policy selects the lowest living permanent UIDs, not
-            # storage ranks. A single cutoff covers both native and anonymous owners.
-            cutoff=val(c,"select uid from sched_group_identities where cohort=? and retired=0 order by uid limit 1 offset ?",(cohort,deaths-1)) if deaths else 0
-            if cutoff is None:raise ValueError('Insufficient living population identities')
+            deaths,dc,cutoff=group_mortality(c,cohort,n,g['death_ppm'],g['death_carry'])
             subsets=None
             if schema_installed(c,'sched_group_execution_membership'):
-                identified,identity_tick=load_identified_group_execution(c,cohort)
-                if identified and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
-                subsets=identified if not deaths else [(survivors,state) for intervals,state in identified
-                          if (survivors:=[(max(first,cutoff+1),last) for first,last in intervals if last>cutoff])]
+                subsets,identity_tick=load_identified_group_execution(c,cohort)
+                if subsets and identity_tick!=tick:raise ValueError('Demographic identity frontier mismatch')
             if deaths:
                 native_victims=c.execute("""select cohort,uid,actor from sched_group_identities
                     where cohort=? and retired=0 and uid<=? and actor is not null order by uid""",(cohort,cutoff)).fetchall()
-                anonymous=c.execute("""update sched_group_identities set retired=1
-                    where cohort=? and retired=0 and uid<=? and actor is null""",(cohort,cutoff)).rowcount
-                if anonymous+len(native_victims)!=deaths:raise ValueError('Insufficient living population identities')
+                if len(native_victims)!=deaths:raise ValueError('Demographic mortality requires native ownership for every victim')
                 reconcile_group_deaths(c,tick//48,victims=native_victims,adjust_census=False)
             newborn_members=allocate_group_identities(c,cohort,births)
             if subsets is not None and newborn_members:
@@ -1134,7 +1133,7 @@ def advance_groups(c,tick,*,retained=()):
             c.execute("""update sched_population_groups set next_tick=?,birth_carry=?,death_carry=? where cohort=?""",
                 (tick+g['cadence_ticks'],bc,dc,cohort))
             c.execute('insert into sched_group_reviews values(?,?,?,?,?)',(cohort,tick,n,births,deaths))
-            if subsets is not None and (births or deaths):
+            if subsets is not None and births:
                 store_identified_group_execution(c,cohort,subsets,tick)
             verify_group_identities(c,cohort)
     except BaseException:
